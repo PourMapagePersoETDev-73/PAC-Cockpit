@@ -24,6 +24,7 @@ import {
   connectMelcloudAccount,
   refreshMelcloudState,
   type MelcloudSessionAuth,
+  type MelcloudUnitMeta,
 } from './server/melcloudProxy.ts';
 
 dotenv.config();
@@ -155,7 +156,22 @@ function checkConnectRateLimit(req: Request): boolean {
   return true;
 }
 
-function mergeSnapshotIntoState(state: EcodanState, snapshot: Partial<EcodanState>): void {
+function mergeSnapshotIntoState(
+  state: EcodanState,
+  snapshot: Partial<EcodanState>,
+  unitMeta?: MelcloudUnitMeta
+): void {
+  if (unitMeta) {
+    if (typeof unitMeta.flowTempEstimated === 'boolean') {
+      state.connection.flowTempEstimated = unitMeta.flowTempEstimated;
+    }
+    if (unitMeta.internalTempSource) {
+      state.connection.internalTempSource = unitMeta.internalTempSource;
+    }
+    if (unitMeta.roomTempResolution) {
+      state.connection.roomTempResolution = unitMeta.roomTempResolution;
+    }
+  }
   if (typeof snapshot.power === 'boolean') state.power = snapshot.power;
   if (typeof snapshot.holidayMode === 'boolean') state.holidayMode = snapshot.holidayMode;
   if (snapshot.operationMode) state.operationMode = snapshot.operationMode;
@@ -375,8 +391,8 @@ async function startServer() {
     const session = getOrCreateSession(req);
     if (session.melcloudAuth) {
       try {
-        const snapshot = await refreshMelcloudState(session.melcloudAuth);
-        mergeSnapshotIntoState(session.state, snapshot);
+        const { snapshot, unitMeta } = await refreshMelcloudState(session.melcloudAuth);
+        mergeSnapshotIntoState(session.state, snapshot, unitMeta);
         session.state.connection.lastError = null;
       } catch (err) {
         session.state.connection.lastError =

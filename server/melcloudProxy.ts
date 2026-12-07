@@ -22,6 +22,7 @@ const MELCLOUD_HOME_CANDIDATE_URLS = [
 ];
 const MELCLOUD_CLASSIC_BASE = 'https://app.melcloud.com/Mitsubishi.Wifi.Client';
 const ENERGY_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+const INTERNAL_TEMP_REFRESH_INTERVAL_MS = 45 * 1000;
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
@@ -42,6 +43,7 @@ export interface MelcloudSessionAuth {
   deviceId: string;
   buildingId?: number;
   lastEnergySyncMs?: number;
+  lastInternalSyncMs?: number;
   lastKnownOutdoorTemp?: number;
   lastEnergyData?: {
     hourlyHistory?: EnergyHistoryPoint[];
@@ -66,16 +68,24 @@ export interface MelcloudUnitMeta {
 interface CombinedReportPoint {
   x?: string;
   y?: number;
+  X?: string;
+  Y?: number;
 }
 
 interface CombinedReportDataset {
   id?: string;
+  Id?: string;
   label?: string;
+  Label?: string;
   data?: CombinedReportPoint[];
+  Data?: CombinedReportPoint[];
 }
 
 interface CombinedReportBlock {
   datasets?: CombinedReportDataset[];
+  Datasets?: CombinedReportDataset[];
+  to?: string;
+  To?: string;
   totalConsumedEnergyForPeriod?: number;
   totalProducedEnergyForPeriod?: number;
   scop?: number;
@@ -675,25 +685,76 @@ function shiftYmd(ymd: string, deltaDays: number): string {
   return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
 }
 
+function formatMelcloudUtcReportIso(date: Date): string {
+  const d = new Date(date.getTime());
+  d.setUTCSeconds(0, 0);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(
+    d.getUTCHours()
+  )}:${pad(d.getUTCMinutes())}:00.0000000Z`;
+}
+
+function formatMelcloudActualSpaceUtc(date: Date): string {
+  const d = new Date(date.getTime());
+  d.setUTCSeconds(0, 0);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(
+    d.getUTCHours()
+  )}:${pad(d.getUTCMinutes())}`;
+}
+
+function buildReportCandidateUrls(
+  contextUrl: string,
+  reportEndpoint: 'internaltemperatures' | 'comfort-graph' | 'combined-energy',
+  query: string
+): string[] {
+  const u = new URL(contextUrl);
+  const origin = u.origin;
+  const isMobileBff = u.hostname.toLowerCase().startsWith('mobile.bff.');
+  return isMobileBff
+    ? [`${origin}/report/v1/${reportEndpoint}?${query}`, `${origin}/api/v1/report/${reportEndpoint}?${query}`]
+    : [`${origin}/api/v1/report/${reportEndpoint}?${query}`, `${origin}/report/v1/${reportEndpoint}?${query}`];
+}
+
+function buildTelemetryActualUrls(contextUrl: string, unitId: string, query: string): string[] {
+  const u = new URL(contextUrl);
+  const origin = u.origin;
+  const encodedId = encodeURIComponent(unitId);
+  const isMobileBff = u.hostname.toLowerCase().startsWith('mobile.bff.');
+  return isMobileBff
+    ? [
+        `${origin}/telemetry/telemetry/actual/${encodedId}?${query}`,
+        `${origin}/api/telemetry/telemetry/actual/${encodedId}?${query}`,
+      ]
+    : [
+        `${origin}/api/telemetry/telemetry/actual/${encodedId}?${query}`,
+        `${origin}/telemetry/telemetry/actual/${encodedId}?${query}`,
+      ];
+}
+
 async function fetchCombinedReport(
-  origin: string,
+  contextUrl: string,
   unitId: string,
   headers: Record<string, string>,
   period: 'Daily' | 'Weekly' | 'Monthly',
   fromIso: string,
   toIso: string
 ): Promise<CombinedReportBlock | null> {
-  const url = `${origin}/api/v1/report/combined-energy?unitId=${encodeURIComponent(
-    unitId
-  )}&period=${period}&from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}`;
+  const query = `unitId=${encodeURIComponent(unitId)}&period=${period}&from=${encodeURIComponent(
+    fromIso
+  )}&to=${encodeURIComponent(toIso)}`;
+  const urls = buildReportCandidateUrls(contextUrl, 'combined-energy', query);
 
-  try {
-    const { data } = await fetchHomeJson<CombinedReportBlock[]>(url, headers, 10_000);
-    if (Array.isArray(data) && data.length > 0) {
-      return data[0];
+  for (const url of urls) {
+    try {
+      const { data } = await fetchHomeJson<CombinedReportBlock | CombinedReportBlock[]>(url, headers, 10_000);
+      const block = Array.isArray(data) ? data[0] : data;
+      if (block && Array.isArray(block.datasets ?? block.Datasets)) {
+        return block;
+      }
+    } catch {
+      // Non-fatal fallback
     }
-  } catch {
-    // Non-fatal fallback
   }
   return null;
 }
@@ -704,59 +765,123 @@ function extractDatasetMap(
   keySliceLen: number
 ): { map: Map<string, number>; latest?: { x: string; y: number } } {
   const map = new Map<string, number>();
-  if (!block || !Array.isArray(block.datasets)) return { map };
-  const ds = block.datasets.find((d) => (d.id ?? '').toLowerCase() === datasetId.toLowerCase());
-  if (!ds || !Array.isArray(ds.data)) return { map };
+  const datasets = block?.datasets ?? block?.Datasets;
+  if (!block || !Array.isArray(datasets)) return { map };
+  const ds = datasets.find((d) => (d.id ?? d.Id ?? '').toLowerCase() === datasetId.toLowerCase());
+  const data = ds?.data ?? ds?.Data;
+  if (!ds || !Array.isArray(data)) return { map };
 
   let latest: { x: string; y: number } | undefined;
-  for (const pt of ds.data) {
-    if (!pt || typeof pt.x !== 'string' || typeof pt.y !== 'number' || !Number.isFinite(pt.y)) {
+  for (const pt of data) {
+    const px = pt?.x ?? pt?.X;
+    const py = pt?.y ?? pt?.Y;
+    if (typeof px !== 'string' || typeof py !== 'number' || !Number.isFinite(py)) {
       continue;
     }
-    const key = pt.x.slice(0, keySliceLen);
+    const key = px.slice(0, keySliceLen);
     if (datasetId === 'outside_temperature') {
-      map.set(key, round1(pt.y));
+      map.set(key, round1(py));
     } else {
-      map.set(key, round2(pt.y));
+      map.set(key, round2(py));
     }
-    if (!latest || pt.x >= latest.x) {
-      latest = { x: pt.x, y: pt.y };
+    if (!latest || px >= latest.x) {
+      latest = { x: px, y: py };
     }
   }
   return { map, latest };
 }
 
-function extractFlexibleDatasetMap(
+function isOnExactHourStamp(iso: string): boolean {
+  const match = iso.match(/T\d{2}:(\d{2}):(\d{2})/);
+  if (!match) return false;
+  return match[1] === '00' && match[2] === '00';
+}
+
+export function extractGenuineReportDataset(
   block: CombinedReportBlock | null,
-  matchers: string[],
-  keySliceLen: number,
-  roundDecimals: 1 | 2 = 1
-): { map: Map<string, number>; latest?: { x: string; y: number } } {
+  exactIds: string[],
+  fuzzyMatchers: string[],
+  options: {
+    keySliceLen?: number;
+    roundDecimals?: 1 | 2;
+    ignoreFlat25?: boolean;
+    allowHourlyFallback?: boolean;
+  } = {}
+): {
+  map: Map<string, number>;
+  points: Array<{ x: string; y: number }>;
+  latest?: { x: string; y: number };
+  previous?: { x: string; y: number };
+} {
+  const keySliceLen = options.keySliceLen ?? 13;
+  const roundDecimals = options.roundDecimals ?? 1;
+  const ignoreFlat25 = options.ignoreFlat25 ?? true;
+  const allowHourlyFallback = options.allowHourlyFallback ?? false;
+
   const map = new Map<string, number>();
-  if (!block || !Array.isArray(block.datasets)) return { map };
+  const datasets = block?.datasets ?? block?.Datasets;
+  if (!block || !Array.isArray(datasets)) return { map, points: [] };
 
-  const ds = block.datasets.find((d) => {
-    const id = (d.id ?? '').toLowerCase();
-    const label = (d.label ?? '').toLowerCase();
-    return matchers.some((m) => id === m || id.includes(m) || label.includes(m));
-  });
-  if (!ds || !Array.isArray(ds.data)) return { map };
+  const exactLower = exactIds.map((s) => s.toLowerCase());
+  const fuzzyLower = fuzzyMatchers.map((s) => s.toLowerCase());
 
-  let latest: { x: string; y: number } | undefined;
-  for (const pt of ds.data) {
-    if (!pt || typeof pt.x !== 'string' || typeof pt.y !== 'number' || !Number.isFinite(pt.y)) {
+  let ds = datasets.find((d) => exactLower.includes((d.id ?? d.Id ?? '').toLowerCase()));
+  if (!ds && fuzzyLower.length > 0) {
+    ds = datasets.find((d) => {
+      const id = (d.id ?? d.Id ?? '').toLowerCase();
+      const label = (d.label ?? d.Label ?? '').toLowerCase();
+      return fuzzyLower.some((m) => id === m || label.includes(m));
+    });
+  }
+
+  const rawData = ds?.data ?? ds?.Data;
+  if (!ds || !Array.isArray(rawData)) return { map, points: [] };
+
+  const rawTo = block.to ?? block.To;
+  const echoPrefix = typeof rawTo === 'string' && rawTo.length >= 19 ? rawTo.slice(0, 19) : null;
+
+  const nonEchoPoints: Array<{ x: string; y: number }> = [];
+  for (const pt of rawData) {
+    const px = pt?.x ?? pt?.X;
+    const py = pt?.y ?? pt?.Y;
+    if (typeof px !== 'string' || typeof py !== 'number' || !Number.isFinite(py)) {
       continue;
     }
-    const key = pt.x.slice(0, keySliceLen);
-    map.set(key, roundDecimals === 1 ? round1(pt.y) : round2(pt.y));
-    if (!latest || pt.x >= latest.x) {
-      latest = { x: pt.x, y: pt.y };
+    if (echoPrefix && px.slice(0, 19) === echoPrefix) {
+      continue; // Strip synthetic "to" echo point (ADR-029)
     }
+    nonEchoPoints.push({
+      x: px,
+      y: roundDecimals === 1 ? round1(py) : round2(py),
+    });
   }
-  return { map, latest };
+
+  const subHourPoints = nonEchoPoints.filter((p) => !isOnExactHourStamp(p.x));
+  const selectedPoints =
+    subHourPoints.length > 0 ? subHourPoints : allowHourlyFallback ? nonEchoPoints : [];
+
+  if (selectedPoints.length === 0) {
+    return { map, points: [] };
+  }
+
+  // Absent hardware sensors in MELCloud Home internaltemperatures often return a flat 25.0 placeholder
+  if (ignoreFlat25 && selectedPoints.every((p) => Math.abs(p.y - 25) < 0.001)) {
+    return { map, points: [] };
+  }
+
+  selectedPoints.sort((a, b) => a.x.localeCompare(b.x));
+
+  for (const pt of selectedPoints) {
+    map.set(pt.x.slice(0, keySliceLen), pt.y);
+  }
+
+  const latest = selectedPoints[selectedPoints.length - 1];
+  const previous = selectedPoints.length >= 2 ? selectedPoints[selectedPoints.length - 2] : undefined;
+
+  return { map, points: selectedPoints, latest, previous };
 }
 
-interface ExtraReportMaps {
+export interface ExtraReportMaps {
   flow?: Map<string, number>;
   ret?: Map<string, number>;
   roomZ1?: Map<string, number>;
@@ -764,10 +889,268 @@ interface ExtraReportMaps {
   tank?: Map<string, number>;
   latestFlow?: number;
   latestReturn?: number;
+  prevFlow?: number;
+  prevReturn?: number;
+  prevDeltaT?: number;
+  latestFlowAt?: string;
+  explicitFlowZ1?: number;
+  explicitFlowZ2?: number;
   latestRoomZ1?: number;
+  latestRoomZ1At?: string;
   latestRoomZ2?: number;
+  latestRoomZ2At?: string;
   latestTank?: number;
+  latestOutdoor?: number;
   hasRealInternal?: boolean;
+}
+
+export function parseInternalTemperaturesBlocks(blocks: unknown[]): ExtraReportMaps {
+  const extra: ExtraReportMaps = {};
+  for (const rawBlock of blocks) {
+    if (!rawBlock || typeof rawBlock !== 'object') continue;
+    const block = rawBlock as CombinedReportBlock;
+    const datasets = block.datasets ?? block.Datasets;
+    if (!Array.isArray(datasets)) continue;
+
+    const flowDs = extractGenuineReportDataset(
+      block,
+      ['flow_temperature'],
+      ['intemp_report.dataset.labels.flow_temperature', 'température départ'],
+      { ignoreFlat25: true, allowHourlyFallback: true }
+    );
+    const retDs = extractGenuineReportDataset(
+      block,
+      ['return_temperature'],
+      ['intemp_report.dataset.labels.return_temperature', 'température de retour'],
+      { ignoreFlat25: true, allowHourlyFallback: true }
+    );
+    const flowZ1Ds = extractGenuineReportDataset(
+      block,
+      ['flow_temperature_zone1'],
+      ['flow_temperature_zone1'],
+      { ignoreFlat25: true, allowHourlyFallback: false }
+    );
+    const flowZ2Ds = extractGenuineReportDataset(
+      block,
+      ['flow_temperature_zone2'],
+      ['flow_temperature_zone2'],
+      { ignoreFlat25: true, allowHourlyFallback: false }
+    );
+    const tankDs = extractGenuineReportDataset(
+      block,
+      ['tank_water_temperature'],
+      ['tank_water_temperature', 'température du ballon'],
+      { ignoreFlat25: true, allowHourlyFallback: true }
+    );
+
+    if (flowDs.latest !== undefined) {
+      extra.flow = flowDs.map;
+      extra.latestFlow = round1(flowDs.latest.y);
+      extra.latestFlowAt = flowDs.latest.x;
+      if (flowDs.previous !== undefined) {
+        extra.prevFlow = round1(flowDs.previous.y);
+      }
+      extra.hasRealInternal = true;
+    }
+    if (retDs.latest !== undefined) {
+      extra.ret = retDs.map;
+      extra.latestReturn = round1(retDs.latest.y);
+      if (retDs.previous !== undefined) {
+        extra.prevReturn = round1(retDs.previous.y);
+      }
+    }
+    if (flowZ1Ds.latest !== undefined) {
+      extra.explicitFlowZ1 = round1(flowZ1Ds.latest.y);
+    }
+    if (flowZ2Ds.latest !== undefined) {
+      extra.explicitFlowZ2 = round1(flowZ2Ds.latest.y);
+    }
+    if (tankDs.latest !== undefined) {
+      extra.tank = tankDs.map;
+      extra.latestTank = round1(tankDs.latest.y);
+    }
+  }
+
+  if (typeof extra.prevFlow === 'number' && typeof extra.prevReturn === 'number') {
+    extra.prevDeltaT = round1(Math.max(0, extra.prevFlow - extra.prevReturn));
+  }
+  return extra;
+}
+
+export function parseComfortGraphBlocks(blocks: unknown[], into: ExtraReportMaps = {}): ExtraReportMaps {
+  for (const rawBlock of blocks) {
+    if (!rawBlock || typeof rawBlock !== 'object') continue;
+    const block = rawBlock as CombinedReportBlock;
+    const datasets = block.datasets ?? block.Datasets;
+    if (!Array.isArray(datasets)) continue;
+
+    const rz1Ds = extractGenuineReportDataset(
+      block,
+      ['room_temperature_zone1'],
+      ['room_temperature_zone1', 'zone 1 — température ambiante', 'zone 1 - température ambiante'],
+      { ignoreFlat25: false, allowHourlyFallback: true }
+    );
+    const rz2Ds = extractGenuineReportDataset(
+      block,
+      ['room_temperature_zone2'],
+      ['room_temperature_zone2', 'zone 2 : température ambiante', 'zone 2 - température ambiante'],
+      { ignoreFlat25: false, allowHourlyFallback: true }
+    );
+    const outDs = extractGenuineReportDataset(
+      block,
+      ['outside_temperature'],
+      ['outdoor_temperature', 'outside_temperature'],
+      { ignoreFlat25: false, allowHourlyFallback: true }
+    );
+
+    if (rz1Ds.latest !== undefined) {
+      into.roomZ1 = rz1Ds.map;
+      into.latestRoomZ1 = round1(rz1Ds.latest.y);
+      into.latestRoomZ1At = rz1Ds.latest.x;
+    }
+    if (rz2Ds.latest !== undefined) {
+      into.roomZ2 = rz2Ds.map;
+      into.latestRoomZ2 = round1(rz2Ds.latest.y);
+      into.latestRoomZ2At = rz2Ds.latest.x;
+    }
+    if (outDs.latest !== undefined) {
+      into.latestOutdoor = round1(outDs.latest.y);
+    }
+  }
+  return into;
+}
+
+interface ActualMeasureResponse {
+  measureData?: Array<{
+    deviceId?: string;
+    type?: string;
+    values?: Array<{ time?: string; value?: string }>;
+  }>;
+}
+
+async function fetchActualMeasureLatest(
+  contextUrl: string,
+  unitId: string,
+  headers: Record<string, string>,
+  measure: 'flow_temperature' | 'return_temperature'
+): Promise<{ latest?: number; previous?: number }> {
+  const now = new Date();
+  const from = new Date(now.getTime() - 4 * 3600_000);
+  const query = `from=${encodeURIComponent(
+    formatMelcloudActualSpaceUtc(from)
+  )}&to=${encodeURIComponent(formatMelcloudActualSpaceUtc(now))}&measure=${measure}`;
+  const urls = buildTelemetryActualUrls(contextUrl, unitId, query);
+
+  for (const url of urls) {
+    try {
+      const { data } = await fetchHomeJson<ActualMeasureResponse>(url, headers, 5_000);
+      const vals = data?.measureData?.[0]?.values;
+      if (!Array.isArray(vals) || vals.length === 0) continue;
+      const parsed = vals
+        .map((v) => ({
+          time: String(v.time ?? ''),
+          val: Number(v.value),
+        }))
+        .filter((v) => v.time && Number.isFinite(v.val))
+        .sort((a, b) => a.time.localeCompare(b.time));
+      if (parsed.length === 0) continue;
+      if (parsed.every((p) => Math.abs(p.val - 25) < 0.001)) continue;
+      return {
+        latest: round1(parsed[parsed.length - 1].val),
+        previous: parsed.length >= 2 ? round1(parsed[parsed.length - 2].val) : undefined,
+      };
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+  return {};
+}
+
+async function fetchHomeInternalAndComfortReports(
+  contextUrl: string,
+  unitId: string,
+  headers: Record<string, string>
+): Promise<ExtraReportMaps> {
+  const now = new Date();
+  const internalFrom = new Date(now.getTime() - 8 * 3600_000); // 8h max window per MELCloud Home ADR-023
+  const comfortFrom = new Date(now.getTime() - 24 * 3600_000); // 24h window for comfort-graph
+
+  const internalQuery = `unitId=${encodeURIComponent(
+    unitId
+  )}&period=Hourly&from=${encodeURIComponent(
+    formatMelcloudUtcReportIso(internalFrom)
+  )}&to=${encodeURIComponent(formatMelcloudUtcReportIso(now))}`;
+
+  const comfortQuery = `unitId=${encodeURIComponent(
+    unitId
+  )}&period=Hourly&from=${encodeURIComponent(
+    formatMelcloudUtcReportIso(comfortFrom)
+  )}&to=${encodeURIComponent(formatMelcloudUtcReportIso(now))}`;
+
+  const internalUrls = buildReportCandidateUrls(contextUrl, 'internaltemperatures', internalQuery);
+  const comfortUrls = buildReportCandidateUrls(contextUrl, 'comfort-graph', comfortQuery);
+
+  let extra: ExtraReportMaps = {};
+
+  for (const url of internalUrls) {
+    try {
+      const { data } = await fetchHomeJson<CombinedReportBlock | CombinedReportBlock[]>(url, headers, 6_000);
+      if (data) {
+        const blocks = Array.isArray(data) ? data : [data];
+        extra = parseInternalTemperaturesBlocks(blocks);
+        if (extra.hasRealInternal || extra.latestTank !== undefined) {
+          break;
+        }
+      }
+    } catch {
+      // Try next URL candidate (internaltemperatures intermittently 500s)
+    }
+  }
+
+  // Backup to /telemetry/telemetry/actual if internaltemperatures had an intermittent 500
+  if (extra.latestFlow === undefined || extra.latestReturn === undefined) {
+    const [flowActual, retActual] = await Promise.all([
+      extra.latestFlow === undefined
+        ? fetchActualMeasureLatest(contextUrl, unitId, headers, 'flow_temperature')
+        : Promise.resolve({} as { latest?: number; previous?: number }),
+      extra.latestReturn === undefined
+        ? fetchActualMeasureLatest(contextUrl, unitId, headers, 'return_temperature')
+        : Promise.resolve({} as { latest?: number; previous?: number }),
+    ]);
+    if (typeof flowActual.latest === 'number') {
+      extra.latestFlow = flowActual.latest;
+      extra.prevFlow = flowActual.previous;
+      extra.hasRealInternal = true;
+    }
+    if (typeof retActual.latest === 'number') {
+      extra.latestReturn = retActual.latest;
+      extra.prevReturn = retActual.previous;
+    }
+    if (typeof extra.prevFlow === 'number' && typeof extra.prevReturn === 'number') {
+      extra.prevDeltaT = round1(Math.max(0, extra.prevFlow - extra.prevReturn));
+    }
+  }
+
+  for (const url of comfortUrls) {
+    try {
+      const { data } = await fetchHomeJson<CombinedReportBlock | CombinedReportBlock[]>(url, headers, 6_000);
+      if (data) {
+        const blocks = Array.isArray(data) ? data : [data];
+        parseComfortGraphBlocks(blocks, extra);
+        if (
+          extra.latestRoomZ1 !== undefined ||
+          extra.latestRoomZ2 !== undefined ||
+          extra.latestOutdoor !== undefined
+        ) {
+          break;
+        }
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+
+  return extra;
 }
 
 async function fetchHomeCombinedTelemetry(
@@ -782,7 +1165,6 @@ async function fetchHomeCombinedTelemetry(
   weeklyScop?: number;
   extraReportMaps?: ExtraReportMaps;
 }> {
-  const origin = new URL(contextUrl).origin;
   const now = new Date();
   const parisNow = getParisDateParts(now);
   const todayYmd = parisNow.ymd;
@@ -794,9 +1176,9 @@ async function fetchHomeCombinedTelemetry(
   const yearStartDt = new Date(Date.UTC(parisNow.year, parisNow.month - 12, 1));
   const yearStartYmd = `${yearStartDt.getUTCFullYear()}-${pad(yearStartDt.getUTCMonth() + 1)}-01`;
 
-  const [yesterdayBlock, todayBlock, weeklyBlock, monthlyBlock] = await Promise.all([
+  const [yesterdayBlock, todayBlock, weeklyBlock, monthlyBlock, extraReportMaps] = await Promise.all([
     fetchCombinedReport(
-      origin,
+      contextUrl,
       unitId,
       headers,
       'Daily',
@@ -804,7 +1186,7 @@ async function fetchHomeCombinedTelemetry(
       `${todayYmd}T00:00:00.0000000`
     ),
     fetchCombinedReport(
-      origin,
+      contextUrl,
       unitId,
       headers,
       'Daily',
@@ -812,7 +1194,7 @@ async function fetchHomeCombinedTelemetry(
       `${tomorrowYmd}T00:00:00.0000000`
     ),
     fetchCombinedReport(
-      origin,
+      contextUrl,
       unitId,
       headers,
       'Weekly',
@@ -820,16 +1202,17 @@ async function fetchHomeCombinedTelemetry(
       `${tomorrowYmd}T00:00:00.0000000`
     ),
     fetchCombinedReport(
-      origin,
+      contextUrl,
       unitId,
       headers,
       'Monthly',
       `${yearStartYmd}T00:00:00.0000000`,
       `${tomorrowYmd}T00:00:00.0000000`
     ),
+    fetchHomeInternalAndComfortReports(contextUrl, unitId, headers),
   ]);
 
-  // Extract latest real outdoor temperature from today's (or yesterday's or weekly's) combined report
+  // Extract latest real outdoor temperature from today's (or yesterday's, comfort-graph, or weekly's) report
   const todayOut = extractDatasetMap(todayBlock, 'outside_temperature', 13);
   const yesterdayOut = extractDatasetMap(yesterdayBlock, 'outside_temperature', 13);
   const weeklyOut = extractDatasetMap(weeklyBlock, 'outside_temperature', 10);
@@ -839,6 +1222,8 @@ async function fetchHomeCombinedTelemetry(
       ? round1(todayOut.latest.y)
       : yesterdayOut.latest?.y !== undefined
       ? round1(yesterdayOut.latest.y)
+      : extraReportMaps.latestOutdoor !== undefined
+      ? round1(extraReportMaps.latestOutdoor)
       : weeklyOut.latest?.y !== undefined
       ? round1(weeklyOut.latest.y)
       : undefined;
@@ -870,7 +1255,6 @@ async function fetchHomeCombinedTelemetry(
         const cop = elec > 0.02 ? round2(thermal / elec) : 0;
         const outTemp = hourlyOutdoor.has(key) ? hourlyOutdoor.get(key)! : null;
         const isHc = slotParis.hour >= 22 || slotParis.hour < 6;
-        // Store a timestamp whose Paris hour matches slotParis.hour
         const isoSlot = new Date(slotDate);
         isoSlot.setUTCMinutes(0, 0, 0);
 
@@ -981,62 +1365,6 @@ async function fetchHomeCombinedTelemetry(
     }
   }
 
-  // Optional probe for MELCloud Home internal/comfort temperature report datasets (non-fatal)
-  const extraReportMaps: ExtraReportMaps = {};
-
-  try {
-    const qRange = `unitId=${encodeURIComponent(unitId)}&period=Daily&from=${encodeURIComponent(`${yesterdayYmd}T00:00:00.0000000`)}&to=${encodeURIComponent(`${tomorrowYmd}T00:00:00.0000000`)}`;
-    const candidatePaths = [
-      `/api/v1/report/internal-temperature?${qRange}`,
-      `/api/v1/report/internal-temperatures?${qRange}`,
-      `/api/v1/report/comfort?${qRange}`,
-      `/api/v1/report/comfort-report?${qRange}`,
-      `/api/v1/report/trendsummary?${qRange}`,
-      `/api/report/v1/trendsummary?${qRange}`,
-      `/api/telemetry/actual/${encodeURIComponent(unitId)}`,
-    ];
-    const extraRes = await Promise.allSettled(
-      candidatePaths.map((p) => fetchHomeJson<CombinedReportBlock | CombinedReportBlock[]>(`${origin}${p}`, headers, 4_000))
-    );
-    for (const r of extraRes) {
-      if (r.status !== 'fulfilled' || !r.value.data) continue;
-      const raw = r.value.data;
-      const blocks = Array.isArray(raw) ? raw : [raw];
-      for (const block of blocks) {
-        if (!block || !Array.isArray(block.datasets)) continue;
-        const flowDs = extractFlexibleDatasetMap(block, ['flow_temperature', 'flowtemperature', 'température départ'], 13, 1);
-        const retDs = extractFlexibleDatasetMap(block, ['return_temperature', 'returntemperature', 'température de retour'], 13, 1);
-        const rz1Ds = extractFlexibleDatasetMap(block, ['room_temperature_zone1', 'roomtemperaturezone1', 'zone 1 — température ambiante', 'zone 1 - température ambiante'], 13, 1);
-        const rz2Ds = extractFlexibleDatasetMap(block, ['room_temperature_zone2', 'roomtemperaturezone2', 'zone 2 : température ambiante', 'zone 2 - température ambiante'], 13, 1);
-        const tankDs = extractFlexibleDatasetMap(block, ['tank_water_temperature', 'tankwatertemperature', 'température du ballon'], 13, 1);
-
-        if (flowDs.map.size > 0) {
-          extraReportMaps.flow = flowDs.map;
-          extraReportMaps.latestFlow = flowDs.latest ? round1(flowDs.latest.y) : undefined;
-          extraReportMaps.hasRealInternal = true;
-        }
-        if (retDs.map.size > 0) {
-          extraReportMaps.ret = retDs.map;
-          extraReportMaps.latestReturn = retDs.latest ? round1(retDs.latest.y) : undefined;
-        }
-        if (rz1Ds.map.size > 0) {
-          extraReportMaps.roomZ1 = rz1Ds.map;
-          extraReportMaps.latestRoomZ1 = rz1Ds.latest ? round1(rz1Ds.latest.y) : undefined;
-        }
-        if (rz2Ds.map.size > 0) {
-          extraReportMaps.roomZ2 = rz2Ds.map;
-          extraReportMaps.latestRoomZ2 = rz2Ds.latest ? round1(rz2Ds.latest.y) : undefined;
-        }
-        if (tankDs.map.size > 0) {
-          extraReportMaps.tank = tankDs.map;
-          extraReportMaps.latestTank = tankDs.latest ? round1(tankDs.latest.y) : undefined;
-        }
-      }
-    }
-  } catch {
-    // Non-fatal fallback
-  }
-
   return {
     hourlyHistory,
     dailyHistory,
@@ -1143,20 +1471,37 @@ function enrichHomeSnapshotWithEnergy(
 
   // Apply real report flow/return/room values if returned by MELCloud reports
   const extra = energy.extraReportMaps;
+  const hasRealFlowReport = Boolean(
+    extra && (typeof extra.latestFlow === 'number' || typeof extra.latestReturn === 'number')
+  );
   if (extra) {
     if (snapshot.zone1 && typeof extra.latestFlow === 'number') {
       snapshot.zone1.flowTemp = extra.latestFlow;
       snapshot.zone1.targetFlowTemp = extra.latestFlow;
-      if (snapshot.zone2) snapshot.zone2.flowTemp = extra.latestFlow;
+      if (snapshot.zone2) {
+        snapshot.zone2.flowTemp = extra.explicitFlowZ2 ?? extra.latestFlow;
+      }
+    }
+    if (snapshot.zone1 && typeof extra.explicitFlowZ1 === 'number') {
+      snapshot.zone1.flowTemp = extra.explicitFlowZ1;
     }
     if (snapshot.zone1 && typeof extra.latestReturn === 'number') {
       snapshot.zone1.returnTemp = extra.latestReturn;
       if (snapshot.zone2) snapshot.zone2.returnTemp = extra.latestReturn;
     }
-    if (snapshot.zone1 && typeof extra.latestRoomZ1 === 'number') {
+    // Use comfort-graph room temps ONLY when close to /context (captures 0.1°C precision without stale override)
+    if (
+      snapshot.zone1 &&
+      typeof extra.latestRoomZ1 === 'number' &&
+      Math.abs(extra.latestRoomZ1 - snapshot.zone1.roomTemp) <= 0.45
+    ) {
       snapshot.zone1.roomTemp = extra.latestRoomZ1;
     }
-    if (snapshot.zone2 && typeof extra.latestRoomZ2 === 'number') {
+    if (
+      snapshot.zone2 &&
+      typeof extra.latestRoomZ2 === 'number' &&
+      Math.abs(extra.latestRoomZ2 - snapshot.zone2.roomTemp) <= 0.45
+    ) {
       snapshot.zone2.roomTemp = extra.latestRoomZ2;
     }
     if (snapshot.dhw && typeof extra.latestTank === 'number') {
@@ -1171,7 +1516,7 @@ function enrichHomeSnapshotWithEnergy(
   if (snapshot.zone1 && snapshot.zone2) {
     const circulatorOn =
       snapshot.telemetry.circulatorActive === true ||
-      (snapshot.telemetry.deltaTK >= 1.5 && snapshot.zone1.flowTemp >= 27) ||
+      (snapshot.telemetry.deltaTK >= 1.5 && snapshot.zone1.flowTemp >= 25.5) ||
       snapshot.telemetry.thermalPowerW >= 250;
     snapshot.telemetry.circulatorActive = isRunning ? circulatorOn : false;
 
@@ -1184,8 +1529,12 @@ function enrichHomeSnapshotWithEnergy(
       hasZone2: snapshot.zone2.enabled,
       controlModeZ1: snapshot.zone1.controlMode,
       controlModeZ2: snapshot.zone2.controlMode,
+      explicitFlowZ1: extra?.explicitFlowZ1,
+      explicitFlowZ2: extra?.explicitFlowZ2,
       flowTemp: snapshot.zone1.flowTemp,
       returnTemp: snapshot.zone1.returnTemp,
+      flowTempIsReal: hasRealFlowReport,
+      prevDeltaT: extra?.prevDeltaT,
       thermalPowerW: snapshot.telemetry.thermalPowerW,
       circulatorRunning: circulatorOn,
     });
@@ -1338,6 +1687,7 @@ export async function connectMelcloudAccount(
       accountLabel: `${labelPrefix} · MELCloud Home (Lecture seule)`,
       deviceId: unitId,
       lastEnergySyncMs: Date.now(),
+      lastInternalSyncMs: Date.now(),
       lastKnownOutdoorTemp: energy.liveOutdoorTemp,
       lastEnergyData: energy,
     };
@@ -1652,6 +2002,7 @@ function parseHomeUnitToSnapshot(
     explicitOpZone2: opZone2Raw,
     flowTemp,
     returnTemp,
+    flowTempIsReal: rawFlow !== undefined && rawReturn !== undefined,
     circulatorRunning: explicitCirculator ?? explicitPumpZ2 ?? isRawRunning,
   });
   const operationMode = dissoc.refinedOperationMode;
@@ -1863,7 +2214,7 @@ function parseClassicAtwToSnapshot(deviceWrapper: Record<string, unknown>): Part
 
 export async function refreshMelcloudState(
   auth: MelcloudSessionAuth
-): Promise<Partial<EcodanState>> {
+): Promise<{ snapshot: Partial<EcodanState>; unitMeta?: MelcloudUnitMeta }> {
   if (auth.platform === 'melcloud_home') {
     const headers = buildHomeHeaders(auth);
     const contextUrl = auth.homeBaseUrl ?? MELCLOUD_HOME_CANDIDATE_URLS[0];
@@ -1887,16 +2238,66 @@ export async function refreshMelcloudState(
     const nowMs = Date.now();
     if (!auth.lastEnergySyncMs || nowMs - auth.lastEnergySyncMs >= ENERGY_REFRESH_INTERVAL_MS) {
       auth.lastEnergySyncMs = nowMs;
+      auth.lastInternalSyncMs = nowMs;
       const energy = await fetchHomeCombinedTelemetry(contextUrl, auth.deviceId, headers);
       if (typeof energy.liveOutdoorTemp === 'number') {
         auth.lastKnownOutdoorTemp = energy.liveOutdoorTemp;
       }
       auth.lastEnergyData = energy;
       enrichHomeSnapshotWithEnergy(snapshot, energy);
-    } else if (auth.lastEnergyData) {
-      enrichHomeSnapshotWithEnergy(snapshot, auth.lastEnergyData);
+    } else {
+      if (
+        !auth.lastInternalSyncMs ||
+        nowMs - auth.lastInternalSyncMs >= INTERNAL_TEMP_REFRESH_INTERVAL_MS
+      ) {
+        auth.lastInternalSyncMs = nowMs;
+        try {
+          const freshExtra = await fetchHomeInternalAndComfortReports(
+            contextUrl,
+            auth.deviceId,
+            headers
+          );
+          if (
+            freshExtra.hasRealInternal ||
+            freshExtra.latestRoomZ1 !== undefined ||
+            freshExtra.latestRoomZ2 !== undefined ||
+            freshExtra.latestOutdoor !== undefined
+          ) {
+            auth.lastEnergyData = {
+              ...(auth.lastEnergyData ?? {}),
+              extraReportMaps: freshExtra,
+              liveOutdoorTemp:
+                auth.lastEnergyData?.liveOutdoorTemp ?? freshExtra.latestOutdoor,
+            };
+          }
+        } catch {
+          // Keep cached extraReportMaps on transient error
+        }
+      }
+      if (auth.lastEnergyData) {
+        enrichHomeSnapshotWithEnergy(snapshot, auth.lastEnergyData);
+      }
     }
-    return snapshot;
+
+    const hasRawFlow =
+      getHomeSetting(found.unit, 'FlowTemperature', 'flowTemperature', 'FlowTemperatureZone1') !==
+        undefined || Boolean(auth.lastEnergyData?.extraReportMaps?.hasRealInternal);
+    const z1Room = snapshot.zone1?.roomTemp ?? 20;
+    const z2Room = snapshot.zone2?.roomTemp ?? 20;
+    const hasTenthRoom =
+      Math.abs(z1Room * 2 - Math.round(z1Room * 2)) > 0.05 ||
+      Math.abs(z2Room * 2 - Math.round(z2Room * 2)) > 0.05;
+
+    return {
+      snapshot,
+      unitMeta: {
+        flowTempEstimated: !hasRawFlow,
+        internalTempSource: auth.lastEnergyData?.extraReportMaps?.hasRealInternal
+          ? 'melcloud_report'
+          : 'estimated',
+        roomTempResolution: hasTenthRoom ? 0.1 : 0.5,
+      },
+    };
   }
 
   // MELCloud Classic refresh
@@ -1915,7 +2316,7 @@ export async function refreshMelcloudState(
     for (const dev of devices) {
       const d = dev as Record<string, unknown>;
       if (String(d.DeviceID) === auth.deviceId) {
-        return parseClassicAtwToSnapshot(d);
+        return { snapshot: parseClassicAtwToSnapshot(d) };
       }
     }
   }

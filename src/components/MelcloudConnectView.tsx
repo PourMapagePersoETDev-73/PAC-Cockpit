@@ -4,6 +4,7 @@ import type { EcodanState } from '../shared/types.ts';
 
 interface MelcloudConnectViewProps {
   state: EcodanState;
+  staticMode?: boolean;
   onConnect: (payload: {
     platform: 'melcloud_home' | 'melcloud_classic';
     username?: string;
@@ -32,6 +33,7 @@ external_components:
 
 export function MelcloudConnectView({
   state,
+  staticMode = false,
   onConnect,
   onDisconnect,
   connecting,
@@ -77,6 +79,12 @@ export function MelcloudConnectView({
 
   return (
     <div className="space-y-6">
+      {staticMode && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs text-amber-900 leading-relaxed">
+          <strong>Hébergement statique GitHub Pages détecté :</strong> l’interface complète, les graphiques et les 4 thèmes fonctionnent ici en simulation locale. Pour connecter votre pompe à chaleur MELCloud Home en direct (les navigateurs bloquent l’API Mitsubishi sans serveur relais), lancez l’application en local avec <span className="font-mono font-semibold">npm install &amp;&amp; npm run dev</span>.
+        </div>
+      )}
+
       {/* Current Connection Status + Security Summary */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">

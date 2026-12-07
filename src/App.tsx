@@ -38,6 +38,11 @@ import {
   MelcloudMirrorView,
   type MirrorSectionTab,
 } from './components/MelcloudMirrorView.tsx';
+import {
+  createInitialEcodanState,
+  recalculateHistoryCosts,
+  stepSimulation,
+} from '../server/ecodanEngine.ts';
 import { ThemeSelectorView } from './components/ThemeSelectorView.tsx';
 import { UpdateModal } from './components/UpdateModal.tsx';
 
@@ -114,6 +119,7 @@ export default function App() {
     }
   });
   const [state, setState] = useState<EcodanState | null>(null);
+  const [staticMode, setStaticMode] = useState(false);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -126,11 +132,45 @@ export default function App() {
     return h;
   }, [sessionToken]);
 
+  const enterStaticMode = useCallback(() => {
+    setStaticMode(true);
+    setState((prev) => {
+      if (prev) {
+        const cloned: EcodanState = {
+          ...prev,
+          telemetry: { ...prev.telemetry },
+          zone1: { ...prev.zone1 },
+          zone2: { ...prev.zone2 },
+          dhw: { ...prev.dhw },
+          tariff: { ...prev.tariff },
+          connection: { ...prev.connection },
+        };
+        return stepSimulation(cloned);
+      }
+      const initial = createInitialEcodanState();
+      initial.connection.accountLabel = 'Aperçu statique GitHub Pages (Simulation locale)';
+      return initial;
+    });
+    setErrorMsg(null);
+  }, []);
+
   const fetchState = useCallback(
     async (manual = false) => {
+      if (staticMode) {
+        if (manual) setSyncing(true);
+        enterStaticMode();
+        setLoading(false);
+        setSyncing(false);
+        return;
+      }
       if (manual) setSyncing(true);
       try {
         const res = await fetch('/api/ecodan/state', { headers: authHeaders() });
+        const ct = (res.headers.get('content-type') ?? '').toLowerCase();
+        if (res.status === 404 || !ct.includes('json')) {
+          enterStaticMode();
+          return;
+        }
         if (!res.ok) throw new Error(`Erreur serveur (${res.status})`);
         const data = (await res.json()) as EcodanState;
         if (sessionToken && data.connection.source === 'simulation') {
@@ -144,13 +184,17 @@ export default function App() {
         setState(data);
         setErrorMsg(null);
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : 'Impossible de joindre le serveur.');
+        if (window.location.hostname.endsWith('.github.io')) {
+          enterStaticMode();
+        } else {
+          setErrorMsg(err instanceof Error ? err.message : 'Impossible de joindre le serveur.');
+        }
       } finally {
         setLoading(false);
         setSyncing(false);
       }
     },
-    [authHeaders]
+    [authHeaders, enterStaticMode, sessionToken, staticMode]
   );
 
   useEffect(() => {
@@ -164,14 +208,19 @@ export default function App() {
 
   useEffect(() => {
     void fetchState(false);
-    fetch('/api/system/version')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((info: SystemVersionInfo | null) => {
-        if (info?.displayVersion) setAppVersion(info.displayVersion);
-      })
-      .catch(() => {
-        // fallback V1.1
-      });
+    if (!window.location.hostname.endsWith('.github.io')) {
+      fetch('/api/system/version')
+        .then((r) => {
+          const ct = (r.headers.get('content-type') ?? '').toLowerCase();
+          return r.ok && ct.includes('json') ? r.json() : null;
+        })
+        .then((info: SystemVersionInfo | null) => {
+          if (info?.displayVersion) setAppVersion(info.displayVersion);
+        })
+        .catch(() => {
+          // fallback V1.1
+        });
+    }
   }, [fetchState]);
 
   useEffect(() => {
@@ -183,6 +232,10 @@ export default function App() {
   }, [fetchState, state?.connection.pollingIntervalSec]);
 
   const sendControl = async (cmd: ControlCommandPayload) => {
+    if (staticMode) {
+      setErrorMsg('Mode lecture seule actif · commandes PAC verrouillées.');
+      return;
+    }
     setSaving(true);
     try {
       const res = await fetch('/api/ecodan/control', {
@@ -202,6 +255,10 @@ export default function App() {
   };
 
   const handleSaveCurve = async (zoneId: 1 | 2, curve: CurvePoint[]) => {
+    if (staticMode) {
+      setErrorMsg('Mode lecture seule actif · modification de courbe verrouillée.');
+      return;
+    }
     setSaving(true);
     try {
       const res = await fetch('/api/ecodan/curve', {
@@ -218,6 +275,17 @@ export default function App() {
   };
 
   const handleSaveTariff = async (config: Partial<TariffConfig>) => {
+    if (staticMode) {
+      setState((prev) => {
+        if (!prev) return prev;
+        const next: EcodanState = {
+          ...prev,
+          tariff: { ...prev.tariff, ...config },
+        };
+        return recalculateHistoryCosts(next);
+      });
+      return;
+    }
     setSaving(true);
     try {
       const res = await fetch('/api/ecodan/tariff', {
@@ -234,6 +302,17 @@ export default function App() {
   };
 
   const handleToggleRule = async (ruleId: string, enabled: boolean) => {
+    if (staticMode) {
+      setState((prev) =>
+        prev
+          ? {
+              ...prev,
+              rules: prev.rules.map((r) => (r.id === ruleId ? { ...r, enabled } : r)),
+            }
+          : prev
+      );
+      return;
+    }
     setSaving(true);
     try {
       const res = await fetch(`/api/ecodan/rules/${encodeURIComponent(ruleId)}`, {
@@ -254,6 +333,12 @@ export default function App() {
     password?: string;
     homeSessionToken?: string;
   }) => {
+    if (staticMode) {
+      setConnectError(
+        'Connexion directe impossible depuis GitHub Pages (hébergement statique sans serveur relais). Démarrez le serveur local (npm run dev) pour connecter MELCloud Home.'
+      );
+      return;
+    }
     setSaving(true);
     setConnectError(null);
     try {
@@ -942,6 +1027,7 @@ export default function App() {
           {state && activeTab === 'connection' && (
             <MelcloudConnectView
               state={state}
+              staticMode={staticMode}
               onConnect={handleConnectMelcloud}
               onDisconnect={handleDisconnectMelcloud}
               connecting={saving}
@@ -967,6 +1053,7 @@ export default function App() {
         open={updateModalOpen}
         onClose={() => setUpdateModalOpen(false)}
         appVersion={appVersion}
+        staticMode={staticMode}
         onSyncData={async () => {
           await fetchState(true);
         }}

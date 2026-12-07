@@ -331,26 +331,35 @@ export function MelcloudMirrorView({
           {/* Dissociation & Hydraulic Confirmation Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="bg-white border border-slate-200 rounded-xl p-3.5">
-              <div className="text-[11px] text-slate-500">Circulateurs Z1 / Z2</div>
+              <div className="text-[11px] text-slate-500">
+                {state.connection.source === 'simulation'
+                  ? 'Circulateurs Z1 / Z2'
+                  : 'Distribution Z1 / Z2 (inférée)'}
+              </div>
               <div className="text-sm font-semibold text-slate-900 mt-1">
                 {dhwActive
                   ? 'Priorité ballon ECS'
                   : z1Active && z2Active
-                  ? 'Z1 + Z2 en route'
+                  ? 'Z1 + Z2 actives'
                   : z2Active
-                  ? 'Z2 en route · Z1 arrêté'
+                  ? 'Z2 seule présumée active'
                   : z1Active
-                  ? 'Z1 en route · Z2 arrêté'
+                  ? 'Z1 seule présumée active'
                   : 'À l’arrêt / veille'}
               </div>
-              <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-                Débit {state.telemetry.primaryFlowLpm > 0 ? `${state.telemetry.primaryFlowLpm.toFixed(1)} L/min` : '—'}
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                {state.connection.source === 'simulation'
+                  ? `Débit ${state.telemetry.primaryFlowLpm > 0 ? `${state.telemetry.primaryFlowLpm.toFixed(1)} L/min` : '—'}`
+                  : 'Circulateurs non exposés par MELCloud'}
               </div>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-3.5">
               <div className="text-[11px] text-slate-500">
-                Températures eau {state.connection.flowTempEstimated ? '(estimées)' : '(MELCloud)'}
+                Départ / Retour{' '}
+                {state.connection.internalTempSource === 'melcloud_report' || !state.connection.flowTempEstimated
+                  ? '(MELCloud)'
+                  : '(estimées)'}
               </div>
               <div className="text-sm font-mono font-semibold tabular-nums text-slate-900 mt-1">
                 {state.zone1.flowTemp.toFixed(1)}° → {state.zone1.returnTemp.toFixed(1)}°
@@ -391,7 +400,7 @@ export function MelcloudMirrorView({
             <div className="flex items-start gap-2.5 text-slate-600">
               <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
               <span>
-                <strong>Dissociation &amp; hystérésis :</strong> chaque carte croise le statut MELCloud, le ΔT départ/retour, l’activité du circulateur et l’écart réel à la consigne (hystérésis FTC ±0,5 °C).
+                <strong>Dissociation hydraulique :</strong> l’API MELCloud Home ne remonte pas l’état des 2 circulateurs ni les sondes par zone. L’analyse croise donc le vrai <strong>ΔT Départ/Retour</strong> (dissipation 16 radiateurs vs 1 radiateur), la puissance thermique et les consignes.
               </span>
             </div>
             <span className="font-mono tabular-nums text-slate-700 font-semibold shrink-0">

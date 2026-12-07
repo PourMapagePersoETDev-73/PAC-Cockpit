@@ -13,28 +13,150 @@ interface UpdateModalProps {
   open: boolean;
   onClose: () => void;
   appVersion: string;
+  staticMode?: boolean;
   onSyncData: () => Promise<void>;
 }
 
 const GITHUB_REPO_STORAGE_KEY = 'ecodan_github_repo';
+const REPO_SLUG_REGEX = /^[a-zA-Z0-9_.-]{1,64}\/[a-zA-Z0-9_.-]{1,64}$/;
+
+function detectGithubPagesRepo(): string {
+  try {
+    const host = window.location.hostname.toLowerCase();
+    if (host.endsWith('.github.io')) {
+      const owner = host.split('.')[0];
+      const repo = window.location.pathname.split('/').filter(Boolean)[0];
+      if (owner && repo) {
+        const candidate = `${owner}/${repo}`;
+        if (REPO_SLUG_REGEX.test(candidate)) return candidate;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+function compareSemverClient(a: string, b: string): number {
+  const pa = a.replace(/^[vV]/, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b.replace(/^[vV]/, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length, 3); i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function formatDisplayVerClient(rawVer: string): string {
+  const clean = rawVer.replace(/^[vV]/, '').trim();
+  const parts = clean.split('.');
+  if (parts.length >= 2 && parts[2] === '0') return `V${parts[0]}.${parts[1]}`;
+  return `V${clean}`;
+}
 
 export function UpdateModal({
   open,
   onClose,
   appVersion,
+  staticMode = false,
   onSyncData,
 }: UpdateModalProps) {
   const [repoSlug, setRepoSlug] = useState<string>(() => {
     try {
-      return window.localStorage.getItem(GITHUB_REPO_STORAGE_KEY) ?? '';
+      return window.localStorage.getItem(GITHUB_REPO_STORAGE_KEY) || detectGithubPagesRepo();
     } catch {
-      return '';
+      return detectGithubPagesRepo();
     }
   });
   const [checking, setChecking] = useState(false);
   const [applying, setApplying] = useState(false);
   const [result, setResult] = useState<UpdateCheckResult | null>(null);
   const [applyFeedback, setApplyFeedback] = useState<string | null>(null);
+
+  const checkDirectGithub = async (slug: string): Promise<UpdateCheckResult> => {
+    if (!slug) {
+      return {
+        currentVersion: appVersion,
+        latestVersion: appVersion,
+        updateAvailable: false,
+        canApplyGitPull: false,
+        status: 'no_repo_configured',
+        message: `Version actuelle ${appVersion}. Indiquez votre dépôt GitHub (utilisateur/depot).`,
+        checkedAt: new Date().toISOString(),
+      };
+    }
+    if (!REPO_SLUG_REGEX.test(slug)) {
+      return {
+        currentVersion: appVersion,
+        latestVersion: null,
+        updateAvailable: false,
+        canApplyGitPull: false,
+        status: 'error',
+        message: 'Format invalide. Utilisez le format utilisateur/depot.',
+        checkedAt: new Date().toISOString(),
+      };
+    }
+    let remoteVer: string | null = null;
+    let releaseUrl = `https://github.com/${slug}`;
+    try {
+      const relRes = await fetch(`https://api.github.com/repos/${slug}/releases/latest`, {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (relRes.ok) {
+        const rel = (await relRes.json()) as { tag_name?: string; html_url?: string };
+        if (rel.tag_name) remoteVer = rel.tag_name;
+        if (rel.html_url) releaseUrl = rel.html_url;
+      }
+    } catch {
+      // ignore
+    }
+    if (!remoteVer) {
+      for (const branch of ['main', 'master']) {
+        try {
+          const pkgRes = await fetch(
+            `https://raw.githubusercontent.com/${slug}/${branch}/package.json`
+          );
+          if (pkgRes.ok) {
+            const pkg = (await pkgRes.json()) as { version?: string };
+            if (pkg.version) {
+              remoteVer = pkg.version;
+              break;
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+    if (!remoteVer) {
+      return {
+        currentVersion: appVersion,
+        latestVersion: null,
+        updateAvailable: false,
+        canApplyGitPull: false,
+        repoSlug: slug,
+        releaseUrl,
+        status: 'error',
+        message: `Impossible de lire la version sur GitHub (${slug}). Vérifiez que le dépôt est public.`,
+        checkedAt: new Date().toISOString(),
+      };
+    }
+    const displayRemote = formatDisplayVerClient(remoteVer);
+    const isNewer = compareSemverClient(remoteVer, appVersion) > 0;
+    return {
+      currentVersion: appVersion,
+      latestVersion: displayRemote,
+      updateAvailable: isNewer,
+      canApplyGitPull: false,
+      repoSlug: slug,
+      releaseUrl,
+      status: isNewer ? 'update_available' : 'up_to_date',
+      message: isNewer
+        ? `Nouvelle version ${displayRemote} disponible sur GitHub !`
+        : `Votre application (${appVersion}) est à jour.`,
+      checkedAt: new Date().toISOString(),
+    };
+  };
 
   const runCheck = async (customRepo?: string) => {
     const slug = (customRepo ?? repoSlug).trim();
@@ -50,29 +172,27 @@ export function UpdateModal({
     setApplyFeedback(null);
     try {
       await onSyncData();
+      if (staticMode) {
+        setResult(await checkDirectGithub(slug));
+        return;
+      }
       const res = await fetch('/api/system/check-update', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ repoSlug: slug }),
       });
+      const ct = (res.headers.get('content-type') ?? '').toLowerCase();
+      if (!res.ok || !ct.includes('json')) {
+        setResult(await checkDirectGithub(slug));
+        return;
+      }
       const json = (await res.json()) as UpdateCheckResult;
       if (json.repoSlug && !slug) {
         setRepoSlug(json.repoSlug);
       }
       setResult(json);
-    } catch (err) {
-      setResult({
-        currentVersion: appVersion,
-        latestVersion: null,
-        updateAvailable: false,
-        canApplyGitPull: false,
-        status: 'error',
-        message:
-          err instanceof Error
-            ? err.message
-            : 'Impossible de vérifier les mises à jour.',
-        checkedAt: new Date().toISOString(),
-      });
+    } catch {
+      setResult(await checkDirectGithub(slug));
     } finally {
       setChecking(false);
     }

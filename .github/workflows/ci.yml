@@ -1,4 +1,4 @@
-name: Ecodan Cockpit CI
+name: Ecodan Cockpit CI & Pages
 
 on:
   push:
@@ -11,6 +11,15 @@ on:
         description: Version Node.js
         required: false
         default: '22'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
 
 jobs:
   build-and-lint:
@@ -32,12 +41,31 @@ jobs:
       - name: Vérification TypeScript (lint)
         run: npm run lint
 
-      - name: Build de production (Vite)
-        run: npm run build
+      - name: Build de production (Vite pour GitHub Pages)
+        run: |
+          npm run build -- --base="/${{ github.event.repository.name }}/"
+          cp dist/index.html dist/404.html
 
-      - name: Archiver le build (dist)
-        uses: actions/upload-artifact@v4
+      - name: Configurer GitHub Pages
+        if: github.event_name != 'pull_request'
+        uses: actions/configure-pages@v5
+
+      - name: Préparer l’artefact GitHub Pages
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
         with:
-          name: ecodan-cockpit-dist
           path: dist
-          retention-days: 14
+
+  deploy:
+    name: Déployer sur GitHub Pages
+    needs: build-and-lint
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Déployer vers GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
