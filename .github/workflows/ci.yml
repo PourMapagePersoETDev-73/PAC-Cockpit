@@ -27,12 +27,7 @@ jobs:
           node-version: ${{ inputs.node_version || '22' }}
 
       - name: Installer les dépendances
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+        run: npm install --legacy-peer-deps
 
       - name: Vérification TypeScript (lint)
         run: npm run lint
