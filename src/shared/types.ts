@@ -1,0 +1,239 @@
+export type ConnectionSource = 'simulation' | 'melcloud_home' | 'melcloud_classic';
+
+export type OperationMode =
+  | 'heating_z1'
+  | 'heating_z2'
+  | 'heating_both'
+  | 'dhw'
+  | 'defrost'
+  | 'idle'
+  | 'off'
+  | 'holiday';
+
+export type ZoneControlMode = 'room_thermostat' | 'flow_temp' | 'compensation_curve';
+
+export type DhwMode = 'normal' | 'eco';
+
+export type TariffPlanType = 'base' | 'hphc' | 'tempo';
+
+export type TempoDayColor = 'bleu' | 'blanc' | 'rouge';
+
+export interface CurvePoint {
+  outdoorTemp: number;
+  flowTemp: number;
+}
+
+export interface ZoneState {
+  id: 1 | 2;
+  name: string;
+  enabled: boolean;
+  emitterType: 'plancher_chauffant' | 'radiateurs';
+  roomTemp: number;
+  targetRoomTemp: number;
+  flowTemp: number;
+  targetFlowTemp: number;
+  returnTemp: number;
+  controlMode: ZoneControlMode;
+  curve: CurvePoint[];
+  activeHeating?: boolean;
+  heatingReason?: string;
+}
+
+export interface DhwState {
+  tankTemp: number;
+  targetTankTemp: number;
+  mode: DhwMode;
+  forcedBoost: boolean;
+  tankVolumeLiters: number;
+  legionellaNextAt: string;
+}
+
+export interface ZubadanTelemetry {
+  electricalPowerW: number;
+  thermalPowerW: number;
+  instantCop: number;
+  seasonalCop: number;
+  compressorFreqHz: number;
+  compressorModulationPct: number;
+  flashInjectionActive: boolean;
+  defrostActive: boolean;
+  primaryFlowLpm: number;
+  outdoorTemp: number;
+  deltaTK: number;
+  silentMode: boolean;
+  dailyElecKwh: number;
+  dailyThermalKwh: number;
+  dailyCostEur: number;
+  monthlyProjectedEur: number;
+  dailyFreeAirKwh: number;
+  waterPressureBar?: number | null;
+  circulatorActive?: boolean;
+}
+
+export interface TariffConfig {
+  plan: TariffPlanType;
+  basePriceEur: number;
+  hpPriceEur: number;
+  hcPriceEur: number;
+  hcStartHour: number;
+  hcEndHour: number;
+  tempoColorToday: TempoDayColor;
+  tempoBleuHpEur: number;
+  tempoBleuHcEur: number;
+  tempoBlancHpEur: number;
+  tempoBlancHcEur: number;
+  tempoRougeHpEur: number;
+  tempoRougeHcEur: number;
+  currentIsOffPeak: boolean;
+  currentPriceEurPerKwh: number;
+}
+
+export interface AutomationRule {
+  id: string;
+  title: string;
+  description: string;
+  enabled: boolean;
+  triggerSummary: string;
+  actionSummary: string;
+  category: 'tariff' | 'dhw' | 'efficiency';
+  lastTriggeredAt: string | null;
+}
+
+export interface RealtimeSample {
+  timestamp: string;
+  label: string;
+  electricalKw: number;
+  thermalKw: number;
+  cop: number;
+  outdoorTemp: number;
+  flowTemp: number;
+  returnTemp: number;
+  isOffPeak: boolean;
+  costPerHour: number;
+}
+
+export interface EnergyHistoryPoint {
+  label: string;
+  dateIso: string;
+  elecPeakKwh: number;
+  elecOffPeakKwh: number;
+  thermalKwh: number;
+  avgCop: number;
+  avgOutdoorTemp: number | null;
+  costEur: number;
+}
+
+export type ThemeId = 'clair' | 'sombre' | 'bleu' | 'vert';
+
+export interface SystemVersionInfo {
+  version: string;
+  displayVersion: string;
+  gitAvailable: boolean;
+  hasGitRemote: boolean;
+  repoSlug: string | null;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  canApplyGitPull: boolean;
+  status: 'up_to_date' | 'update_available' | 'no_repo_configured' | 'error';
+  message: string;
+  releaseUrl?: string;
+  repoSlug?: string | null;
+  checkedAt: string;
+}
+
+export interface MelcloudErrorEntry {
+  timestamp: string;
+  code: string;
+  severity: 'info' | 'warning' | 'error';
+  message: string;
+}
+
+export interface MirrorHistoryPoint {
+  timestamp: string;
+  label: string;
+  roomTempZ1: number;
+  targetTempZ1: number;
+  roomTempZ2: number;
+  targetTempZ2: number;
+  tankTemp: number;
+  targetTankTemp: number;
+  flowTemp: number;
+  returnTemp: number;
+  outdoorTemp: number;
+  mode: 'heating' | 'dhw' | 'defrost' | 'idle' | 'off';
+  activeZone: 'z1' | 'z2' | 'both' | 'none';
+}
+
+export interface WifiDiagnostics {
+  rssiDbm: number;
+  qualityPct: number;
+  qualityLabel: string;
+  adapterModel: string;
+  lastCommunicationAt: string;
+  online: boolean;
+}
+
+export interface ConnectionStatus {
+  source: ConnectionSource;
+  connected: boolean;
+  accountLabel: string;
+  deviceId: string;
+  unitModel: string;
+  wifiAdapter: string;
+  controllerVersion: string;
+  lastSyncAt: string;
+  pollingIntervalSec: number;
+  lastError: string | null;
+  flowTempEstimated?: boolean;
+  powerEstimatedFromEnergy?: boolean;
+  internalTempSource?: 'melcloud_report' | 'estimated';
+  roomTempResolution?: 0.5 | 0.1;
+}
+
+export interface EcodanState {
+  power: boolean;
+  readOnlyMode: boolean;
+  holidayMode: boolean;
+  operationMode: OperationMode;
+  connection: ConnectionStatus;
+  telemetry: ZubadanTelemetry;
+  zone1: ZoneState;
+  zone2: ZoneState;
+  dhw: DhwState;
+  tariff: TariffConfig;
+  rules: AutomationRule[];
+  realtimeSeries: RealtimeSample[];
+  hourlyHistory: EnergyHistoryPoint[];
+  dailyHistory: EnergyHistoryPoint[];
+  monthlyHistory: EnergyHistoryPoint[];
+  wifi?: WifiDiagnostics;
+  errorLog?: MelcloudErrorEntry[];
+  mirrorHistory?: MirrorHistoryPoint[];
+}
+
+export interface ControlCommandPayload {
+  power?: boolean;
+  holidayMode?: boolean;
+  silentMode?: boolean;
+  zone1?: {
+    targetRoomTemp?: number;
+    targetFlowTemp?: number;
+    controlMode?: ZoneControlMode;
+  };
+  zone2?: {
+    enabled?: boolean;
+    targetRoomTemp?: number;
+    targetFlowTemp?: number;
+    controlMode?: ZoneControlMode;
+  };
+  dhw?: {
+    targetTankTemp?: number;
+    mode?: DhwMode;
+    forcedBoost?: boolean;
+  };
+  outdoorTempOverride?: number;
+}

@@ -1,0 +1,256 @@
+import { useEffect, useState } from 'react';
+import {
+  ArrowDownCircle,
+  CheckCircle2,
+  ExternalLink,
+  GitBranch,
+  RefreshCw,
+  X,
+} from 'lucide-react';
+import type { UpdateCheckResult } from '../shared/types.ts';
+
+interface UpdateModalProps {
+  open: boolean;
+  onClose: () => void;
+  appVersion: string;
+  onSyncData: () => Promise<void>;
+}
+
+const GITHUB_REPO_STORAGE_KEY = 'ecodan_github_repo';
+
+export function UpdateModal({
+  open,
+  onClose,
+  appVersion,
+  onSyncData,
+}: UpdateModalProps) {
+  const [repoSlug, setRepoSlug] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem(GITHUB_REPO_STORAGE_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const [checking, setChecking] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [result, setResult] = useState<UpdateCheckResult | null>(null);
+  const [applyFeedback, setApplyFeedback] = useState<string | null>(null);
+
+  const runCheck = async (customRepo?: string) => {
+    const slug = (customRepo ?? repoSlug).trim();
+    if (slug) {
+      try {
+        window.localStorage.setItem(GITHUB_REPO_STORAGE_KEY, slug);
+      } catch {
+        // ignore
+      }
+    }
+
+    setChecking(true);
+    setApplyFeedback(null);
+    try {
+      await onSyncData();
+      const res = await fetch('/api/system/check-update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repoSlug: slug }),
+      });
+      const json = (await res.json()) as UpdateCheckResult;
+      if (json.repoSlug && !slug) {
+        setRepoSlug(json.repoSlug);
+      }
+      setResult(json);
+    } catch (err) {
+      setResult({
+        currentVersion: appVersion,
+        latestVersion: null,
+        updateAvailable: false,
+        canApplyGitPull: false,
+        status: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Impossible de vérifier les mises à jour.',
+        checkedAt: new Date().toISOString(),
+      });
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    if (open) {
+      void runCheck();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const handleApplyGitPull = async () => {
+    setApplying(true);
+    setApplyFeedback(null);
+    try {
+      const res = await fetch('/api/system/apply-update', { method: 'POST' });
+      const json = (await res.json()) as { ok?: boolean; message?: string };
+      setApplyFeedback(
+        json.message ??
+          (res.ok ? 'Mise à jour appliquée.' : 'Échec de mise à jour.')
+      );
+      if (res.ok) {
+        void runCheck();
+      }
+    } catch (err) {
+      setApplyFeedback(
+        err instanceof Error ? err.message : 'Erreur lors du git pull.'
+      );
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="update-modal-title"
+    >
+      <div className="w-full max-w-lg bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <ArrowDownCircle className="w-5 h-5 text-sky-600" />
+            <div>
+              <h2
+                id="update-modal-title"
+                className="text-base font-semibold text-slate-900"
+              >
+                Mise à jour · Ecodan Cockpit {appVersion}
+              </h2>
+              <p className="text-xs text-slate-500">
+                Synchronisation et suivi de version GitHub
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fermer"
+            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4 text-xs">
+          {/* Current version + Changelog */}
+          <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-slate-900">
+                Version installée : {appVersion}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">
+                Lecture seule active
+              </span>
+            </div>
+            <p className="text-slate-600 leading-relaxed">
+              Inclut le Miroir MELCloud Home, la dissociation hydraulique Zone 1 / Zone 2 (circulateur &amp; ΔT), les graphiques zoomables et les 4 thèmes (Clair, Foncé, Bleu, Vert).
+            </p>
+          </div>
+
+          {/* GitHub Repository Config */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="github-repo-input"
+              className="block font-medium text-slate-700"
+            >
+              Dépôt GitHub (format <span className="font-mono">utilisateur/ecodan-cockpit</span>)
+            </label>
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <GitBranch className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  id="github-repo-input"
+                  type="text"
+                  value={repoSlug}
+                  onChange={(e) => setRepoSlug(e.target.value)}
+                  placeholder="ex: moncompte/ecodan-cockpit"
+                  className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-200 text-xs font-mono text-slate-900 focus:outline-none focus:border-sky-600"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={checking}
+                onClick={() => void runCheck()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 text-white font-semibold hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap theme-nav-active"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`}
+                />
+                <span>{checking ? 'Vérification…' : 'Vérifier MàJ'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Result Status */}
+          {result && (
+            <div
+              className={`rounded-lg border p-3.5 space-y-2 ${
+                result.status === 'update_available'
+                  ? 'bg-sky-50 border-sky-200 text-sky-900'
+                  : result.status === 'error'
+                  ? 'bg-red-50 border-red-200 text-red-800'
+                  : 'bg-slate-50 border-slate-200 text-slate-700'
+              }`}
+            >
+              <div className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                <div className="space-y-1 flex-1">
+                  <div className="font-semibold">{result.message}</div>
+                  {result.latestVersion && (
+                    <div className="font-mono text-[11px]">
+                      Dernière version distante : {result.latestVersion}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {result.canApplyGitPull && result.updateAvailable && (
+                  <button
+                    type="button"
+                    disabled={applying}
+                    onClick={() => void handleApplyGitPull()}
+                    className="px-3 py-1.5 rounded-md bg-sky-600 text-white font-semibold hover:bg-sky-700 disabled:opacity-60"
+                  >
+                    {applying
+                      ? 'Application en cours…'
+                      : 'Installer la MàJ (git pull)'}
+                  </button>
+                )}
+
+                {result.releaseUrl && (
+                  <a
+                    href={result.releaseUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-50"
+                  >
+                    <span>Voir sur GitHub</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+
+          {applyFeedback && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-700">
+              {applyFeedback}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,202 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root,
+:root[data-theme="clair"] {
+  --app-bg: #f4f6f9;
+  --app-surface: #ffffff;
+  --app-subtle: #f8fafc;
+  --app-subtle-2: #f1f5f9;
+  --app-border: #e2e8f0;
+  --app-border-soft: #f1f5f9;
+  --app-text: #0f172a;
+  --app-text-secondary: #334155;
+  --app-text-muted: #64748b;
+  --app-text-faint: #94a3b8;
+  --app-accent: #0f172a;
+  --app-accent-soft: #0284c7;
+  --app-accent-text: #ffffff;
+}
+
+:root[data-theme="sombre"] {
+  --app-bg: #0b1120;
+  --app-surface: #111827;
+  --app-subtle: #162033;
+  --app-subtle-2: #1e293b;
+  --app-border: #263348;
+  --app-border-soft: #1e293b;
+  --app-text: #f8fafc;
+  --app-text-secondary: #cbd5e1;
+  --app-text-muted: #94a3b8;
+  --app-text-faint: #64748b;
+  --app-accent: #0284c7;
+  --app-accent-soft: #38bdf8;
+  --app-accent-text: #ffffff;
+}
+
+:root[data-theme="bleu"] {
+  --app-bg: #eef5fd;
+  --app-surface: #ffffff;
+  --app-subtle: #f0f7ff;
+  --app-subtle-2: #e0effe;
+  --app-border: #bfdbfe;
+  --app-border-soft: #dbeafe;
+  --app-text: #0c4a6e;
+  --app-text-secondary: #075985;
+  --app-text-muted: #0369a1;
+  --app-text-faint: #38bdf8;
+  --app-accent: #0284c7;
+  --app-accent-soft: #0ea5e9;
+  --app-accent-text: #ffffff;
+}
+
+:root[data-theme="vert"] {
+  --app-bg: #edf7f1;
+  --app-surface: #ffffff;
+  --app-subtle: #f0fdf4;
+  --app-subtle-2: #dcfce7;
+  --app-border: #bbf7d0;
+  --app-border-soft: #dcfce7;
+  --app-text: #064e3b;
+  --app-text-secondary: #065f46;
+  --app-text-muted: #047857;
+  --app-text-faint: #34d399;
+  --app-accent: #059669;
+  --app-accent-soft: #10b981;
+  --app-accent-text: #ffffff;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--app-bg);
+    color: var(--app-text);
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+  }
+}
+
+/* Theme surface mappings (excluding dark schematic card) */
+:root[data-theme] .theme-shell {
+  background-color: var(--app-bg);
+  color: var(--app-text);
+}
+
+:root[data-theme]:not([data-theme="clair"]) .theme-shell .bg-white {
+  background-color: var(--app-surface);
+}
+
+:root[data-theme]:not([data-theme="clair"]) .theme-shell .bg-slate-50,
+:root[data-theme]:not([data-theme="clair"]) .theme-shell .bg-slate-50\/70,
+:root[data-theme]:not([data-theme="clair"]) .theme-shell .bg-slate-50\/60,
+:root[data-theme]:not([data-theme="clair"]) .theme-shell .bg-slate-50\/50 {
+  background-color: var(--app-subtle);
+}
+
+:root[data-theme]:not([data-theme="clair"]) .theme-shell .bg-slate-100 {
+  background-color: var(--app-subtle-2);
+}
+
+:root[data-theme]:not([data-theme="clair"]) .theme-shell .border-slate-200 {
+  border-color: var(--app-border);
+}
+
+:root[data-theme]:not([data-theme="clair"]) .theme-shell .border-slate-100 {
+  border-color: var(--app-border-soft);
+}
+
+:root[data-theme]:not([data-theme="clair"]) .theme-shell .divide-slate-100 > :not(:last-child) {
+  border-color: var(--app-border-soft);
+}
+
+:root[data-theme]:not([data-theme="clair"]) .theme-shell .text-slate-900 {
+  color: var(--app-text);
+}
+
+:root[data-theme]:not([data-theme="clair"]) .theme-shell .text-slate-700,
+:root[data-theme]:not([data-theme="clair"]) .theme-shell .text-slate-600 {
+  color: var(--app-text-secondary);
+}
+
+:root[data-theme]:not([data-theme="clair"]) .theme-shell .text-slate-500 {
+  color: var(--app-text-muted);
+}
+
+:root[data-theme="sombre"] .theme-shell .text-slate-400 {
+  color: var(--app-text-faint);
+}
+
+:root[data-theme="sombre"] .theme-shell .text-amber-700 {
+  color: #fbbf24;
+}
+
+:root[data-theme="sombre"] .theme-shell .text-emerald-700 {
+  color: #34d399;
+}
+
+:root[data-theme="sombre"] .theme-shell .text-sky-700 {
+  color: #38bdf8;
+}
+
+:root[data-theme="sombre"] .theme-shell .bg-amber-50 {
+  background-color: rgba(180, 83, 9, 0.22);
+}
+
+:root[data-theme="sombre"] .theme-shell .border-amber-200 {
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+:root[data-theme="sombre"] .theme-shell .text-amber-900 {
+  color: #fde68a;
+}
+
+:root[data-theme="sombre"] .theme-shell input,
+:root[data-theme="sombre"] .theme-shell textarea,
+:root[data-theme="sombre"] .theme-shell select {
+  background-color: #0f172a;
+  color: #f8fafc;
+  border-color: #334155;
+}
+
+:root[data-theme]:not([data-theme="clair"]) .theme-shell .theme-nav-active {
+  background-color: var(--app-accent);
+  color: var(--app-accent-text);
+}
+
+/* Preserve dark contrast inside ThermodynamicFlowCard */
+:root[data-theme] .keep-dark-card {
+  background-color: #0f172a !important;
+  color: #f1f5f9 !important;
+  border-color: #1e293b !important;
+}
+
+:root[data-theme] .keep-dark-card .text-slate-400 {
+  color: #94a3b8 !important;
+}
+
+:root[data-theme] .keep-dark-card .text-slate-300 {
+  color: #cbd5e1 !important;
+}
+
+:root[data-theme] .keep-dark-card .text-slate-200 {
+  color: #e2e8f0 !important;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Ecodan Cockpit",
+  "description": "Pilotage en temps réel et optimisation énergétique pour pompe à chaleur Mitsubishi Ecodan Zubadan via MELCloud Home.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
