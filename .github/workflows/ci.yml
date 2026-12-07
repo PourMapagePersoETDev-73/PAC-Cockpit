@@ -1,0 +1,48 @@
+name: Ecodan Cockpit CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      node_version:
+        description: Version Node.js
+        required: false
+        default: '22'
+
+jobs:
+  build-and-lint:
+    name: Vérification TypeScript & Build Vite
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version || '22' }}
+
+      - name: Installer les dépendances
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Vérification TypeScript (lint)
+        run: npm run lint
+
+      - name: Build de production (Vite)
+        run: npm run build
+
+      - name: Archiver le build (dist)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ecodan-cockpit-dist
+          path: dist
+          retention-days: 14

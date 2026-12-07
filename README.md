@@ -40,3 +40,8 @@ git push -u origin main
 ```
 
 Une fois poussé sur GitHub, renseignez `VOTRE_COMPTE/ecodan-cockpit` dans le bouton **MàJ** de l’application pour suivre vos futures mises à jour.
+
+## GitHub Actions
+
+Le workflow `.github/workflows/ci.yml` exécute automatiquement la vérification TypeScript (`npm run lint`) et le build Vite (`npm run build`) à chaque `push`, et active le bouton **Run workflow** (`workflow_dispatch`) dans l’onglet **Actions** de GitHub.
+
