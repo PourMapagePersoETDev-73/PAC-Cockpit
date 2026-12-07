@@ -43,6 +43,14 @@ export interface MelcloudSessionAuth {
   buildingId?: number;
   lastEnergySyncMs?: number;
   lastKnownOutdoorTemp?: number;
+  lastEnergyData?: {
+    hourlyHistory?: EnergyHistoryPoint[];
+    dailyHistory?: EnergyHistoryPoint[];
+    monthlyHistory?: EnergyHistoryPoint[];
+    liveOutdoorTemp?: number;
+    weeklyScop?: number;
+    extraReportMaps?: ExtraReportMaps;
+  };
 }
 
 export interface MelcloudUnitMeta {
@@ -1331,6 +1339,7 @@ export async function connectMelcloudAccount(
       deviceId: unitId,
       lastEnergySyncMs: Date.now(),
       lastKnownOutdoorTemp: energy.liveOutdoorTemp,
+      lastEnergyData: energy,
     };
 
     const hasRawFlow =
@@ -1558,13 +1567,42 @@ function parseHomeUnitToSnapshot(
     'waterPump1Status',
     'pumpStatus'
   );
-  const explicitCirculator =
-    rawPump !== undefined
-      ? rawPump.toLowerCase() === 'true' ||
-        rawPump.toLowerCase() === 'on' ||
-        rawPump.toLowerCase() === 'running' ||
-        rawPump === '1'
-      : undefined;
+  const parsePumpFlag = (raw: string | undefined): boolean | undefined => {
+    if (raw === undefined) return undefined;
+    const norm = raw.toLowerCase();
+    if (norm === 'true' || norm === 'on' || norm === 'running' || norm === '1' || norm === 'active') {
+      return true;
+    }
+    if (norm === 'false' || norm === 'off' || norm === 'stopped' || norm === 'stop' || norm === '0' || norm === 'idle') {
+      return false;
+    }
+    return undefined;
+  };
+  const explicitCirculator = parsePumpFlag(rawPump);
+  const explicitPumpZ1 = parsePumpFlag(
+    getHomeSetting(
+      unit,
+      'Zone1PumpStatus',
+      'PumpStatusZone1',
+      'HeatingPumpZone1',
+      'CirculatorZone1',
+      'WaterPump1Status',
+      'zone1PumpStatus',
+      'pumpStatusZone1'
+    )
+  );
+  const explicitPumpZ2 = parsePumpFlag(
+    getHomeSetting(
+      unit,
+      'Zone2PumpStatus',
+      'PumpStatusZone2',
+      'HeatingPumpZone2',
+      'CirculatorZone2',
+      'WaterPump2Status',
+      'zone2PumpStatus',
+      'pumpStatusZone2'
+    )
+  );
 
   const z1Curve = [
     { outdoorTemp: -15, flowTemp: 52 },
@@ -1606,13 +1644,15 @@ function parseHomeUnitToSnapshot(
     controlModeZ2,
     explicitIdleZ1,
     explicitIdleZ2,
+    explicitPumpZ1,
+    explicitPumpZ2,
     explicitFlowZ1: rawFlowZ1 !== undefined ? safeNumber(rawFlowZ1, 0) : undefined,
     explicitFlowZ2: rawFlowZ2 !== undefined ? safeNumber(rawFlowZ2, 0) : undefined,
     explicitOpZone1: opZone1Raw,
     explicitOpZone2: opZone2Raw,
     flowTemp,
     returnTemp,
-    circulatorRunning: explicitCirculator ?? isRawRunning,
+    circulatorRunning: explicitCirculator ?? explicitPumpZ2 ?? isRawRunning,
   });
   const operationMode = dissoc.refinedOperationMode;
   const isActive = operationMode !== 'off' && operationMode !== 'idle';
@@ -1851,7 +1891,10 @@ export async function refreshMelcloudState(
       if (typeof energy.liveOutdoorTemp === 'number') {
         auth.lastKnownOutdoorTemp = energy.liveOutdoorTemp;
       }
+      auth.lastEnergyData = energy;
       enrichHomeSnapshotWithEnergy(snapshot, energy);
+    } else if (auth.lastEnergyData) {
+      enrichHomeSnapshotWithEnergy(snapshot, auth.lastEnergyData);
     }
     return snapshot;
   }

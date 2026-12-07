@@ -133,13 +133,37 @@ export function ThermodynamicFlowCard({ state }: ThermodynamicFlowCardProps) {
           </div>
           <div className="my-3 space-y-2.5 text-xs">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-300 truncate">{zone1.name}</span>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-slate-300 truncate">{zone1.name}</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
+                    zone1.activeHeating
+                      ? 'bg-amber-500/20 text-amber-300'
+                      : 'bg-slate-800 text-slate-400'
+                  }`}
+                >
+                  {zone1.activeHeating ? 'Actif' : 'Arrêt'}
+                </span>
+              </div>
               <span className="font-mono tabular-nums text-white font-medium shrink-0">
                 {zone1.roomTemp.toFixed(1)} °C / {zone1.targetRoomTemp.toFixed(1)} °C
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-300 truncate">{zone2.name}</span>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-slate-300 truncate">{zone2.name}</span>
+                {zone2.enabled && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
+                      zone2.activeHeating
+                        ? 'bg-amber-500/20 text-amber-300'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {zone2.activeHeating ? 'Actif' : 'Arrêt'}
+                  </span>
+                )}
+              </div>
               <span className="font-mono tabular-nums text-slate-200 font-medium shrink-0">
                 {zone2.enabled
                   ? `${zone2.roomTemp.toFixed(1)} °C / ${zone2.targetRoomTemp.toFixed(1)} °C`

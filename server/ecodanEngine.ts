@@ -261,6 +261,8 @@ export function dissociateZones(params: {
   controlModeZ2: string;
   explicitIdleZ1?: boolean;
   explicitIdleZ2?: boolean;
+  explicitPumpZ1?: boolean;
+  explicitPumpZ2?: boolean;
   explicitFlowZ1?: number;
   explicitFlowZ2?: number;
   explicitOpZone1?: string;
@@ -283,10 +285,10 @@ export function dissociateZones(params: {
     roomZ2,
     targetZ2,
     hasZone2,
-    controlModeZ1,
-    controlModeZ2,
     explicitIdleZ1,
     explicitIdleZ2,
+    explicitPumpZ1,
+    explicitPumpZ2,
     explicitFlowZ1,
     explicitFlowZ2,
     explicitOpZone1,
@@ -301,8 +303,8 @@ export function dissociateZones(params: {
     return {
       z1Active: false,
       z2Active: false,
-      z1Reason: 'PAC arrêtée',
-      z2Reason: 'PAC arrêtée',
+      z1Reason: 'PAC arrêtée · Circulateur Z1 arrêté',
+      z2Reason: 'PAC arrêtée · Circulateur Z2 arrêté',
       refinedOperationMode: 'off',
     };
   }
@@ -328,8 +330,8 @@ export function dissociateZones(params: {
     return {
       z1Active: false,
       z2Active: false,
-      z1Reason: 'Consigne atteinte · En veille',
-      z2Reason: 'Consigne atteinte · En veille',
+      z1Reason: 'Consigne atteinte · Circulateur Z1 arrêté',
+      z2Reason: 'Consigne atteinte · Circulateur Z2 arrêté',
       refinedOperationMode: 'idle',
     };
   }
@@ -338,32 +340,60 @@ export function dissociateZones(params: {
     return {
       z1Active: true,
       z2Active: false,
-      z1Reason: 'Chauffe active Zone 1',
+      z1Reason: 'Chauffe active Zone 1 · Circulateur Z1 en route',
       z2Reason: 'Zone 2 désactivée',
       refinedOperationMode: operationMode === 'defrost' ? 'defrost' : 'heating_z1',
     };
   }
 
-  // 1. Explicit per-zone idle/standby or operation status flags from MELCloud if available
+  // 1. Explicit per-zone idle/standby, operation status, or pump flags from MELCloud if available
   const op1Norm = (explicitOpZone1 ?? '').toLowerCase();
   const op2Norm = (explicitOpZone2 ?? '').toLowerCase();
   const op1ExplicitStop =
-    op1Norm.includes('stop') || op1Norm.includes('idle') || op1Norm === 'off';
+    op1Norm.includes('stop') ||
+    op1Norm.includes('idle') ||
+    op1Norm.includes('standby') ||
+    op1Norm.includes('inactive') ||
+    op1Norm === 'off';
   const op2ExplicitStop =
-    op2Norm.includes('stop') || op2Norm.includes('idle') || op2Norm === 'off';
+    op2Norm.includes('stop') ||
+    op2Norm.includes('idle') ||
+    op2Norm.includes('standby') ||
+    op2Norm.includes('inactive') ||
+    op2Norm === 'off';
+
+  const pumpDiffers =
+    explicitPumpZ1 !== undefined &&
+    explicitPumpZ2 !== undefined &&
+    explicitPumpZ1 !== explicitPumpZ2;
 
   if (
     explicitIdleZ1 !== undefined ||
     explicitIdleZ2 !== undefined ||
-    (op1ExplicitStop !== op2ExplicitStop)
+    op1ExplicitStop !== op2ExplicitStop ||
+    pumpDiffers
   ) {
-    const z1Active = explicitIdleZ1 !== undefined ? !explicitIdleZ1 : !op1ExplicitStop;
-    const z2Active = explicitIdleZ2 !== undefined ? !explicitIdleZ2 : !op2ExplicitStop;
+    const z1Active =
+      explicitIdleZ1 !== undefined
+        ? !explicitIdleZ1
+        : pumpDiffers
+        ? Boolean(explicitPumpZ1)
+        : !op1ExplicitStop;
+    const z2Active =
+      explicitIdleZ2 !== undefined
+        ? !explicitIdleZ2
+        : pumpDiffers
+        ? Boolean(explicitPumpZ2)
+        : !op2ExplicitStop;
     return {
       z1Active,
       z2Active,
-      z1Reason: z1Active ? 'Chauffe active (statut MELCloud Zone 1)' : 'Zone 1 en pause (MELCloud)',
-      z2Reason: z2Active ? 'Chauffe active (statut MELCloud Zone 2)' : 'Zone 2 en pause (MELCloud)',
+      z1Reason: z1Active
+        ? 'Chauffe active · Circulateur Z1 en route'
+        : 'Circulateur Z1 arrêté (statut MELCloud)',
+      z2Reason: z2Active
+        ? 'Chauffe active · Circulateur Z2 en route'
+        : 'Circulateur Z2 arrêté (statut MELCloud)',
       refinedOperationMode:
         operationMode === 'defrost'
           ? 'defrost'
@@ -389,16 +419,16 @@ export function dissociateZones(params: {
       z1Active,
       z2Active,
       z1Reason: z1Active
-        ? `Départ eau chaud (${explicitFlowZ1.toFixed(1)} °C)`
-        : `Circuit fermé (${explicitFlowZ1.toFixed(1)} °C)`,
+        ? `Départ eau chaud (${explicitFlowZ1.toFixed(1)} °C) · Circulateur Z1 en route`
+        : `Circuit Z1 fermé (${explicitFlowZ1.toFixed(1)} °C) · Circulateur arrêté`,
       z2Reason: z2Active
-        ? `Départ eau chaud (${explicitFlowZ2.toFixed(1)} °C)`
-        : `Circuit fermé (${explicitFlowZ2.toFixed(1)} °C)`,
+        ? `Départ eau chaud (${explicitFlowZ2.toFixed(1)} °C) · Circulateur Z2 en route`
+        : `Circuit Z2 fermé (${explicitFlowZ2.toFixed(1)} °C) · Circulateur arrêté`,
       refinedOperationMode: z1Active ? 'heating_z1' : 'heating_z2',
     };
   }
 
-  // 3. Hydraulic confirmation (circulator running / ΔT / thermal output) + FTC hysteresis
+  // 3. Hydraulic load + FTC thermostat hysteresis dissociation
   const deltaT =
     flowTemp !== undefined && returnTemp !== undefined
       ? round1(Math.max(0, flowTemp - returnTemp))
@@ -408,7 +438,12 @@ export function dissociateZones(params: {
     (deltaT !== undefined && flowTemp !== undefined && deltaT >= 1.5 && flowTemp >= 27) ||
     (thermalPowerW !== undefined && thermalPowerW >= 250);
 
-  const gap1 = round1(targetZ1 - roomZ1); // positive = needs heat, negative = above target
+  // 16 radiateurs (Z1) dissipent > ~2.8 kW et ΔT >= 3.0 K ; 1 radiateur (Z2) tourne à charge réduite
+  const lowLoadSignature =
+    (thermalPowerW !== undefined && thermalPowerW > 0 && thermalPowerW < 2800) ||
+    (deltaT !== undefined && deltaT > 0 && deltaT < 3.0);
+
+  const gap1 = round1(targetZ1 - roomZ1); // > 0 = demande de chaleur, <= 0 = consigne atteinte/dépassée
   const gap2 = round1(targetZ2 - roomZ2);
 
   let z1Active = true;
@@ -418,63 +453,100 @@ export function dissociateZones(params: {
 
   const hydraulicSuffix =
     deltaT !== undefined && deltaT >= 1.2
-      ? ` · Circulateur actif (ΔT ${deltaT.toFixed(1)} K)`
-      : hydraulicConfirm
-      ? ' · Circulateur actif'
+      ? ` (ΔT ${deltaT.toFixed(1)} K)`
       : '';
 
   if (operationMode === 'heating_z2') {
     z1Active = false;
     z2Active = true;
-    z1Reason = `Consigne atteinte (${roomZ1.toFixed(1)}° / ${targetZ1.toFixed(1)}°)`;
-    z2Reason = `Chauffe active Salon Suz${hydraulicSuffix}`;
+    z1Reason = `Consigne atteinte (${roomZ1.toFixed(1)}° / ${targetZ1.toFixed(1)}°) · Circulateur Z1 arrêté`;
+    z2Reason = `Chauffe active Salon Suz${hydraulicSuffix} · Circulateur Z2 en route`;
   } else if (operationMode === 'heating_z1') {
     z1Active = true;
     z2Active = false;
-    z1Reason = `Chauffe active Maison${hydraulicSuffix}`;
-    z2Reason = `Consigne atteinte (${roomZ2.toFixed(1)}° / ${targetZ2.toFixed(1)}°)`;
+    z1Reason = `Chauffe active Maison${hydraulicSuffix} · Circulateur Z1 en route`;
+    z2Reason = `Consigne atteinte (${roomZ2.toFixed(1)}° / ${targetZ2.toFixed(1)}°) · Circulateur Z2 arrêté`;
   } else if (
-    (gap1 <= -0.8 && gap2 > -0.5) ||
-    (gap2 - gap1 >= 0.8 && gap1 <= -0.3 && controlModeZ1 !== 'compensation_curve')
+    (gap1 <= -0.2 && gap2 > -0.2) ||
+    (gap1 <= 0 && gap2 >= 0.3) ||
+    (gap1 <= 0 && gap2 > gap1 + 0.2) ||
+    (gap1 <= 0 && lowLoadSignature && gap2 >= -0.5)
   ) {
-    // Zone 1 clearly satisfied beyond FTC hysteresis while Zone 2 still calls/holds heat
+    // Zone 1 satisfied/above target while Zone 2 still demands heat or carries low-load circulation
     z1Active = false;
     z2Active = true;
-    z1Reason = `Consigne dépassée (+${Math.abs(gap1).toFixed(1)} °C) · En pause`;
+    z1Reason =
+      gap1 < 0
+        ? `Consigne dépassée (+${Math.abs(gap1).toFixed(1)} °C) · Circulateur Z1 arrêté`
+        : `Consigne atteinte (${roomZ1.toFixed(1)}° / ${targetZ1.toFixed(1)}°) · Circulateur Z1 arrêté`;
     z2Reason =
       gap2 > 0
-        ? `Demande active (-${gap2.toFixed(1)} °C)${hydraulicSuffix}`
-        : `Maintien actif Salon Suz${hydraulicSuffix}`;
+        ? `Demande active (-${gap2.toFixed(1)} °C)${hydraulicSuffix} · Circulateur Z2 en route`
+        : `Maintien actif Salon Suz${hydraulicSuffix} · Circulateur Z2 en route`;
   } else if (
-    (gap2 <= -0.8 && gap1 > -0.5) ||
-    (gap1 - gap2 >= 0.8 && gap2 <= -0.3 && controlModeZ2 !== 'compensation_curve')
+    (gap2 <= -0.2 && gap1 > -0.2) ||
+    (gap2 <= 0 && gap1 >= 0.3) ||
+    (gap2 <= 0 && gap1 > gap2 + 0.2)
   ) {
-    // Zone 2 clearly satisfied beyond FTC hysteresis while Zone 1 still calls/holds heat
+    // Zone 2 satisfied/above target while Zone 1 still demands heat
     z1Active = true;
     z2Active = false;
     z1Reason =
       gap1 > 0
-        ? `Demande active (-${gap1.toFixed(1)} °C)${hydraulicSuffix}`
-        : `Maintien actif Maison${hydraulicSuffix}`;
-    z2Reason = `Consigne dépassée (+${Math.abs(gap2).toFixed(1)} °C) · En pause`;
-  } else if (
-    hydraulicConfirm ||
-    gap1 >= -0.7 ||
-    gap2 >= -0.7 ||
-    controlModeZ1 === 'compensation_curve' ||
-    controlModeZ2 === 'compensation_curve'
-  ) {
-    // Inside FTC6 hysteresis band (+/-0.5°C) or active hydraulic circulation -> both zones active
+        ? `Demande active (-${gap1.toFixed(1)} °C)${hydraulicSuffix} · Circulateur Z1 en route`
+        : `Maintien actif Maison${hydraulicSuffix} · Circulateur Z1 en route`;
+    z2Reason =
+      gap2 < 0
+        ? `Consigne dépassée (+${Math.abs(gap2).toFixed(1)} °C) · Circulateur Z2 arrêté`
+        : `Consigne atteinte (${roomZ2.toFixed(1)}° / ${targetZ2.toFixed(1)}°) · Circulateur Z2 arrêté`;
+  } else if (gap1 <= -0.2 && gap2 <= -0.2) {
+    // Both rooms show >= +0.2°C above setpoint while PAC is still running (MELCloud 0.5°C rounding / Z2 hold)
+    if (lowLoadSignature || targetZ2 >= targetZ1 || gap2 >= gap1) {
+      z1Active = false;
+      z2Active = true;
+      z1Reason = `Consigne dépassée (+${Math.abs(gap1).toFixed(1)} °C) · Circulateur Z1 arrêté`;
+      z2Reason = `Maintien Salon Suz (${lowLoadSignature ? 'charge 1 radiateur' : `consigne ${targetZ2.toFixed(1)} °C`})${hydraulicSuffix}`;
+    } else {
+      z1Active = true;
+      z2Active = false;
+      z1Reason = `Maintien actif Maison${hydraulicSuffix}`;
+      z2Reason = `Consigne dépassée (+${Math.abs(gap2).toFixed(1)} °C) · Circulateur Z2 arrêté`;
+    }
+  } else if (gap1 <= 0 && gap2 <= 0) {
+    // Both zones right at setpoint (gap between -0.1 and 0.0)
+    if (lowLoadSignature || gap2 > gap1) {
+      z1Active = false;
+      z2Active = true;
+      z1Reason = `Consigne atteinte (${roomZ1.toFixed(1)}° / ${targetZ1.toFixed(1)}°) · Circulateur Z1 arrêté`;
+      z2Reason = `Maintien Salon Suz (charge faible)${hydraulicSuffix} · Circulateur Z2 en route`;
+    } else if (gap1 > gap2) {
+      z1Active = true;
+      z2Active = false;
+      z1Reason = `Maintien actif Maison${hydraulicSuffix} · Circulateur Z1 en route`;
+      z2Reason = `Consigne atteinte (${roomZ2.toFixed(1)}° / ${targetZ2.toFixed(1)}°) · Circulateur Z2 arrêté`;
+    } else {
+      z1Active = true;
+      z2Active = true;
+      z1Reason = `Maintien actif Maison${hydraulicSuffix} · Circulateur Z1 en route`;
+      z2Reason = `Maintien actif Salon Suz${hydraulicSuffix} · Circulateur Z2 en route`;
+    }
+  } else if (lowLoadSignature && gap1 <= 0.15 && gap2 >= 0.2) {
+    // Tiny residual on Z1 while thermal output is < 2.8 kW -> only Z2 (1 radiator) is circulating
+    z1Active = false;
+    z2Active = true;
+    z1Reason = `Proche consigne (${roomZ1.toFixed(1)}° / ${targetZ1.toFixed(1)}°) · Circulateur Z1 arrêté`;
+    z2Reason = `Demande active (-${gap2.toFixed(1)} °C)${hydraulicSuffix} · Circulateur Z2 en route`;
+  } else if (hydraulicConfirm || gap1 > 0 || gap2 > 0) {
     z1Active = true;
     z2Active = true;
     z1Reason =
       gap1 > 0
-        ? `Demande active (-${gap1.toFixed(1)} °C)${hydraulicSuffix}`
-        : `Chauffe / maintien actif${hydraulicSuffix}`;
+        ? `Demande active (-${gap1.toFixed(1)} °C)${hydraulicSuffix} · Circulateur Z1 en route`
+        : `Chauffe / maintien actif${hydraulicSuffix} · Circulateur Z1 en route`;
     z2Reason =
       gap2 > 0
-        ? `Demande active (-${gap2.toFixed(1)} °C)${hydraulicSuffix}`
-        : `Chauffe / maintien actif${hydraulicSuffix}`;
+        ? `Demande active (-${gap2.toFixed(1)} °C)${hydraulicSuffix} · Circulateur Z2 en route`
+        : `Chauffe / maintien actif${hydraulicSuffix} · Circulateur Z2 en route`;
   } else {
     z1Active = false;
     z2Active = false;
@@ -592,7 +664,7 @@ export function createInitialEcodanState(): EcodanState {
     power: true,
     readOnlyMode: true,
     holidayMode: false,
-    operationMode: 'heating_z1',
+    operationMode: 'heating_both',
     connection: {
       source: 'simulation',
       connected: true,

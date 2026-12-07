@@ -331,10 +331,16 @@ export function MelcloudMirrorView({
           {/* Dissociation & Hydraulic Confirmation Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="bg-white border border-slate-200 rounded-xl p-3.5">
-              <div className="text-[11px] text-slate-500">Circulateur primaire</div>
+              <div className="text-[11px] text-slate-500">Circulateurs Z1 / Z2</div>
               <div className="text-sm font-semibold text-slate-900 mt-1">
-                {state.telemetry.circulatorActive ?? (z1Active || z2Active || dhwActive)
-                  ? 'En route (chauffe active)'
+                {dhwActive
+                  ? 'Priorité ballon ECS'
+                  : z1Active && z2Active
+                  ? 'Z1 + Z2 en route'
+                  : z2Active
+                  ? 'Z2 en route · Z1 arrêté'
+                  : z1Active
+                  ? 'Z1 en route · Z2 arrêté'
                   : 'À l’arrêt / veille'}
               </div>
               <div className="text-[11px] font-mono text-slate-500 mt-0.5">
