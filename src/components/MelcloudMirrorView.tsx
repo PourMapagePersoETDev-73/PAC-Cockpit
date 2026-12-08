@@ -361,11 +361,23 @@ export function MelcloudMirrorView({
                   ? '(MELCloud)'
                   : '(estimées)'}
               </div>
-              <div className="text-sm font-mono font-semibold tabular-nums text-slate-900 mt-1">
-                {state.zone1.flowTemp.toFixed(1)}° → {state.zone1.returnTemp.toFixed(1)}°
-              </div>
+              {Math.abs(state.zone1.flowTemp - state.zone2.flowTemp) >= 0.3 ||
+              Math.abs(state.zone1.returnTemp - state.zone2.returnTemp) >= 0.3 ? (
+                <div className="text-xs font-mono font-semibold tabular-nums text-slate-900 mt-1 space-y-0.5">
+                  <div>
+                    Z1 : {state.zone1.flowTemp.toFixed(1)}° → {state.zone1.returnTemp.toFixed(1)}°
+                  </div>
+                  <div>
+                    Z2 : {state.zone2.flowTemp.toFixed(1)}° → {state.zone2.returnTemp.toFixed(1)}°
+                  </div>
+                </div>
+              ) : (
+                <div className="text-sm font-mono font-semibold tabular-nums text-slate-900 mt-1">
+                  {state.zone1.flowTemp.toFixed(1)}° → {state.zone1.returnTemp.toFixed(1)}°
+                </div>
+              )}
               <div className="text-[11px] font-mono text-sky-700 mt-0.5">
-                ΔT circuit : {state.telemetry.deltaTK.toFixed(1)} K
+                ΔT primaire : {state.telemetry.deltaTK.toFixed(1)} K
               </div>
             </div>
 
@@ -400,7 +412,7 @@ export function MelcloudMirrorView({
             <div className="flex items-start gap-2.5 text-slate-600">
               <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
               <span>
-                <strong>Dissociation hydraulique :</strong> l’API MELCloud Home ne remonte pas l’état des 2 circulateurs ni les sondes par zone. L’analyse croise donc le vrai <strong>ΔT Départ/Retour</strong> (dissipation 16 radiateurs vs 1 radiateur), la puissance thermique et les consignes.
+                <strong>Dissociation hydraulique :</strong> l’analyse exploite en priorité les sondes <strong>Départ / Retour Zone 1 &amp; Zone 2</strong> (ΔT et dynamique de montée/baisse par boucle) issues des rapports MELCloud Home, croisées avec le ΔT primaire, la puissance et les consignes.
               </span>
             </div>
             <span className="font-mono tabular-nums text-slate-700 font-semibold shrink-0">

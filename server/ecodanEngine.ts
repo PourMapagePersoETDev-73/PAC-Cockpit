@@ -264,13 +264,21 @@ export function dissociateZones(params: {
   explicitPumpZ1?: boolean;
   explicitPumpZ2?: boolean;
   explicitFlowZ1?: number;
+  prevFlowZ1?: number;
+  explicitReturnZ1?: number;
+  prevReturnZ1?: number;
   explicitFlowZ2?: number;
+  prevFlowZ2?: number;
+  explicitReturnZ2?: number;
+  prevReturnZ2?: number;
   explicitOpZone1?: string;
   explicitOpZone2?: string;
   flowTemp?: number;
   returnTemp?: number;
   flowTempIsReal?: boolean;
   prevDeltaT?: number;
+  prevRoomZ1?: number;
+  prevRoomZ2?: number;
   thermalPowerW?: number;
   circulatorRunning?: boolean;
 }): {
@@ -294,13 +302,20 @@ export function dissociateZones(params: {
     explicitPumpZ1,
     explicitPumpZ2,
     explicitFlowZ1,
+    prevFlowZ1,
+    explicitReturnZ1,
+    prevReturnZ1,
     explicitFlowZ2,
+    prevFlowZ2,
+    explicitReturnZ2,
+    prevReturnZ2,
     explicitOpZone1,
     explicitOpZone2,
     flowTemp,
     returnTemp,
     flowTempIsReal,
     prevDeltaT,
+    prevRoomZ2,
     thermalPowerW,
     circulatorRunning,
   } = params;
@@ -413,30 +428,266 @@ export function dissociateZones(params: {
     };
   }
 
-  // 2. Compare explicit per-zone flow temps if real hardware sensors exist (>= 2.5°C difference)
-  if (
-    explicitFlowZ1 !== undefined &&
-    explicitFlowZ2 !== undefined &&
-    Math.abs(explicitFlowZ1 - explicitFlowZ2) >= 2.5
-  ) {
-    const z1Active = explicitFlowZ1 > explicitFlowZ2;
-    const z2Active = !z1Active;
-    return {
-      z1Active,
-      z2Active,
-      z1Reason: z1Active
-        ? `Départ Zone 1 chaud (${explicitFlowZ1.toFixed(1)} °C)`
-        : `Circuit Zone 1 fermé (${explicitFlowZ1.toFixed(1)} °C)`,
-      z2Reason: z2Active
-        ? `Départ Zone 2 chaud (${explicitFlowZ2.toFixed(1)} °C)`
-        : `Circuit Zone 2 fermé (${explicitFlowZ2.toFixed(1)} °C)`,
-      refinedOperationMode: z1Active ? 'heating_z1' : 'heating_z2',
-    };
+  // Precompute room setpoint & hysteresis pause signals (needed by both per-zone sensors and fallback)
+  const gap1 = round1(targetZ1 - roomZ1); // > 0 = ambient below setpoint
+  const gap2 = round1(targetZ2 - roomZ2);
+  const roomZ2Delta =
+    prevRoomZ2 !== undefined ? round1(roomZ2 - prevRoomZ2) : undefined;
+  const roomZ2Cooling = roomZ2Delta !== undefined && roomZ2Delta <= -0.1;
+  const roomZ2Rising = roomZ2Delta !== undefined && roomZ2Delta >= 0.1;
+
+  // Zone 2 (Salon Suz · 1 radiateur) pauses when setpoint is met/exceeded (gap2 <= 0)
+  // or while sitting in the 0..0.4°C FTC hysteresis deadband without warming up.
+  const z2SetpointMet = gap2 <= 0;
+  const z2InHysteresisPause =
+    gap2 > 0 &&
+    gap2 < 0.5 &&
+    !roomZ2Rising &&
+    (roomZ2Cooling || controlModeZ2 === 'room_thermostat');
+  const z2ShouldPauseWhenZ1Active = z2SetpointMet || z2InHysteresisPause;
+  const z2PauseLabel = z2SetpointMet
+    ? gap2 < 0
+      ? `Consigne atteinte (+${Math.abs(gap2).toFixed(1)} °C) · Zone 2 en pause`
+      : `Consigne atteinte (${roomZ2.toFixed(1)}° / ${targetZ2.toFixed(1)}°) · Zone 2 en pause`
+    : `Hystérésis FTC (${roomZ2.toFixed(1)}° / ${targetZ2.toFixed(1)}°) · Zone 2 en pause`;
+
+  // 2. Real per-zone hydraulic sensors from MELCloud Home internaltemperatures
+  // (Température départ/retour Zone 1 et Zone 2).
+  // Note: Zone 1 often runs a lower mixing-valve HeatCurve (e.g. 44.5°C vs 52°C on Z2) while BOTH heat,
+  // so we evaluate each zone's own ΔT, warming/cooling trend, and gap vs primary flow/return.
+  if (explicitFlowZ1 !== undefined || explicitFlowZ2 !== undefined) {
+    const primaryFlow = flowTemp ?? Math.max(explicitFlowZ1 ?? 0, explicitFlowZ2 ?? 0);
+    const primaryReturn = returnTemp;
+
+    const deltaTZ1 =
+      explicitFlowZ1 !== undefined && explicitReturnZ1 !== undefined
+        ? round1(explicitFlowZ1 - explicitReturnZ1)
+        : undefined;
+    const flowZ1Trend =
+      explicitFlowZ1 !== undefined && prevFlowZ1 !== undefined
+        ? round1(explicitFlowZ1 - prevFlowZ1)
+        : undefined;
+    const returnZ1Trend =
+      explicitReturnZ1 !== undefined && prevReturnZ1 !== undefined
+        ? round1(explicitReturnZ1 - prevReturnZ1)
+        : undefined;
+
+    const deltaTZ2 =
+      explicitFlowZ2 !== undefined && explicitReturnZ2 !== undefined
+        ? round1(explicitFlowZ2 - explicitReturnZ2)
+        : undefined;
+    const flowZ2Trend =
+      explicitFlowZ2 !== undefined && prevFlowZ2 !== undefined
+        ? round1(explicitFlowZ2 - prevFlowZ2)
+        : undefined;
+    const returnZ2Trend =
+      explicitReturnZ2 !== undefined && prevReturnZ2 !== undefined
+        ? round1(explicitReturnZ2 - prevReturnZ2)
+        : undefined;
+
+    const z1TracksPrimary =
+      flowTemp !== undefined &&
+      explicitFlowZ1 !== undefined &&
+      explicitFlowZ1 >= 31 &&
+      Math.abs(explicitFlowZ1 - flowTemp) <= 1.0;
+
+    const z2TracksPrimary =
+      flowTemp !== undefined &&
+      explicitFlowZ2 !== undefined &&
+      explicitFlowZ2 >= 31 &&
+      Math.abs(explicitFlowZ2 - flowTemp) <= 1.0;
+
+    // A secondary loop cannot actively heat above the primary header flow temperature;
+    // if its pipe sits >= 1.5°C above primary flow while cooling, its pump/valve is stopped.
+    const z1DetachedCooling =
+      flowTemp !== undefined &&
+      explicitFlowZ1 !== undefined &&
+      explicitFlowZ1 >= flowTemp + 1.5 &&
+      ((flowZ1Trend !== undefined && flowZ1Trend <= -0.5) ||
+        (primaryReturn !== undefined && explicitReturnZ1 !== undefined && explicitReturnZ1 <= primaryReturn - 1.0));
+
+    const z2DetachedCooling =
+      flowTemp !== undefined &&
+      explicitFlowZ2 !== undefined &&
+      explicitFlowZ2 >= flowTemp + 1.5 &&
+      ((flowZ2Trend !== undefined && flowZ2Trend <= -0.5) ||
+        (primaryReturn !== undefined && explicitReturnZ2 !== undefined && explicitReturnZ2 <= primaryReturn - 1.0));
+
+    const z1ColdLoop =
+      explicitFlowZ1 !== undefined &&
+      primaryFlow >= 34 &&
+      explicitFlowZ1 <= primaryFlow - 8 &&
+      (primaryReturn === undefined || explicitFlowZ1 <= primaryReturn - 4) &&
+      (flowZ1Trend === undefined || flowZ1Trend < 1.5);
+    const z1NoHeatDrop =
+      deltaTZ1 !== undefined &&
+      deltaTZ1 <= 0.2 &&
+      (flowZ1Trend === undefined || flowZ1Trend <= 0.3);
+
+    const z2ColdLoop =
+      explicitFlowZ2 !== undefined &&
+      primaryFlow >= 34 &&
+      explicitFlowZ2 <= primaryFlow - 8 &&
+      (primaryReturn === undefined || explicitFlowZ2 <= primaryReturn - 4) &&
+      (flowZ2Trend === undefined || flowZ2Trend < 1.5);
+    const z2NoHeatDrop =
+      deltaTZ2 !== undefined &&
+      deltaTZ2 <= 0.2 &&
+      (flowZ2Trend === undefined || flowZ2Trend <= 0.3);
+
+    const z1CoolingBelowZ2 =
+      !z2DetachedCooling &&
+      !z2ColdLoop &&
+      !z2NoHeatDrop &&
+      explicitFlowZ1 !== undefined &&
+      explicitFlowZ2 !== undefined &&
+      explicitFlowZ1 <= explicitFlowZ2 - 2.0 &&
+      flowZ1Trend !== undefined &&
+      flowZ1Trend <= -0.5 &&
+      (deltaTZ1 === undefined || deltaTZ1 < 0.8);
+    const z1Warming = flowZ1Trend !== undefined && flowZ1Trend >= 1.5 && explicitFlowZ1! >= 30;
+    const z1RawActive =
+      explicitFlowZ1 !== undefined &&
+      !z1ColdLoop &&
+      !z1NoHeatDrop &&
+      !z1CoolingBelowZ2 &&
+      explicitFlowZ1 >= 31 &&
+      ((deltaTZ1 !== undefined && deltaTZ1 >= 0.4) ||
+        (primaryReturn !== undefined && explicitFlowZ1 >= primaryReturn + 0.3) ||
+        z1Warming);
+
+    const z2CoolingBelowZ1 =
+      !z1DetachedCooling &&
+      !z1ColdLoop &&
+      !z1NoHeatDrop &&
+      explicitFlowZ1 !== undefined &&
+      explicitFlowZ2 !== undefined &&
+      explicitFlowZ2 <= explicitFlowZ1 - 2.0 &&
+      flowZ2Trend !== undefined &&
+      flowZ2Trend <= -0.5 &&
+      (deltaTZ2 === undefined || deltaTZ2 < 0.8);
+    const z2Warming = flowZ2Trend !== undefined && flowZ2Trend >= 1.5 && explicitFlowZ2! >= 30;
+    const z2MirrorsPrimaryHeader =
+      flowTemp !== undefined &&
+      returnTemp !== undefined &&
+      explicitFlowZ2 !== undefined &&
+      explicitReturnZ2 !== undefined &&
+      Math.abs(explicitFlowZ2 - flowTemp) <= 0.2 &&
+      Math.abs(explicitReturnZ2 - returnTemp) <= 0.2;
+
+    // A stopped loop's stagnant water cools down (both flow & return drop, and/or return drops well below primary return)
+    // while the other zone continues rising / tracking primary heat.
+    const z1CoolingStopped =
+      flowZ1Trend !== undefined &&
+      ((flowZ1Trend <= -1.0 &&
+        ((returnZ1Trend !== undefined && returnZ1Trend <= -1.0) ||
+          (primaryReturn !== undefined && explicitReturnZ1 !== undefined && explicitReturnZ1 <= primaryReturn - 2.5))) ||
+        (flowZ1Trend <= -0.5 &&
+          returnZ1Trend !== undefined &&
+          returnZ1Trend <= -0.5 &&
+          primaryReturn !== undefined &&
+          explicitReturnZ1 !== undefined &&
+          explicitReturnZ1 <= primaryReturn - 2.5)) &&
+      (z2Warming ||
+        (flowZ2Trend !== undefined && flowZ2Trend >= 0.5) ||
+        primaryFlow >= (explicitFlowZ1 ?? 0) + 3.0 ||
+        z2TracksPrimary);
+
+    const z2CoolingStopped =
+      flowZ2Trend !== undefined &&
+      ((flowZ2Trend <= -1.0 &&
+        ((returnZ2Trend !== undefined && returnZ2Trend <= -1.0) ||
+          (primaryReturn !== undefined && explicitReturnZ2 !== undefined && explicitReturnZ2 <= primaryReturn - 2.5))) ||
+        (flowZ2Trend <= -0.5 &&
+          returnZ2Trend !== undefined &&
+          returnZ2Trend <= -0.5 &&
+          primaryReturn !== undefined &&
+          explicitReturnZ2 !== undefined &&
+          explicitReturnZ2 <= primaryReturn - 2.5)) &&
+      (z1Warming ||
+        (flowZ1Trend !== undefined && flowZ1Trend >= 0.5) ||
+        primaryFlow >= (explicitFlowZ2 ?? 0) + 3.0 ||
+        z1TracksPrimary);
+
+    const z1DirectOff = z1ColdLoop || z1CoolingBelowZ2 || z1CoolingStopped || z1DetachedCooling;
+    const z2DirectOff = z2ColdLoop || z2CoolingBelowZ1 || z2CoolingStopped || z2DetachedCooling;
+
+    const z1Off = z1DirectOff || (z1NoHeatDrop && !(z1TracksPrimary && (z2DirectOff || z2NoHeatDrop)));
+    const z1On = !z1Off && (z1RawActive || (z1TracksPrimary && z2DirectOff));
+
+    const z2Off =
+      z2DirectOff ||
+      (z2NoHeatDrop && !(z2TracksPrimary && z1DirectOff)) ||
+      (z2MirrorsPrimaryHeader && z1RawActive && !z1DirectOff && z2ShouldPauseWhenZ1Active && !z2Warming);
+    const z2On =
+      explicitFlowZ2 !== undefined &&
+      !z2Off &&
+      explicitFlowZ2 >= 31 &&
+      ((deltaTZ2 !== undefined && deltaTZ2 >= 0.6) ||
+        (primaryReturn !== undefined && explicitFlowZ2 >= primaryReturn + 0.5) ||
+        z2Warming ||
+        (z2TracksPrimary && z1DirectOff));
+
+    const z1SensorText =
+      explicitFlowZ1 !== undefined
+        ? explicitReturnZ1 !== undefined
+          ? `${explicitFlowZ1.toFixed(1)}°→${explicitReturnZ1.toFixed(1)}°`
+          : `${explicitFlowZ1.toFixed(1)}°`
+        : '';
+    const z2SensorText =
+      explicitFlowZ2 !== undefined
+        ? explicitReturnZ2 !== undefined
+          ? `${explicitFlowZ2.toFixed(1)}°→${explicitReturnZ2.toFixed(1)}°`
+          : `${explicitFlowZ2.toFixed(1)}°`
+        : '';
+
+    if (z1Off && !z2Off && (z2On || primaryFlow >= 31)) {
+      return {
+        z1Active: false,
+        z2Active: true,
+        z1Reason: z1ColdLoop
+          ? `Boucle Z1 froide (${z1SensorText}) · Circulateur Z1 arrêté`
+          : z1DetachedCooling || z1CoolingStopped
+          ? `Boucle Z1 en refroidissement (${z1SensorText}) · Z1 en pause`
+          : `Départ Z1 en baisse / ΔT nul (${z1SensorText}) · Z1 en pause`,
+        z2Reason: `Chauffe active Salon Suz (${z2SensorText || `${primaryFlow.toFixed(1)}°`})`,
+        refinedOperationMode: operationMode === 'defrost' ? 'defrost' : 'heating_z2',
+      };
+    }
+
+    if (z2Off && !z1Off && (z1On || primaryFlow >= 31)) {
+      return {
+        z1Active: true,
+        z2Active: false,
+        z1Reason: `Chauffe active Maison (${z1SensorText || `${primaryFlow.toFixed(1)}°`})`,
+        z2Reason: z2ColdLoop
+          ? `Boucle Z2 froide (${z2SensorText}) · Zone 2 en pause`
+          : z2DetachedCooling || z2CoolingStopped
+          ? `Boucle Z2 en refroidissement (${z2SensorText}) · Z2 en pause`
+          : z2MirrorsPrimaryHeader
+          ? z2PauseLabel
+          : `Départ Z2 en baisse / ΔT nul (${z2SensorText}) · Z2 en pause`,
+        refinedOperationMode: operationMode === 'defrost' ? 'defrost' : 'heating_z1',
+      };
+    }
+
+    if (z1On && z2On) {
+      return {
+        z1Active: true,
+        z2Active: true,
+        z1Reason: z1Warming
+          ? `Ouverture Z1 détectée (${z1SensorText} · +${flowZ1Trend!.toFixed(1)} °C)`
+          : `Départ Z1 actif (${z1SensorText})`,
+        z2Reason: z2Warming
+          ? `Chauffe active Salon Suz (${z2SensorText} · +${flowZ2Trend!.toFixed(1)} °C)`
+          : `Départ Z2 actif (${z2SensorText})`,
+        refinedOperationMode: operationMode === 'defrost' ? 'defrost' : 'heating_both',
+      };
+    }
   }
 
   // 3. Explicit single-zone mode (simulation or pre-refined mode)
-  const gap1 = round1(targetZ1 - roomZ1); // > 0 = ambient below setpoint
-  const gap2 = round1(targetZ2 - roomZ2);
+
   const deltaT =
     flowTemp !== undefined && returnTemp !== undefined
       ? round1(Math.max(0, flowTemp - returnTemp))
@@ -474,8 +725,8 @@ export function dissociateZones(params: {
   }
 
   // 4. Real hydraulic signature (Départ / Retour from MELCloud internaltemperatures + thermal kW)
-  // Remember: Zone 1 (16 radiateurs) runs HeatCurve / hysteresis even when rounded ambient >= setpoint.
-  // Never turn off Zone 1 purely because roomZ1 >= targetZ1 when ΔT or kW shows multi-radiator load!
+  // Zone 1 (16 radiateurs) runs HeatCurve / hysteresis even when rounded ambient >= setpoint,
+  // while Zone 2 (1 radiateur) pauses as soon as setpoint / deadband is reached.
   const highThermalPower = thermalPowerW !== undefined && thermalPowerW >= 2800;
   const lowThermalPower =
     thermalPowerW !== undefined && thermalPowerW > 0 && thermalPowerW < 2600;
@@ -496,13 +747,13 @@ export function dissociateZones(params: {
       flowHot &&
       (deltaT >= 3.2 ||
         (deltaTRise !== undefined && deltaTRise >= 0.8 && deltaT >= 2.4) ||
-        highThermalPower);
+        (highThermalPower && deltaT >= 2.6));
 
     const z2OnlyHydraulic =
       flowHot &&
       deltaT > 0 &&
-      deltaT < 2.8 &&
-      (thermalPowerW === undefined || thermalPowerW < 2800);
+      (deltaT < 2.6 || (deltaT < 2.8 && !highThermalPower)) &&
+      (deltaTRise === undefined || deltaTRise < 0.8);
 
     if (z1HydraulicActive) {
       z1Active = true;
@@ -511,30 +762,31 @@ export function dissociateZones(params: {
           ? `Ouverture Z1 détectée (ΔT +${deltaTRise.toFixed(1)} K)${hydraulicSuffix}`
           : `Signature 16 radiateurs active${hydraulicSuffix}`;
 
-      if (controlModeZ2 === 'room_thermostat' && gap2 <= -0.5 && gap1 >= 0) {
+      if (z2ShouldPauseWhenZ1Active) {
         z2Active = false;
-        z2Reason = `Consigne atteinte (${roomZ2.toFixed(1)}° / ${targetZ2.toFixed(1)}°)`;
-      } else if (gap2 <= -1.0) {
-        z2Active = false;
-        z2Reason = `Consigne dépassée (+${Math.abs(gap2).toFixed(1)} °C)`;
+        z2Reason = z2PauseLabel;
       } else {
         z2Active = true;
         z2Reason =
-          gap2 > 0
+          gap2 >= 0.5
             ? `Demande active (-${gap2.toFixed(1)} °C)${hydraulicSuffix}`
+            : roomZ2Rising
+            ? `Montée en température (+${roomZ2Delta!.toFixed(1)} °C)${hydraulicSuffix}`
             : `Maintien Salon Suz${hydraulicSuffix}`;
       }
     } else if (z2OnlyHydraulic) {
-      if (controlModeZ1 === 'room_thermostat' && gap1 >= 0.5 && gap2 <= -0.5) {
+      if (gap2 <= -0.5 && (gap1 >= 0.5 || controlModeZ1 === 'compensation_curve')) {
         z1Active = true;
         z2Active = false;
-        z1Reason = `Demande active Z1 (-${gap1.toFixed(1)} °C)${hydraulicSuffix}`;
-        z2Reason = `Consigne dépassée Z2 (+${Math.abs(gap2).toFixed(1)} °C)`;
+        z1Reason = `Chauffe active Maison${hydraulicSuffix}`;
+        z2Reason = z2PauseLabel;
       } else if (gap1 >= 0.5 && controlModeZ1 === 'room_thermostat') {
         z1Active = true;
-        z2Active = true;
+        z2Active = !z2ShouldPauseWhenZ1Active;
         z1Reason = `Démarrage Z1 (-${gap1.toFixed(1)} °C)${hydraulicSuffix}`;
-        z2Reason = `Chauffe active Salon Suz${hydraulicSuffix}`;
+        z2Reason = z2ShouldPauseWhenZ1Active
+          ? z2PauseLabel
+          : `Chauffe active Salon Suz${hydraulicSuffix}`;
       } else {
         z1Active = false;
         z2Active = true;
@@ -546,11 +798,14 @@ export function dissociateZones(params: {
       z2Active = true;
       z1Reason = `Charge faible (${(thermalPowerW / 1000).toFixed(1)} kW)${hydraulicSuffix} · Z1 présumée en veille`;
       z2Reason = `Demande active (-${gap2.toFixed(1)} °C)${hydraulicSuffix}`;
-    } else if (gap2 <= -0.5 && gap1 >= 0.3 && controlModeZ2 === 'room_thermostat') {
+    } else if (
+      z2ShouldPauseWhenZ1Active &&
+      (gap1 > 0 || controlModeZ1 === 'compensation_curve' || highThermalPower || deltaT >= 2.6)
+    ) {
       z1Active = true;
       z2Active = false;
       z1Reason = `Chauffe active Maison${hydraulicSuffix}`;
-      z2Reason = `Consigne dépassée (+${Math.abs(gap2).toFixed(1)} °C)`;
+      z2Reason = z2PauseLabel;
     } else if (gap1 <= -0.5 && gap2 >= 0.3 && controlModeZ1 === 'room_thermostat') {
       z1Active = false;
       z2Active = true;
@@ -558,9 +813,11 @@ export function dissociateZones(params: {
       z2Reason = `Demande active (-${gap2.toFixed(1)} °C)${hydraulicSuffix}`;
     } else {
       z1Active = true;
-      z2Active = true;
+      z2Active = !z2ShouldPauseWhenZ1Active;
       z1Reason = `Chauffe / loi d’eau active${hydraulicSuffix}`;
-      z2Reason = `Chauffe / maintien actif${hydraulicSuffix}`;
+      z2Reason = z2ShouldPauseWhenZ1Active
+        ? z2PauseLabel
+        : `Chauffe / maintien actif${hydraulicSuffix}`;
     }
   } else {
     // 5. Fallback without real Départ/Retour sensors (do NOT falsely force Z1 OFF on 0.5°C rounding or HeatCurve)
@@ -579,11 +836,19 @@ export function dissociateZones(params: {
       z2Active = true;
       z1Reason = `Consigne dépassée (+${Math.abs(gap1).toFixed(1)} °C)`;
       z2Reason = `Demande active (-${gap2.toFixed(1)} °C)`;
-    } else if (controlModeZ2 === 'room_thermostat' && gap2 <= -0.5 && gap1 >= 0.5) {
+    } else if (
+      z2ShouldPauseWhenZ1Active &&
+      (hydraulicConfirm || gap1 > 0 || controlModeZ1 === 'compensation_curve')
+    ) {
       z1Active = true;
       z2Active = false;
-      z1Reason = `Demande active (-${gap1.toFixed(1)} °C)`;
-      z2Reason = `Consigne dépassée (+${Math.abs(gap2).toFixed(1)} °C)`;
+      z1Reason =
+        controlModeZ1 === 'compensation_curve'
+          ? 'Chauffe active (Loi d’eau · sonde Départ/Retour non reçue)'
+          : gap1 > 0
+          ? `Demande active (-${gap1.toFixed(1)} °C)`
+          : 'Chauffe active Maison (sans capteur circulateur dédié)';
+      z2Reason = z2PauseLabel;
     } else if (hydraulicConfirm || gap1 > 0 || gap2 > 0 || controlModeZ1 === 'compensation_curve') {
       z1Active = true;
       z2Active = true;
