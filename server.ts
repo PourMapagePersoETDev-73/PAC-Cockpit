@@ -22,10 +22,12 @@ import {
 } from './server/ecodanEngine.ts';
 import {
   connectMelcloudAccount,
+  recomputeAuthZoneStats,
   refreshMelcloudState,
   type MelcloudSessionAuth,
   type MelcloudUnitMeta,
 } from './server/melcloudProxy.ts';
+import { buildSimulationZoneStats } from './server/zoneStatsEngine.ts';
 
 dotenv.config();
 
@@ -215,6 +217,7 @@ function mergeSnapshotIntoState(
   if (snapshot.wifi) state.wifi = snapshot.wifi;
   if (snapshot.errorLog) state.errorLog = snapshot.errorLog;
   if (snapshot.mirrorHistory) state.mirrorHistory = snapshot.mirrorHistory;
+  if (snapshot.zoneStats) state.zoneStats = snapshot.zoneStats;
 
   const hasFreshEnergy = Boolean(snapshot.hourlyHistory || snapshot.dailyHistory);
   if (snapshot.hourlyHistory) state.hourlyHistory = snapshot.hourlyHistory;
@@ -391,7 +394,10 @@ async function startServer() {
     const session = getOrCreateSession(req);
     if (session.melcloudAuth) {
       try {
-        const { snapshot, unitMeta } = await refreshMelcloudState(session.melcloudAuth);
+        const { snapshot, unitMeta } = await refreshMelcloudState(
+          session.melcloudAuth,
+          session.state.tariff
+        );
         mergeSnapshotIntoState(session.state, snapshot, unitMeta);
         session.state.connection.lastError = null;
       } catch (err) {
@@ -400,6 +406,7 @@ async function startServer() {
       }
     } else {
       stepSimulation(session.state);
+      session.state.zoneStats = buildSimulationZoneStats(session.state);
     }
     res.json(session.state);
   });
@@ -467,6 +474,11 @@ async function startServer() {
     }
 
     recalculateHistoryCosts(session.state);
+    if (session.melcloudAuth) {
+      recomputeAuthZoneStats(session.melcloudAuth, session.state);
+    } else {
+      session.state.zoneStats = buildSimulationZoneStats(session.state);
+    }
     res.json(session.state);
   });
 
@@ -504,16 +516,19 @@ async function startServer() {
     }
 
     try {
-      const { auth, snapshot, unitMeta } = await connectMelcloudAccount({
-        platform: body.platform,
-        username: body.username,
-        password: body.password,
-        homeSessionToken: body.homeSessionToken,
-      });
+      const baseState = createInitialEcodanState();
+      const { auth, snapshot, unitMeta } = await connectMelcloudAccount(
+        {
+          platform: body.platform,
+          username: body.username,
+          password: body.password,
+          homeSessionToken: body.homeSessionToken,
+        },
+        baseState.tariff
+      );
 
       // Generate isolated 256-bit session token held only in browser RAM & server RAM
       const sessionToken = crypto.randomBytes(32).toString('hex');
-      const baseState = createInitialEcodanState();
       baseState.readOnlyMode = true;
       baseState.connection = {
         source: auth.platform,

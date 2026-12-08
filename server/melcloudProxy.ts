@@ -5,14 +5,24 @@ import type {
   MirrorHistoryPoint,
   OperationMode,
   RealtimeSample,
+  TariffConfig,
   WifiDiagnostics,
   ZoneControlMode,
 } from '../src/shared/types.ts';
 import {
   buildMirrorHistoryFromHourly,
+  createInitialEcodanState,
   dissociateZones,
   interpolateCurve,
 } from './ecodanEngine.ts';
+import {
+  buildMelcloudZoneStats,
+  getParisEpochMs,
+  mergeInternalSeriesIntoCache,
+  operationModeToRegime,
+  type InternalTimelinePoint,
+  type LiveZoneSample,
+} from './zoneStatsEngine.ts';
 
 const MELCLOUD_HOME_CANDIDATE_URLS = [
   'https://melcloudhome.com/api/user/context',
@@ -53,6 +63,8 @@ export interface MelcloudSessionAuth {
     weeklyScop?: number;
     extraReportMaps?: ExtraReportMaps;
   };
+  internalPointHistory?: InternalTimelinePoint[];
+  liveZoneSamples?: LiveZoneSample[];
 }
 
 export interface MelcloudUnitMeta {
@@ -969,6 +981,17 @@ export interface ExtraReportMaps {
   latestTank?: number;
   latestOutdoor?: number;
   hasRealInternal?: boolean;
+  seriesPoints?: {
+    flow?: Array<{ x: string; y: number }>;
+    ret?: Array<{ x: string; y: number }>;
+    flowZ1?: Array<{ x: string; y: number }>;
+    retZ1?: Array<{ x: string; y: number }>;
+    flowZ2?: Array<{ x: string; y: number }>;
+    retZ2?: Array<{ x: string; y: number }>;
+    tank?: Array<{ x: string; y: number }>;
+    roomZ1?: Array<{ x: string; y: number }>;
+    roomZ2?: Array<{ x: string; y: number }>;
+  };
 }
 
 export function parseInternalTemperaturesBlocks(blocks: unknown[]): ExtraReportMaps {
@@ -1070,8 +1093,10 @@ export function parseInternalTemperaturesBlocks(blocks: unknown[]): ExtraReportM
       { ignoreFlat25: true, allowHourlyFallback: true }
     );
 
+    extra.seriesPoints = extra.seriesPoints ?? {};
     if (flowDs.latest !== undefined) {
       extra.flow = flowDs.map;
+      extra.seriesPoints.flow = flowDs.points;
       extra.latestFlow = round1(flowDs.latest.y);
       extra.latestFlowAt = flowDs.latest.x;
       if (flowDs.previous !== undefined) {
@@ -1081,12 +1106,14 @@ export function parseInternalTemperaturesBlocks(blocks: unknown[]): ExtraReportM
     }
     if (retDs.latest !== undefined) {
       extra.ret = retDs.map;
+      extra.seriesPoints.ret = retDs.points;
       extra.latestReturn = round1(retDs.latest.y);
       if (retDs.previous !== undefined) {
         extra.prevReturn = round1(retDs.previous.y);
       }
     }
     if (flowZ1Ds.latest !== undefined) {
+      extra.seriesPoints.flowZ1 = flowZ1Ds.points;
       extra.explicitFlowZ1 = round1(flowZ1Ds.latest.y);
       if (flowZ1Ds.lookback !== undefined) {
         extra.prevFlowZ1 = round1(flowZ1Ds.lookback.y);
@@ -1094,6 +1121,7 @@ export function parseInternalTemperaturesBlocks(blocks: unknown[]): ExtraReportM
       extra.hasRealInternal = true;
     }
     if (retZ1Ds.latest !== undefined) {
+      extra.seriesPoints.retZ1 = retZ1Ds.points;
       extra.explicitReturnZ1 = round1(retZ1Ds.latest.y);
       if (retZ1Ds.lookback !== undefined) {
         extra.prevReturnZ1 = round1(retZ1Ds.lookback.y);
@@ -1101,6 +1129,7 @@ export function parseInternalTemperaturesBlocks(blocks: unknown[]): ExtraReportM
       extra.hasRealInternal = true;
     }
     if (flowZ2Ds.latest !== undefined) {
+      extra.seriesPoints.flowZ2 = flowZ2Ds.points;
       extra.explicitFlowZ2 = round1(flowZ2Ds.latest.y);
       if (flowZ2Ds.lookback !== undefined) {
         extra.prevFlowZ2 = round1(flowZ2Ds.lookback.y);
@@ -1108,6 +1137,7 @@ export function parseInternalTemperaturesBlocks(blocks: unknown[]): ExtraReportM
       extra.hasRealInternal = true;
     }
     if (retZ2Ds.latest !== undefined) {
+      extra.seriesPoints.retZ2 = retZ2Ds.points;
       extra.explicitReturnZ2 = round1(retZ2Ds.latest.y);
       if (retZ2Ds.lookback !== undefined) {
         extra.prevReturnZ2 = round1(retZ2Ds.lookback.y);
@@ -1116,6 +1146,7 @@ export function parseInternalTemperaturesBlocks(blocks: unknown[]): ExtraReportM
     }
     if (tankDs.latest !== undefined) {
       extra.tank = tankDs.map;
+      extra.seriesPoints.tank = tankDs.points;
       extra.latestTank = round1(tankDs.latest.y);
     }
   }
@@ -1159,8 +1190,10 @@ export function parseComfortGraphBlocks(blocks: unknown[], into: ExtraReportMaps
       { ignoreFlat25: false, allowHourlyFallback: true }
     );
 
+    into.seriesPoints = into.seriesPoints ?? {};
     if (rz1Ds.latest !== undefined) {
       into.roomZ1 = rz1Ds.map;
+      into.seriesPoints.roomZ1 = rz1Ds.points;
       into.latestRoomZ1 = round1(rz1Ds.latest.y);
       into.latestRoomZ1At = rz1Ds.latest.x;
       if (rz1Ds.previous !== undefined) {
@@ -1169,6 +1202,7 @@ export function parseComfortGraphBlocks(blocks: unknown[], into: ExtraReportMaps
     }
     if (rz2Ds.latest !== undefined) {
       into.roomZ2 = rz2Ds.map;
+      into.seriesPoints.roomZ2 = rz2Ds.points;
       into.latestRoomZ2 = round1(rz2Ds.latest.y);
       into.latestRoomZ2At = rz2Ds.latest.x;
       if (rz2Ds.previous !== undefined) {
@@ -1275,8 +1309,13 @@ async function fetchHomeInternalAndComfortReports(
   const yesterdayYmd = shiftYmd(todayYmd, -1);
   const tomorrowYmd = shiftYmd(todayYmd, 1);
 
+  const paris8hFromIso = formatMelcloudParisReportIso(new Date(now.getTime() - 8 * 3600_000), true);
   const paris2hFromIso = formatMelcloudParisReportIso(new Date(now.getTime() - 2 * 3600_000), true);
   const parisNextHourIso = formatMelcloudParisReportIso(new Date(now.getTime() + 3600_000), true);
+
+  const internalQueryParis8h = `unitId=${encodeURIComponent(
+    unitId
+  )}&period=Hourly&from=${encodeURIComponent(paris8hFromIso)}&to=${encodeURIComponent(parisNextHourIso)}`;
 
   const internalQueryParis2h = `unitId=${encodeURIComponent(
     unitId
@@ -1302,6 +1341,7 @@ async function fetchHomeInternalAndComfortReports(
   )}&to=${encodeURIComponent(formatMelcloudUtcReportIso(now))}`;
 
   const parisInternalUrls = [
+    ...buildReportCandidateUrls(contextUrl, 'internaltemperatures', internalQueryParis8h),
     ...buildReportCandidateUrls(contextUrl, 'internaltemperatures', internalQueryParis2h),
     ...buildReportCandidateUrls(contextUrl, 'internaltemperatures', internalQueryParisToday),
   ];
@@ -1965,8 +2005,112 @@ function enrichHomeSnapshotWithEnergy(
   }
 }
 
+function updateSessionZoneStats(
+  auth: MelcloudSessionAuth,
+  snapshot: Partial<EcodanState>,
+  tariff?: TariffConfig
+): void {
+  const seriesPoints = auth.lastEnergyData?.extraReportMaps?.seriesPoints;
+  if (seriesPoints) {
+    auth.internalPointHistory = mergeInternalSeriesIntoCache(
+      auth.internalPointHistory,
+      seriesPoints
+    );
+  }
+
+  const nowParts = getParisEpochMs(new Date());
+  const regime = operationModeToRegime(snapshot.operationMode ?? 'idle');
+  const reason =
+    regime === 'heating_z1'
+      ? snapshot.zone1?.heatingReason ?? 'Zone 1 active'
+      : regime === 'heating_z2'
+      ? snapshot.zone2?.heatingReason ?? 'Zone 2 active'
+      : regime === 'heating_both'
+      ? 'Zones 1 + 2 actives'
+      : regime === 'dhw'
+      ? 'Production ECS'
+      : 'Veille';
+
+  const liveSample: LiveZoneSample = {
+    ms: nowParts.ms,
+    tsKey: nowParts.tsKey,
+    label: nowParts.label,
+    hourKey: nowParts.hourKey,
+    regime,
+    elecW: snapshot.telemetry?.electricalPowerW ?? 0,
+    thermalW: snapshot.telemetry?.thermalPowerW ?? 0,
+    flowZ1: snapshot.zone1?.flowTemp,
+    flowZ2: snapshot.zone2?.flowTemp,
+    primaryFlow:
+      auth.lastEnergyData?.extraReportMaps?.latestFlow ?? snapshot.zone1?.flowTemp,
+    primaryReturn:
+      auth.lastEnergyData?.extraReportMaps?.latestReturn ?? snapshot.zone1?.returnTemp,
+    reason,
+  };
+
+  const existingLive = auth.liveZoneSamples ?? [];
+  const filtered = existingLive.filter(
+    (s) => s.tsKey !== liveSample.tsKey && nowParts.ms - s.ms <= 24 * 3600_000
+  );
+  filtered.push(liveSample);
+  filtered.sort((a, b) => a.tsKey.localeCompare(b.tsKey));
+  auth.liveZoneSamples = filtered;
+
+  const effectiveTariff = tariff ?? createInitialEcodanState().tariff;
+  const hourly = snapshot.hourlyHistory ?? auth.lastEnergyData?.hourlyHistory ?? [];
+  const zoneStats = buildMelcloudZoneStats({
+    points: auth.internalPointHistory ?? [],
+    liveSamples: auth.liveZoneSamples,
+    hourlyHistory: hourly,
+    tariff: effectiveTariff,
+    zone1Name: snapshot.zone1?.name ?? 'Zone 1 · Maison (16 radiateurs)',
+    zone2Name: snapshot.zone2?.name ?? 'Zone 2 · Salon Suz (1 radiateur)',
+    targetZ1: snapshot.zone1?.targetRoomTemp ?? 20,
+    targetZ2: snapshot.zone2?.targetRoomTemp ?? 21,
+    roomZ1Fallback: snapshot.zone1?.roomTemp ?? 20,
+    roomZ2Fallback: snapshot.zone2?.roomTemp ?? 21,
+    controlModeZ1: snapshot.zone1?.controlMode ?? 'compensation_curve',
+    controlModeZ2: snapshot.zone2?.controlMode ?? 'room_thermostat',
+    hasZone2: snapshot.zone2?.enabled ?? true,
+    targetTank: snapshot.dhw?.targetTankTemp ?? 52,
+    fallbackCop: snapshot.telemetry?.seasonalCop ?? 3.3,
+  });
+
+  if (zoneStats) {
+    snapshot.zoneStats = zoneStats;
+  }
+}
+
+export function recomputeAuthZoneStats(
+  auth: MelcloudSessionAuth | null,
+  state: EcodanState
+): void {
+  if (!auth || auth.platform !== 'melcloud_home') return;
+  const stats = buildMelcloudZoneStats({
+    points: auth.internalPointHistory ?? [],
+    liveSamples: auth.liveZoneSamples ?? [],
+    hourlyHistory: state.hourlyHistory,
+    tariff: state.tariff,
+    zone1Name: state.zone1.name,
+    zone2Name: state.zone2.name,
+    targetZ1: state.zone1.targetRoomTemp,
+    targetZ2: state.zone2.targetRoomTemp,
+    roomZ1Fallback: state.zone1.roomTemp,
+    roomZ2Fallback: state.zone2.roomTemp,
+    controlModeZ1: state.zone1.controlMode,
+    controlModeZ2: state.zone2.controlMode,
+    hasZone2: state.zone2.enabled,
+    targetTank: state.dhw.targetTankTemp,
+    fallbackCop: state.telemetry.seasonalCop || 3.3,
+  });
+  if (stats) {
+    state.zoneStats = stats;
+  }
+}
+
 export async function connectMelcloudAccount(
-  creds: MelcloudCredentials
+  creds: MelcloudCredentials,
+  tariff?: TariffConfig
 ): Promise<{ auth: MelcloudSessionAuth; snapshot: Partial<EcodanState>; unitMeta?: MelcloudUnitMeta }> {
   if (creds.platform === 'melcloud_home') {
     let homeAuthHeader: string | undefined;
@@ -2055,6 +2199,7 @@ export async function connectMelcloudAccount(
       lastKnownOutdoorTemp: energy.liveOutdoorTemp,
       lastEnergyData: energy,
     };
+    updateSessionZoneStats(auth, snapshot, tariff);
 
     const hasRawFlow =
       getHomeSetting(foundUnit, 'FlowTemperature', 'flowTemperature', 'FlowTemperatureZone1') !==
@@ -2648,7 +2793,8 @@ function parseClassicAtwToSnapshot(deviceWrapper: Record<string, unknown>): Part
 }
 
 export async function refreshMelcloudState(
-  auth: MelcloudSessionAuth
+  auth: MelcloudSessionAuth,
+  tariff?: TariffConfig
 ): Promise<{ snapshot: Partial<EcodanState>; unitMeta?: MelcloudUnitMeta }> {
   if (auth.platform === 'melcloud_home') {
     const headers = buildHomeHeaders(auth);
@@ -2713,6 +2859,8 @@ export async function refreshMelcloudState(
         enrichHomeSnapshotWithEnergy(snapshot, auth.lastEnergyData, found.unit);
       }
     }
+
+    updateSessionZoneStats(auth, snapshot, tariff);
 
     const hasRawFlow =
       getHomeSetting(found.unit, 'FlowTemperature', 'flowTemperature', 'FlowTemperatureZone1') !==

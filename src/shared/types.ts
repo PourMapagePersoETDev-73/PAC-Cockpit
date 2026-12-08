@@ -194,6 +194,78 @@ export interface ConnectionStatus {
   roomTempResolution?: 0.5 | 0.1;
 }
 
+export type ZoneStatRegime = 'heating_z1' | 'heating_z2' | 'heating_both' | 'dhw' | 'defrost' | 'idle';
+
+export interface ZoneRegimeStat {
+  regime: ZoneStatRegime;
+  label: string;
+  sublabel: string;
+  minutes: number;
+  pctActive: number;
+  pctTotal: number;
+  elecKwh: number;
+  thermalKwh: number;
+  costEur: number;
+  avgElecW: number;
+  avgThermalW: number;
+  avgCop: number;
+  avgFlowTemp: number | null;
+  avgDeltaTK: number | null;
+  cycles: number;
+}
+
+export interface ZoneAttributionSummary {
+  zoneId: 1 | 2;
+  name: string;
+  soloMinutes: number;
+  sharedMinutes: number;
+  totalActiveMinutes: number;
+  soloElecKwh: number;
+  sharedElecKwh: number;
+  totalElecKwh: number;
+  totalThermalKwh: number;
+  totalCostEur: number;
+  avgActiveWatts: number;
+  sharePct: number;
+}
+
+export interface ZoneTimelineSegment {
+  startIso: string;
+  endIso: string;
+  startLabel: string;
+  endLabel: string;
+  regime: ZoneStatRegime;
+  minutes: number;
+  avgElecW: number;
+  elecKwh: number;
+  flowZ1: number | null;
+  flowZ2: number | null;
+  primaryFlow: number | null;
+  primaryReturn: number | null;
+}
+
+export interface ZoneTransitionEntry {
+  timestamp: string;
+  label: string;
+  fromRegime: ZoneStatRegime;
+  toRegime: ZoneStatRegime;
+  reason: string;
+}
+
+export interface ZoneStatsSnapshot {
+  windowLabel: string;
+  observedMinutes: number;
+  activeMinutes: number;
+  totalElecKwh: number;
+  totalThermalKwh: number;
+  totalCostEur: number;
+  source: 'melcloud_reports' | 'live_session' | 'simulation';
+  regimes: ZoneRegimeStat[];
+  zones: [ZoneAttributionSummary, ZoneAttributionSummary];
+  timeline: ZoneTimelineSegment[];
+  recentTransitions: ZoneTransitionEntry[];
+}
+
 export interface EcodanState {
   power: boolean;
   readOnlyMode: boolean;
@@ -213,6 +285,7 @@ export interface EcodanState {
   wifi?: WifiDiagnostics;
   errorLog?: MelcloudErrorEntry[];
   mirrorHistory?: MirrorHistoryPoint[];
+  zoneStats?: ZoneStatsSnapshot;
 }
 
 export interface ControlCommandPayload {

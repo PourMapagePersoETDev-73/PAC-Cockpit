@@ -11,6 +11,7 @@ import {
   Menu,
   Minus,
   Palette,
+  PieChart,
   Plus,
   Power,
   RefreshCw,
@@ -43,11 +44,14 @@ import {
   recalculateHistoryCosts,
   stepSimulation,
 } from '../server/ecodanEngine.ts';
+import { buildSimulationZoneStats } from '../server/zoneStatsEngine.ts';
 import { ThemeSelectorView } from './components/ThemeSelectorView.tsx';
 import { UpdateModal } from './components/UpdateModal.tsx';
+import { ZoneStatsView } from './components/ZoneStatsView.tsx';
 
 type NavTab =
   | 'realtime'
+  | 'zone_stats'
   | 'curve'
   | 'history'
   | 'automation'
@@ -65,6 +69,7 @@ const NAV_GROUPS: NavGroup[] = [
     heading: 'Cockpit Ecodan',
     items: [
       { id: 'realtime', label: 'Temps réel', icon: Activity },
+      { id: 'zone_stats', label: 'Stats par zone', icon: PieChart },
       { id: 'curve', label: 'Loi d’eau', icon: TrendingUp },
       { id: 'history', label: 'Consommation', icon: BarChart3 },
       { id: 'automation', label: 'Tarifs & Règles', icon: SlidersHorizontal },
@@ -145,10 +150,13 @@ export default function App() {
           tariff: { ...prev.tariff },
           connection: { ...prev.connection },
         };
-        return stepSimulation(cloned);
+        const stepped = stepSimulation(cloned);
+        stepped.zoneStats = buildSimulationZoneStats(stepped);
+        return stepped;
       }
       const initial = createInitialEcodanState();
       initial.connection.accountLabel = 'Aperçu statique GitHub Pages (Simulation locale)';
+      initial.zoneStats = buildSimulationZoneStats(initial);
       return initial;
     });
     setErrorMsg(null);
@@ -282,7 +290,9 @@ export default function App() {
           ...prev,
           tariff: { ...prev.tariff, ...config },
         };
-        return recalculateHistoryCosts(next);
+        const updated = recalculateHistoryCosts(next);
+        updated.zoneStats = buildSimulationZoneStats(updated);
+        return updated;
       });
       return;
     }
@@ -1002,6 +1012,8 @@ export default function App() {
               </div>
             </>
           )}
+
+          {state && activeTab === 'zone_stats' && <ZoneStatsView state={state} />}
 
           {state && activeTab === 'curve' && (
             <HeatingCurveEditor
