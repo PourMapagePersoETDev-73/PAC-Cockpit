@@ -218,9 +218,11 @@ function mergeSnapshotIntoState(
   if (snapshot.errorLog) state.errorLog = snapshot.errorLog;
   if (snapshot.mirrorHistory) state.mirrorHistory = snapshot.mirrorHistory;
   if (snapshot.zoneStats) state.zoneStats = snapshot.zoneStats;
+  if (snapshot.yesterdayZoneStats) state.yesterdayZoneStats = snapshot.yesterdayZoneStats;
 
   const hasFreshEnergy = Boolean(snapshot.hourlyHistory || snapshot.dailyHistory);
   if (snapshot.hourlyHistory) state.hourlyHistory = snapshot.hourlyHistory;
+  if (snapshot.yesterdayHourlyHistory) state.yesterdayHourlyHistory = snapshot.yesterdayHourlyHistory;
   if (snapshot.dailyHistory) state.dailyHistory = snapshot.dailyHistory;
   if (snapshot.monthlyHistory) state.monthlyHistory = snapshot.monthlyHistory;
 
@@ -406,7 +408,8 @@ async function startServer() {
       }
     } else {
       stepSimulation(session.state);
-      session.state.zoneStats = buildSimulationZoneStats(session.state);
+      session.state.zoneStats = buildSimulationZoneStats(session.state, 'today');
+      session.state.yesterdayZoneStats = buildSimulationZoneStats(session.state, 'yesterday');
     }
     res.json(session.state);
   });
@@ -477,7 +480,8 @@ async function startServer() {
     if (session.melcloudAuth) {
       recomputeAuthZoneStats(session.melcloudAuth, session.state);
     } else {
-      session.state.zoneStats = buildSimulationZoneStats(session.state);
+      session.state.zoneStats = buildSimulationZoneStats(session.state, 'today');
+      session.state.yesterdayZoneStats = buildSimulationZoneStats(session.state, 'yesterday');
     }
     res.json(session.state);
   });

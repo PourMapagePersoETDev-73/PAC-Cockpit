@@ -103,40 +103,98 @@ function buildInitialRealtimeSeries(outdoorBase: number, tariff: TariffConfig): 
   return samples;
 }
 
-function buildHourlyHistory(tariff: TariffConfig): EnergyHistoryPoint[] {
-  const now = new Date();
+function getParisCalendarParts(date: Date = new Date()): {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  ymd: string;
+} {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Paris',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '00';
+  const year = Number(get('year'));
+  const month = Number(get('month'));
+  const day = Number(get('day'));
+  const hour = Number(get('hour')) % 24;
+  return {
+    year,
+    month,
+    day,
+    hour,
+    ymd: `${get('year')}-${get('month')}-${get('day')}`,
+  };
+}
+
+function parisWallClockToDate(year: number, month: number, day: number, hour: number): Date {
+  const guessMs = Date.UTC(year, month - 1, day, hour, 0, 0);
+  const p = getParisCalendarParts(new Date(guessMs));
+  const parisAsUtcMs = Date.UTC(p.year, p.month - 1, p.day, p.hour, 0, 0);
+  return new Date(guessMs - (parisAsUtcMs - guessMs));
+}
+
+function buildCalendarDayHourlyHistory(
+  tariff: TariffConfig,
+  dayOffset: 0 | -1
+): EnergyHistoryPoint[] {
+  const nowParis = getParisCalendarParts(new Date());
+  const targetUtc = new Date(Date.UTC(nowParis.year, nowParis.month - 1, nowParis.day + dayOffset, 12, 0, 0));
+  const targetParis = getParisCalendarParts(targetUtc);
   const points: EnergyHistoryPoint[] = [];
-  for (let i = 23; i >= 0; i--) {
-    const d = new Date(now.getTime() - i * 3600_000);
-    const h = d.getHours();
+
+  for (let h = 0; h < 24; h++) {
+    const slotDate = parisWallClockToDate(targetParis.year, targetParis.month, targetParis.day, h);
+    const isFuture = dayOffset === 0 && h > nowParis.hour;
     const { isOffPeak, price } = computeCurrentPrice(tariff, h);
-    const outdoor = round1(3.8 + Math.sin(((h - 6) / 24) * Math.PI * 2) * 3.1);
+    const phaseShift = dayOffset === -1 ? 0.8 : 0;
+    const outdoor = round1(3.8 + phaseShift * 0.4 + Math.sin(((h - 6) / 24) * Math.PI * 2) * 3.1);
     const dhwCycle = h === 3 || h === 4;
-    const flow = dhwCycle ? 53 : interpolateCurve(
-      [
-        { outdoorTemp: -15, flowTemp: 45 },
-        { outdoorTemp: -7, flowTemp: 40 },
-        { outdoorTemp: 0, flowTemp: 36 },
-        { outdoorTemp: 7, flowTemp: 32 },
-        { outdoorTemp: 15, flowTemp: 27 },
-      ],
-      outdoor
-    );
-    const cop = computeZubadanCop(outdoor, flow, dhwCycle);
-    const elecKwh = round2(dhwCycle ? 2.15 : clamp(1.75 - outdoor * 0.085, 0.52, 2.85));
-    const thermalKwh = round2(elecKwh * cop);
+    const flow = dhwCycle
+      ? 53
+      : interpolateCurve(
+          [
+            { outdoorTemp: -15, flowTemp: 45 },
+            { outdoorTemp: -7, flowTemp: 40 },
+            { outdoorTemp: 0, flowTemp: 36 },
+            { outdoorTemp: 7, flowTemp: 32 },
+            { outdoorTemp: 15, flowTemp: 27 },
+          ],
+          outdoor
+        );
+    const cop = isFuture ? 0 : computeZubadanCop(outdoor, flow, dhwCycle);
+    const elecKwh = isFuture
+      ? 0
+      : round2(
+          (dhwCycle ? 2.15 : clamp(1.75 - outdoor * 0.085, 0.52, 2.85)) *
+            (dayOffset === -1 ? 1.06 : 1)
+        );
+    const thermalKwh = isFuture ? 0 : round2(elecKwh * cop);
     points.push({
       label: `${String(h).padStart(2, '0')}h`,
-      dateIso: d.toISOString(),
+      dateIso: slotDate.toISOString(),
       elecPeakKwh: isOffPeak ? 0 : elecKwh,
       elecOffPeakKwh: isOffPeak ? elecKwh : 0,
       thermalKwh,
       avgCop: cop,
-      avgOutdoorTemp: outdoor,
+      avgOutdoorTemp: isFuture ? null : outdoor,
       costEur: round2(elecKwh * price),
     });
   }
   return points;
+}
+
+function buildHourlyHistory(tariff: TariffConfig): EnergyHistoryPoint[] {
+  return buildCalendarDayHourlyHistory(tariff, 0);
+}
+
+function buildYesterdayHourlyHistory(tariff: TariffConfig): EnergyHistoryPoint[] {
+  return buildCalendarDayHourlyHistory(tariff, -1);
 }
 
 function buildDailyHistory(tariff: TariffConfig): EnergyHistoryPoint[] {
@@ -213,9 +271,16 @@ export function buildMirrorHistoryFromHourly(
     opMode: OperationMode;
   }
 ): MirrorHistoryPoint[] {
-  return hourly.map((pt, idx) => {
+  const nowMs = Date.now();
+  const elapsedHours = hourly.filter((pt) => {
+    const t = Date.parse(pt.dateIso);
+    return !Number.isFinite(t) || t <= nowMs + 60_000;
+  });
+  const sourceHours = elapsedHours.length > 0 ? elapsedHours : hourly;
+
+  return sourceHours.map((pt, idx) => {
     const out = pt.avgOutdoorTemp ?? opts.outdoorFallback;
-    const isLast = idx === hourly.length - 1;
+    const isLast = idx === sourceHours.length - 1;
     const totalElec = pt.elecPeakKwh + pt.elecOffPeakKwh;
     const hourNum = Number.parseInt(pt.label, 10);
     const isDhwHour = isLast
@@ -923,6 +988,7 @@ export function createInitialEcodanState(): EcodanState {
   ];
 
   const hourlyHistory = buildHourlyHistory(tariff);
+  const yesterdayHourlyHistory = buildYesterdayHourlyHistory(tariff);
   const dailyElec = round2(hourlyHistory.reduce((acc, p) => acc + p.elecPeakKwh + p.elecOffPeakKwh, 0));
   const dailyThermal = round2(hourlyHistory.reduce((acc, p) => acc + p.thermalKwh, 0));
   const dailyCost = round2(hourlyHistory.reduce((acc, p) => acc + p.costEur, 0));
@@ -1054,6 +1120,7 @@ export function createInitialEcodanState(): EcodanState {
     rules,
     realtimeSeries: buildInitialRealtimeSeries(outdoorTemp, tariff),
     hourlyHistory,
+    yesterdayHourlyHistory,
     dailyHistory: buildDailyHistory(tariff),
     monthlyHistory: buildMonthlyHistory(),
     wifi: {
@@ -1312,17 +1379,23 @@ function getFranceHour(date: Date): number {
 
 export function recalculateHistoryCosts(state: EcodanState): EcodanState {
   const { tariff } = state;
-  state.hourlyHistory = state.hourlyHistory.map((pt) => {
-    const h = getFranceHour(new Date(pt.dateIso));
-    const { isOffPeak, price } = computeCurrentPrice(tariff, h);
-    const total = round2(pt.elecPeakKwh + pt.elecOffPeakKwh);
-    return {
-      ...pt,
-      elecPeakKwh: isOffPeak ? 0 : total,
-      elecOffPeakKwh: isOffPeak ? total : 0,
-      costEur: round2(total * price),
-    };
-  });
+  const recalcHourlyList = (list: EnergyHistoryPoint[]) =>
+    list.map((pt) => {
+      const h = getFranceHour(new Date(pt.dateIso));
+      const { isOffPeak, price } = computeCurrentPrice(tariff, h);
+      const total = round2(pt.elecPeakKwh + pt.elecOffPeakKwh);
+      return {
+        ...pt,
+        elecPeakKwh: isOffPeak ? 0 : total,
+        elecOffPeakKwh: isOffPeak ? total : 0,
+        costEur: round2(total * price),
+      };
+    });
+
+  state.hourlyHistory = recalcHourlyList(state.hourlyHistory);
+  if (state.yesterdayHourlyHistory) {
+    state.yesterdayHourlyHistory = recalcHourlyList(state.yesterdayHourlyHistory);
+  }
 
   const hpRef = tariff.plan === 'base'
     ? tariff.basePriceEur

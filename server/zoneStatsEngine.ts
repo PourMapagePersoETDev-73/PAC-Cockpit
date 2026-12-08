@@ -194,7 +194,7 @@ export function mergeInternalSeriesIntoCache(
   const all = Array.from(byKey.values()).sort((a, b) => a.tsKey.localeCompare(b.tsKey));
   if (all.length === 0) return [];
   const latestMs = all[all.length - 1].ms;
-  const cutoffMs = latestMs - 24 * 3600_000;
+  const cutoffMs = latestMs - 48 * 3600_000;
   return all.filter((p) => p.ms >= cutoffMs);
 }
 
@@ -435,8 +435,16 @@ export function buildMelcloudZoneStats(params: {
   hasZone2: boolean;
   targetTank: number;
   fallbackCop: number;
+  dayYmd?: string;
+  dayLabel?: string;
 }): ZoneStatsSnapshot | null {
-  const { points, liveSamples = [], hourlyHistory, tariff } = params;
+  const { hourlyHistory, tariff, dayYmd, dayLabel } = params;
+  const points = dayYmd
+    ? params.points.filter((p) => p.tsKey.startsWith(dayYmd))
+    : params.points;
+  const liveSamples = (params.liveSamples ?? []).filter(
+    (s) => !dayYmd || s.tsKey.startsWith(dayYmd)
+  );
 
   // Build lookup of hourly kWh & COP by Paris hour key (YYYY-MM-DDTHH)
   const hourlyByHourKey = new Map<string, { elec: number; thermal: number; cop: number }>();
@@ -821,10 +829,11 @@ export function buildMelcloudZoneStats(params: {
   const firstLabel = classified[0]?.label ?? formatParisHmFromKey('');
   const lastLabel = classified[classified.length - 1]?.label ?? '';
   const hoursSpan = round1(observedMinutes / 60);
+  const prefix = dayLabel ? `${dayLabel} · ` : '';
   const windowLabel =
     points.length >= 2
-      ? `Fenêtre ${firstLabel} → ${lastLabel} (${hoursSpan.toFixed(1)} h · Sondes MELCloud)`
-      : `Session en direct (${Math.round(observedMinutes)} min)`;
+      ? `${prefix}${firstLabel} → ${lastLabel} (${hoursSpan.toFixed(1)} h · Sondes MELCloud)`
+      : `${prefix}Session en direct (${Math.round(observedMinutes)} min)`;
 
   return finalizeRegimeStats({
     buckets,
@@ -839,9 +848,19 @@ export function buildMelcloudZoneStats(params: {
   });
 }
 
-export function buildSimulationZoneStats(state: EcodanState): ZoneStatsSnapshot {
-  const mirror = state.mirrorHistory ?? [];
-  const hourly = state.hourlyHistory ?? [];
+export function buildSimulationZoneStats(
+  state: EcodanState,
+  day: 'today' | 'yesterday' = 'today'
+): ZoneStatsSnapshot {
+  const isYesterday = day === 'yesterday';
+  const hourly = isYesterday
+    ? state.yesterdayHourlyHistory ?? state.hourlyHistory ?? []
+    : state.hourlyHistory ?? [];
+  const nowParisHour = getParisEpochMs(new Date()).hourNum;
+  const elapsedHourly = isYesterday
+    ? hourly
+    : hourly.filter((_, idx) => idx <= nowParisHour);
+
   const buckets = new Map<
     ZoneStatRegime,
     {
@@ -879,28 +898,21 @@ export function buildSimulationZoneStats(state: EcodanState): ZoneStatsSnapshot 
   let prevRegime: ZoneStatRegime | null = null;
   let observedMinutes = 0;
 
-  for (let i = 0; i < mirror.length; i++) {
-    const m = mirror[i];
-    const h = hourly[i];
-    const elec = h ? h.elecPeakKwh + h.elecOffPeakKwh : 0.8;
-    const therm = h ? h.thermalKwh : elec * 3.5;
-    const cost = h ? h.costEur : elec * state.tariff.currentPriceEurPerKwh;
+  for (let i = 0; i < elapsedHourly.length; i++) {
+    const h = elapsedHourly[i];
+    const elec = h.elecPeakKwh + h.elecOffPeakKwh;
+    const therm = h.thermalKwh;
+    const cost = h.costEur;
     const dtMin = 60;
     observedMinutes += dtMin;
 
-    const hourNum = Number.parseInt(m.label, 10);
-    const isLast = i === mirror.length - 1;
+    const hourNum = Number.parseInt(h.label, 10);
+    const isLast = !isYesterday && i === elapsedHourly.length - 1;
     let regime: ZoneStatRegime;
     if (isLast) {
       regime = operationModeToRegime(state.operationMode);
-    } else if (m.mode === 'dhw') {
+    } else if (hourNum === 3 || hourNum === 4) {
       regime = 'dhw';
-    } else if (m.mode === 'idle' || m.mode === 'off') {
-      regime = 'idle';
-    } else if (m.activeZone === 'z1') {
-      regime = 'heating_z1';
-    } else if (m.activeZone === 'z2') {
-      regime = 'heating_z2';
     } else if (hourNum === 14 || hourNum === 15) {
       regime = 'idle';
     } else if (hourNum === 11 || hourNum === 12 || hourNum === 16 || hourNum === 22 || hourNum === 23) {
@@ -914,6 +926,15 @@ export function buildSimulationZoneStats(state: EcodanState): ZoneStatsSnapshot 
     const effElec = regime === 'idle' ? 0.04 : elec;
     const effTherm = regime === 'idle' ? 0 : therm;
     const effCost = regime === 'idle' ? effElec * state.tariff.currentPriceEurPerKwh : cost;
+    const flowEst =
+      regime === 'dhw'
+        ? 53
+        : regime === 'idle'
+        ? 23
+        : regime === 'heating_z2'
+        ? 44
+        : 39;
+    const retEst = regime === 'idle' ? 22.5 : round1(flowEst - 4.5);
 
     const b = buckets.get(regime) ?? {
       minutes: 0,
@@ -930,16 +951,16 @@ export function buildSimulationZoneStats(state: EcodanState): ZoneStatsSnapshot 
     b.elecKwh += effElec;
     b.thermalKwh += effTherm;
     b.costEur += effCost;
-    b.flowSum += m.flowTemp * dtMin;
+    b.flowSum += flowEst * dtMin;
     b.flowCount += dtMin;
-    b.deltaSum += Math.max(0, m.flowTemp - m.returnTemp) * dtMin;
+    b.deltaSum += Math.max(0, flowEst - retEst) * dtMin;
     b.deltaCount += dtMin;
     if (prevRegime !== regime) {
       b.cycles += 1;
       if (prevRegime !== null) {
         transitions.push({
-          timestamp: m.timestamp,
-          label: m.label,
+          timestamp: h.dateIso,
+          label: h.label,
           fromRegime: prevRegime,
           toRegime: regime,
           reason: REGIME_META[regime].label,
@@ -970,29 +991,34 @@ export function buildSimulationZoneStats(state: EcodanState): ZoneStatsSnapshot 
     const avgW = Math.round(effElec * 1000);
     const lastSeg = timeline[timeline.length - 1];
     if (lastSeg && lastSeg.regime === regime) {
-      lastSeg.endIso = m.timestamp;
-      lastSeg.endLabel = m.label;
+      lastSeg.endIso = h.dateIso;
+      lastSeg.endLabel = h.label;
       lastSeg.minutes += dtMin;
       lastSeg.elecKwh = round2(lastSeg.elecKwh + effElec);
       lastSeg.avgElecW = Math.round((lastSeg.elecKwh * 1000) / (lastSeg.minutes / 60));
     } else {
       timeline.push({
-        startIso: m.timestamp,
-        endIso: m.timestamp,
-        startLabel: m.label,
-        endLabel: m.label,
+        startIso: h.dateIso,
+        endIso: h.dateIso,
+        startLabel: h.label,
+        endLabel: h.label,
         regime,
         minutes: dtMin,
         avgElecW: avgW,
         elecKwh: round2(effElec),
-        flowZ1: m.flowTemp,
+        flowZ1: flowEst,
         flowZ2: state.zone2.flowTemp,
-        primaryFlow: m.flowTemp,
-        primaryReturn: m.returnTemp,
+        primaryFlow: flowEst,
+        primaryReturn: retEst,
       });
     }
     prevRegime = regime;
   }
+
+  const lastLabel = elapsedHourly[elapsedHourly.length - 1]?.label ?? '23h';
+  const windowLabel = isYesterday
+    ? 'Hier · 00h00 → 23h59 (Simulation locale)'
+    : `Aujourd’hui · 00h00 → ${lastLabel} (Simulation locale)`;
 
   return finalizeRegimeStats({
     buckets,
@@ -1000,7 +1026,7 @@ export function buildSimulationZoneStats(state: EcodanState): ZoneStatsSnapshot 
     zonesSharedStats,
     zone1Name: state.zone1.name,
     zone2Name: state.zone2.name,
-    windowLabel: 'Dernières 24h (Simulation locale)',
+    windowLabel,
     source: 'simulation',
     timeline,
     recentTransitions: transitions,

@@ -178,7 +178,7 @@ export function ThermodynamicFlowCard({ state }: ThermodynamicFlowCardProps) {
             </div>
           </div>
           <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400 font-mono tabular-nums">
-            <span>Énergie gratuite air (24h)</span>
+            <span>Énergie gratuite air (jour)</span>
             <span className="text-emerald-400 font-medium">{telemetry.dailyFreeAirKwh.toFixed(1)} kWh</span>
           </div>
         </div>

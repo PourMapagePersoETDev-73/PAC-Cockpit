@@ -101,8 +101,12 @@ function sourceBadgeLabel(source: 'melcloud_reports' | 'live_session' | 'simulat
 }
 
 export function ZoneStatsView({ state }: ZoneStatsViewProps) {
-  const stats = state.zoneStats;
+  const [selectedDay, setSelectedDay] = useState<'today' | 'yesterday'>('today');
   const [selectedSegIdx, setSelectedSegIdx] = useState<number | null>(null);
+
+  const todayStats = state.zoneStats;
+  const yesterdayStats = state.yesterdayZoneStats;
+  const stats = selectedDay === 'yesterday' ? yesterdayStats ?? todayStats : todayStats;
 
   if (!stats) {
     return (
@@ -194,7 +198,7 @@ export function ZoneStatsView({ state }: ZoneStatsViewProps) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'ecodan-stats-par-zone.csv';
+    a.download = `ecodan-stats-par-zone-${selectedDay}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -216,37 +220,109 @@ export function ZoneStatsView({ state }: ZoneStatsViewProps) {
   });
 
   const [zone1Attr, zone2Attr] = stats.zones;
+  const getRegimeMin = (snap: typeof todayStats, reg: ZoneStatRegime) =>
+    snap?.regimes.find((r) => r.regime === reg)?.minutes ?? 0;
 
   return (
     <div className="space-y-6">
-      {/* Header Summary Banner */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="text-base font-semibold text-slate-900">
-              Statistiques d’activité par zone &amp; puissance moyenne
-            </h2>
-            <span
-              className={`inline-flex items-center px-2.5 py-0.5 text-[11px] font-medium rounded-md border ${sourceBadge.classes}`}
-            >
-              {sourceBadge.text}
-            </span>
+      {/* Header Summary Banner + 00h-00h Calendar Day Selector */}
+      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-base font-semibold text-slate-900">
+                Statistiques par zone (00h00 → 00h00)
+              </h2>
+              <span
+                className={`inline-flex items-center px-2.5 py-0.5 text-[11px] font-medium rounded-md border ${sourceBadge.classes}`}
+              >
+                {sourceBadge.text}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 font-mono tabular-nums">
+              {stats.windowLabel} · {formatDuration(stats.observedMinutes)} observées ({formatDuration(stats.activeMinutes)} actives) ·{' '}
+              {stats.totalElecKwh.toFixed(2)} kWh él. ({stats.totalThermalKwh.toFixed(1)} kWh th.) ·{' '}
+              {stats.totalCostEur.toFixed(2)} €
+            </p>
           </div>
-          <p className="text-xs text-slate-500 font-mono tabular-nums">
-            {stats.windowLabel} · {formatDuration(stats.observedMinutes)} observées ({formatDuration(stats.activeMinutes)} actives) ·{' '}
-            {stats.totalElecKwh.toFixed(2)} kWh él. ({stats.totalThermalKwh.toFixed(1)} kWh th.) ·{' '}
-            {stats.totalCostEur.toFixed(2)} €
-          </p>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedDay('today');
+                  setSelectedSegIdx(null);
+                }}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  selectedDay === 'today'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Aujourd’hui (depuis 00h)
+              </button>
+              <button
+                type="button"
+                disabled={!yesterdayStats}
+                onClick={() => {
+                  setSelectedDay('yesterday');
+                  setSelectedSegIdx(null);
+                }}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  selectedDay === 'yesterday'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : yesterdayStats
+                    ? 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-400 cursor-not-allowed'
+                }`}
+              >
+                Hier (00h → 00h)
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Exporter CSV
+            </button>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleExportCsv}
-          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
-        >
-          <Download className="w-3.5 h-3.5" />
-          Exporter CSV
-        </button>
+        {todayStats && yesterdayStats && (
+          <div className="pt-3 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono tabular-nums">
+            <div className="bg-slate-50 rounded-lg px-3 py-2">
+              <div className="text-[11px] font-sans text-slate-500">Total Élec (Auj. / Hier)</div>
+              <div className="font-semibold text-slate-900 mt-0.5">
+                {todayStats.totalElecKwh.toFixed(1)} kWh / {yesterdayStats.totalElecKwh.toFixed(1)} kWh
+              </div>
+            </div>
+            <div className="bg-slate-50 rounded-lg px-3 py-2">
+              <div className="text-[11px] font-sans text-slate-500">Zone 1 seule (Auj. / Hier)</div>
+              <div className="font-semibold text-sky-700 mt-0.5">
+                {formatDuration(getRegimeMin(todayStats, 'heating_z1'))} /{' '}
+                {formatDuration(getRegimeMin(yesterdayStats, 'heating_z1'))}
+              </div>
+            </div>
+            <div className="bg-slate-50 rounded-lg px-3 py-2">
+              <div className="text-[11px] font-sans text-slate-500">Zone 2 seule (Auj. / Hier)</div>
+              <div className="font-semibold text-amber-700 mt-0.5">
+                {formatDuration(getRegimeMin(todayStats, 'heating_z2'))} /{' '}
+                {formatDuration(getRegimeMin(yesterdayStats, 'heating_z2'))}
+              </div>
+            </div>
+            <div className="bg-slate-50 rounded-lg px-3 py-2">
+              <div className="text-[11px] font-sans text-slate-500">Zones 1 + 2 (Auj. / Hier)</div>
+              <div className="font-semibold text-violet-700 mt-0.5">
+                {formatDuration(getRegimeMin(todayStats, 'heating_both'))} /{' '}
+                {formatDuration(getRegimeMin(yesterdayStats, 'heating_both'))}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 4 Regime KPI Cards */}

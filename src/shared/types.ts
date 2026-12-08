@@ -280,12 +280,14 @@ export interface EcodanState {
   rules: AutomationRule[];
   realtimeSeries: RealtimeSample[];
   hourlyHistory: EnergyHistoryPoint[];
+  yesterdayHourlyHistory?: EnergyHistoryPoint[];
   dailyHistory: EnergyHistoryPoint[];
   monthlyHistory: EnergyHistoryPoint[];
   wifi?: WifiDiagnostics;
   errorLog?: MelcloudErrorEntry[];
   mirrorHistory?: MirrorHistoryPoint[];
   zoneStats?: ZoneStatsSnapshot;
+  yesterdayZoneStats?: ZoneStatsSnapshot;
 }
 
 export interface ControlCommandPayload {

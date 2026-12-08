@@ -232,7 +232,7 @@ export function MelcloudMirrorView({
   });
 
   // Mirror Energy chart state
-  const [energyRange, setEnergyRange] = useState<'24h' | '14d' | '12m'>('24h');
+  const [energyRange, setEnergyRange] = useState<'today' | 'yesterday' | '14d' | '12m'>('today');
   const [showEnergyOutdoor, setShowEnergyOutdoor] = useState(true);
   const [energyHover, setEnergyHover] = useState<number | null>(null);
 
@@ -524,7 +524,7 @@ export function MelcloudMirrorView({
                 <BarChart3 className="w-4 h-4 text-emerald-600" />
               </div>
               <div className="text-sm font-semibold text-slate-900 mt-2">
-                {state.telemetry.dailyElecKwh.toFixed(1)} kWh (24h)
+                {state.telemetry.dailyElecKwh.toFixed(1)} kWh (depuis 00h)
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
                 SCOP {state.telemetry.seasonalCop.toFixed(2)} · {state.telemetry.dailyCostEur.toFixed(2)} €
@@ -855,7 +855,7 @@ function ComfortChartPanel({
     <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
         <div>
-          <h3 className="text-base font-semibold text-slate-900">Graphique de confort (24 heures)</h3>
+          <h3 className="text-base font-semibold text-slate-900">Graphique de confort (Aujourd’hui · depuis 00h00)</h3>
           <p className="text-xs text-slate-500 mt-0.5">
             Activez ou masquez chaque courbe et passez en mode Zoom Ambiance pour lire facilement les écarts à la consigne.
           </p>
@@ -1246,16 +1246,18 @@ function MirrorEnergyPanel({
   setHoverIdx,
 }: {
   state: EcodanState;
-  range: '24h' | '14d' | '12m';
-  setRange: (r: '24h' | '14d' | '12m') => void;
+  range: 'today' | 'yesterday' | '14d' | '12m';
+  setRange: (r: 'today' | 'yesterday' | '14d' | '12m') => void;
   showOutdoor: boolean;
   setShowOutdoor: (v: boolean) => void;
   hoverIdx: number | null;
   setHoverIdx: (i: number | null) => void;
 }) {
   const series =
-    range === '24h'
+    range === 'today'
       ? state.hourlyHistory
+      : range === 'yesterday'
+      ? state.yesterdayHourlyHistory ?? []
       : range === '14d'
       ? state.dailyHistory
       : state.monthlyHistory;
@@ -1337,10 +1339,11 @@ function MirrorEnergyPanel({
 
       <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
             {(
               [
-                { id: '24h', label: 'Jour (24h)' },
+                { id: 'today', label: 'Aujourd’hui (00h–00h)' },
+                { id: 'yesterday', label: 'Hier (00h–00h)' },
                 { id: '14d', label: 'Semaine (14j)' },
                 { id: '12m', label: 'Mois (12m)' },
               ] as const

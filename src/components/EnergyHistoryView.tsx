@@ -6,15 +6,17 @@ interface EnergyHistoryViewProps {
   state: EcodanState;
 }
 
-type RangeKey = '24h' | '14d' | '12m';
+type RangeKey = 'today' | 'yesterday' | '14d' | '12m';
 
 export function EnergyHistoryView({ state }: EnergyHistoryViewProps) {
-  const [range, setRange] = useState<RangeKey>('24h');
+  const [range, setRange] = useState<RangeKey>('today');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const series: EnergyHistoryPoint[] =
-    range === '24h'
+    range === 'today'
       ? state.hourlyHistory
+      : range === 'yesterday'
+      ? state.yesterdayHourlyHistory ?? []
       : range === '14d'
       ? state.dailyHistory
       : state.monthlyHistory;
@@ -25,6 +27,12 @@ export function EnergyHistoryView({ state }: EnergyHistoryViewProps) {
   const totalThermal = series.reduce((a, b) => a + b.thermalKwh, 0);
   const totalCost = series.reduce((a, b) => a + b.costEur, 0);
   const meanCop = totalElec > 0 ? totalThermal / totalElec : 0;
+
+  const yestElec = (state.yesterdayHourlyHistory ?? []).reduce(
+    (a, b) => a + b.elecPeakKwh + b.elecOffPeakKwh,
+    0
+  );
+  const yestCost = (state.yesterdayHourlyHistory ?? []).reduce((a, b) => a + b.costEur, 0);
 
   const handleExportCsv = () => {
     const headers = ['Période', 'Élec HP (kWh)', 'Élec HC (kWh)', 'Élec Total (kWh)', 'Thermique (kWh)', 'COP moyen', 'T° ext (°C)', 'Coût (€)'];
@@ -112,10 +120,11 @@ export function EnergyHistoryView({ state }: EnergyHistoryViewProps) {
       {/* Bar Chart Panel */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
             {(
               [
-                { id: '24h', label: '24 heures' },
+                { id: 'today', label: 'Aujourd’hui (00h–00h)' },
+                { id: 'yesterday', label: 'Hier (00h–00h)' },
                 { id: '14d', label: '14 jours' },
                 { id: '12m', label: '12 mois' },
               ] as const
@@ -179,6 +188,11 @@ export function EnergyHistoryView({ state }: EnergyHistoryViewProps) {
                   Heures Creuses (kWh)
                 </span>
               </>
+            )}
+            {range === 'today' && yestElec > 0 && (
+              <span className="ml-auto font-mono tabular-nums text-slate-500">
+                Hier (00h–00h) : {yestElec.toFixed(1)} kWh · {yestCost.toFixed(2)} €
+              </span>
             )}
           </div>
 
@@ -272,7 +286,10 @@ export function EnergyHistoryView({ state }: EnergyHistoryViewProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {series.slice(-10).reverse().map((pt) => (
+              {(range === 'today' || range === 'yesterday'
+                ? [...series].reverse()
+                : series.slice(-10).reverse()
+              ).map((pt) => (
                 <tr key={pt.dateIso + pt.label} className="h-10 hover:bg-slate-50">
                   <td className="py-2 pr-4 font-medium text-slate-900">{pt.label}</td>
                   {isBasePlan ? (

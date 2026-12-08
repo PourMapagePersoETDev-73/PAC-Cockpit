@@ -57,6 +57,7 @@ export interface MelcloudSessionAuth {
   lastKnownOutdoorTemp?: number;
   lastEnergyData?: {
     hourlyHistory?: EnergyHistoryPoint[];
+    yesterdayHourlyHistory?: EnergyHistoryPoint[];
     dailyHistory?: EnergyHistoryPoint[];
     monthlyHistory?: EnergyHistoryPoint[];
     liveOutdoorTemp?: number;
@@ -65,6 +66,7 @@ export interface MelcloudSessionAuth {
   };
   internalPointHistory?: InternalTimelinePoint[];
   liveZoneSamples?: LiveZoneSample[];
+  backfilledSlices?: Record<string, boolean>;
 }
 
 export interface MelcloudUnitMeta {
@@ -695,6 +697,15 @@ function shiftYmd(ymd: string, deltaDays: number): string {
   const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+}
+
+function parisYmdHourToIso(ymd: string, hour: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const guessMs = Date.UTC(y, m - 1, d, hour, 0, 0);
+  const p = getParisDateParts(new Date(guessMs));
+  const [py, pm, pd] = p.ymd.split('-').map(Number);
+  const parisAsUtcMs = Date.UTC(py, pm - 1, pd, p.hour, 0, 0);
+  return new Date(guessMs - (parisAsUtcMs - guessMs)).toISOString();
 }
 
 function formatMelcloudUtcReportIso(date: Date): string {
@@ -1516,12 +1527,118 @@ async function fetchHomeInternalAndComfortReports(
   return extra;
 }
 
+async function fetchHomeInternalSliceSeries(
+  contextUrl: string,
+  unitId: string,
+  headers: Record<string, string>,
+  fromParisIso: string,
+  toParisIso: string
+): Promise<ExtraReportMaps['seriesPoints'] | null> {
+  const query = `unitId=${encodeURIComponent(
+    unitId
+  )}&period=Hourly&from=${encodeURIComponent(fromParisIso)}&to=${encodeURIComponent(toParisIso)}`;
+  const urls = buildReportCandidateUrls(contextUrl, 'internaltemperatures', query);
+  for (const url of urls) {
+    try {
+      const { data } = await fetchHomeJson<CombinedReportBlock | CombinedReportBlock[]>(
+        url,
+        headers,
+        10_000
+      );
+      if (data) {
+        const blocks = Array.isArray(data) ? data : [data];
+        const parsed = parseInternalTemperaturesBlocks(blocks);
+        if (parsed.seriesPoints && (parsed.hasRealInternal || parsed.latestTank !== undefined)) {
+          return parsed.seriesPoints;
+        }
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+  return null;
+}
+
+async function backfillCalendarDayInternalPoints(
+  auth: MelcloudSessionAuth,
+  contextUrl: string,
+  headers: Record<string, string>
+): Promise<void> {
+  if (auth.platform !== 'melcloud_home') return;
+  const now = new Date();
+  const parisNow = getParisDateParts(now);
+  const todayYmd = parisNow.ymd;
+  const yesterdayYmd = shiftYmd(todayYmd, -1);
+  const cache = (auth.backfilledSlices = auth.backfilledSlices ?? {});
+
+  // Prune keys older than 2 days
+  for (const k of Object.keys(cache)) {
+    if (!k.startsWith(todayYmd) && !k.startsWith(yesterdayYmd)) {
+      delete cache[k];
+    }
+  }
+
+  const slicesToFetch: Array<{ key: string; from: string; to: string }> = [
+    {
+      key: `${yesterdayYmd}|00`,
+      from: `${yesterdayYmd}T00:00:00.0000000`,
+      to: `${yesterdayYmd}T08:00:00.0000000`,
+    },
+    {
+      key: `${yesterdayYmd}|08`,
+      from: `${yesterdayYmd}T08:00:00.0000000`,
+      to: `${yesterdayYmd}T16:00:00.0000000`,
+    },
+    {
+      key: `${yesterdayYmd}|16`,
+      from: `${yesterdayYmd}T16:00:00.0000000`,
+      to: `${todayYmd}T00:00:00.0000000`,
+    },
+  ];
+
+  if (parisNow.hour >= 8) {
+    slicesToFetch.push({
+      key: `${todayYmd}|00`,
+      from: `${todayYmd}T00:00:00.0000000`,
+      to: `${todayYmd}T08:00:00.0000000`,
+    });
+  }
+  if (parisNow.hour >= 16) {
+    slicesToFetch.push({
+      key: `${todayYmd}|08`,
+      from: `${todayYmd}T08:00:00.0000000`,
+      to: `${todayYmd}T16:00:00.0000000`,
+    });
+  }
+
+  const pending = slicesToFetch.filter((s) => !cache[s.key]);
+  if (pending.length === 0) return;
+
+  const results = await Promise.all(
+    pending.map(async (s) => ({
+      key: s.key,
+      series: await fetchHomeInternalSliceSeries(contextUrl, auth.deviceId, headers, s.from, s.to),
+    }))
+  );
+
+  for (const res of results) {
+    if (res.series) {
+      auth.internalPointHistory = mergeInternalSeriesIntoCache(
+        auth.internalPointHistory,
+        res.series
+      );
+      cache[res.key] = true;
+    }
+  }
+}
+
 async function fetchHomeCombinedTelemetry(
   contextUrl: string,
   unitId: string,
   headers: Record<string, string>
 ): Promise<{
   hourlyHistory?: EnergyHistoryPoint[];
+  yesterdayHourlyHistory?: EnergyHistoryPoint[];
   dailyHistory?: EnergyHistoryPoint[];
   monthlyHistory?: EnergyHistoryPoint[];
   liveOutdoorTemp?: number;
@@ -1591,49 +1708,46 @@ async function fetchHomeCombinedTelemetry(
       ? round1(weeklyOut.latest.y)
       : undefined;
 
-  // Build rolling 24-hour history (Paris local time)
-  let hourlyHistory: EnergyHistoryPoint[] | undefined;
-  if (todayBlock || yesterdayBlock) {
-    const hourlyConsumed = new Map<string, number>([
-      ...extractDatasetMap(yesterdayBlock, 'interval_energy_consumed', 13).map,
-      ...extractDatasetMap(todayBlock, 'interval_energy_consumed', 13).map,
-    ]);
-    const hourlyProduced = new Map<string, number>([
-      ...extractDatasetMap(yesterdayBlock, 'interval_energy_produced', 13).map,
-      ...extractDatasetMap(todayBlock, 'interval_energy_produced', 13).map,
-    ]);
-    const hourlyOutdoor = new Map<string, number>([
-      ...yesterdayOut.map,
-      ...todayOut.map,
-    ]);
-
-    if (hourlyConsumed.size > 0 || hourlyProduced.size > 0 || hourlyOutdoor.size > 0) {
-      hourlyHistory = [];
-      for (let i = 23; i >= 0; i--) {
-        const slotDate = new Date(now.getTime() - i * 3600_000);
-        const slotParis = getParisDateParts(slotDate);
-        const key = `${slotParis.ymd}T${pad(slotParis.hour)}`;
-        const elec = round2(hourlyConsumed.get(key) ?? 0);
-        const thermal = round2(hourlyProduced.get(key) ?? 0);
-        const cop = elec > 0.02 ? round2(thermal / elec) : 0;
-        const outTemp = hourlyOutdoor.has(key) ? hourlyOutdoor.get(key)! : null;
-        const isHc = slotParis.hour >= 22 || slotParis.hour < 6;
-        const isoSlot = new Date(slotDate);
-        isoSlot.setUTCMinutes(0, 0, 0);
-
-        hourlyHistory.push({
-          label: `${pad(slotParis.hour)}h`,
-          dateIso: isoSlot.toISOString(),
-          elecPeakKwh: isHc ? 0 : elec,
-          elecOffPeakKwh: isHc ? elec : 0,
-          thermalKwh: thermal,
-          avgCop: cop,
-          avgOutdoorTemp: outTemp,
-          costEur: 0,
-        });
-      }
+  // Build calendar-day 00h00 -> 23h59 hourly histories (Aujourd'hui & Hier, Paris local time)
+  const buildDaySlotsFromBlock = (
+    block: CombinedReportBlock | null,
+    ymd: string,
+    outMap: Map<string, number>
+  ): EnergyHistoryPoint[] | undefined => {
+    if (!block) return undefined;
+    const consumed = extractDatasetMap(block, 'interval_energy_consumed', 13).map;
+    const produced = extractDatasetMap(block, 'interval_energy_produced', 13).map;
+    if (consumed.size === 0 && produced.size === 0 && outMap.size === 0) {
+      return undefined;
     }
-  }
+    const slots: EnergyHistoryPoint[] = [];
+    for (let h = 0; h < 24; h++) {
+      const key = `${ymd}T${pad(h)}`;
+      const elec = round2(consumed.get(key) ?? 0);
+      const thermal = round2(produced.get(key) ?? 0);
+      const cop = elec > 0.02 ? round2(thermal / elec) : 0;
+      const outTemp = outMap.has(key) ? outMap.get(key)! : null;
+      const isHc = h >= 22 || h < 6;
+      slots.push({
+        label: `${pad(h)}h`,
+        dateIso: parisYmdHourToIso(ymd, h),
+        elecPeakKwh: isHc ? 0 : elec,
+        elecOffPeakKwh: isHc ? elec : 0,
+        thermalKwh: thermal,
+        avgCop: cop,
+        avgOutdoorTemp: outTemp,
+        costEur: 0,
+      });
+    }
+    return slots;
+  };
+
+  const hourlyHistory = buildDaySlotsFromBlock(todayBlock, todayYmd, todayOut.map);
+  const yesterdayHourlyHistory = buildDaySlotsFromBlock(
+    yesterdayBlock,
+    yesterdayYmd,
+    yesterdayOut.map
+  );
 
   // Build 14-day history
   let dailyHistory: EnergyHistoryPoint[] | undefined;
@@ -1730,6 +1844,7 @@ async function fetchHomeCombinedTelemetry(
 
   return {
     hourlyHistory,
+    yesterdayHourlyHistory,
     dailyHistory,
     monthlyHistory,
     liveOutdoorTemp,
@@ -1742,6 +1857,7 @@ function enrichHomeSnapshotWithEnergy(
   snapshot: Partial<EcodanState>,
   energy: {
     hourlyHistory?: EnergyHistoryPoint[];
+    yesterdayHourlyHistory?: EnergyHistoryPoint[];
     dailyHistory?: EnergyHistoryPoint[];
     monthlyHistory?: EnergyHistoryPoint[];
     liveOutdoorTemp?: number;
@@ -1751,6 +1867,7 @@ function enrichHomeSnapshotWithEnergy(
   unit?: Record<string, unknown>
 ): void {
   if (energy.hourlyHistory) snapshot.hourlyHistory = energy.hourlyHistory;
+  if (energy.yesterdayHourlyHistory) snapshot.yesterdayHourlyHistory = energy.yesterdayHourlyHistory;
   if (energy.dailyHistory) snapshot.dailyHistory = energy.dailyHistory;
   if (energy.monthlyHistory) snapshot.monthlyHistory = energy.monthlyHistory;
 
@@ -1777,6 +1894,7 @@ function enrichHomeSnapshotWithEnergy(
   }
 
   const hourly = energy.hourlyHistory ?? [];
+  const yesterdayHourly = energy.yesterdayHourlyHistory ?? [];
   const daily = energy.dailyHistory ?? [];
 
   const hourlyElec = round2(hourly.reduce((acc, p) => acc + p.elecPeakKwh + p.elecOffPeakKwh, 0));
@@ -1786,8 +1904,8 @@ function enrichHomeSnapshotWithEnergy(
   const latestDayElec = latestDay ? round2(latestDay.elecPeakKwh + latestDay.elecOffPeakKwh) : 0;
   const latestDayThermal = latestDay ? round2(latestDay.thermalKwh) : 0;
 
-  const dailyElec = hourlyElec > 0 ? hourlyElec : latestDayElec;
-  const dailyThermal = hourlyThermal > 0 ? hourlyThermal : latestDayThermal;
+  const dailyElec = hourly.length > 0 ? hourlyElec : latestDayElec;
+  const dailyThermal = hourly.length > 0 ? hourlyThermal : latestDayThermal;
 
   snapshot.telemetry.dailyElecKwh = dailyElec;
   snapshot.telemetry.dailyThermalKwh = dailyThermal;
@@ -1801,9 +1919,9 @@ function enrichHomeSnapshotWithEnergy(
     snapshot.telemetry.seasonalCop = round2(totalSeasonThermal / totalSeasonElec);
   }
 
-  const lastNonZeroHour = [...hourly]
-    .reverse()
-    .find((p) => p.elecPeakKwh + p.elecOffPeakKwh > 0.02);
+  const lastNonZeroHour =
+    [...hourly].reverse().find((p) => p.elecPeakKwh + p.elecOffPeakKwh > 0.02) ??
+    [...yesterdayHourly].reverse().find((p) => p.elecPeakKwh + p.elecOffPeakKwh > 0.02);
   const lastNonZeroDay = [...daily]
     .reverse()
     .find((p) => p.elecPeakKwh + p.elecOffPeakKwh > 0.05);
@@ -1950,10 +2068,14 @@ function enrichHomeSnapshotWithEnergy(
   }
 
   if (hourly.length > 0) {
+    const nowParisHour = getParisDateParts(new Date()).hour;
+    const elapsedToday = hourly.filter((_, idx) => idx <= nowParisHour);
+    const chartHours = elapsedToday.length > 0 ? elapsedToday : hourly;
+
     const flow = snapshot.zone1?.flowTemp ?? 35;
     const ret = snapshot.zone1?.returnTemp ?? 30.5;
     const fallbackOut = snapshot.telemetry.outdoorTemp;
-    const samples: RealtimeSample[] = hourly.map((h) => {
+    const samples: RealtimeSample[] = chartHours.map((h) => {
       const kw = round2(h.elecPeakKwh + h.elecOffPeakKwh);
       return {
         timestamp: h.dateIso,
@@ -1971,7 +2093,7 @@ function enrichHomeSnapshotWithEnergy(
     snapshot.realtimeSeries = samples;
 
     if (snapshot.zone1 && snapshot.zone2 && snapshot.dhw) {
-      const baseMirror: MirrorHistoryPoint[] = buildMirrorHistoryFromHourly(hourly, {
+      const baseMirror: MirrorHistoryPoint[] = buildMirrorHistoryFromHourly(chartHours, {
         roomZ1: snapshot.zone1.roomTemp,
         targetZ1: snapshot.zone1.targetRoomTemp,
         roomZ2: snapshot.zone2.roomTemp,
@@ -2050,18 +2172,22 @@ function updateSessionZoneStats(
 
   const existingLive = auth.liveZoneSamples ?? [];
   const filtered = existingLive.filter(
-    (s) => s.tsKey !== liveSample.tsKey && nowParts.ms - s.ms <= 24 * 3600_000
+    (s) => s.tsKey !== liveSample.tsKey && nowParts.ms - s.ms <= 48 * 3600_000
   );
   filtered.push(liveSample);
   filtered.sort((a, b) => a.tsKey.localeCompare(b.tsKey));
   auth.liveZoneSamples = filtered;
 
   const effectiveTariff = tariff ?? createInitialEcodanState().tariff;
-  const hourly = snapshot.hourlyHistory ?? auth.lastEnergyData?.hourlyHistory ?? [];
-  const zoneStats = buildMelcloudZoneStats({
+  const todayHourly = snapshot.hourlyHistory ?? auth.lastEnergyData?.hourlyHistory ?? [];
+  const yesterdayHourly =
+    snapshot.yesterdayHourlyHistory ?? auth.lastEnergyData?.yesterdayHourlyHistory ?? [];
+  const todayYmd = getParisDateParts(new Date()).ymd;
+  const yesterdayYmd = shiftYmd(todayYmd, -1);
+
+  const commonParams = {
     points: auth.internalPointHistory ?? [],
     liveSamples: auth.liveZoneSamples,
-    hourlyHistory: hourly,
     tariff: effectiveTariff,
     zone1Name: snapshot.zone1?.name ?? 'Zone 1 · Maison (16 radiateurs)',
     zone2Name: snapshot.zone2?.name ?? 'Zone 2 · Salon Suz (1 radiateur)',
@@ -2074,10 +2200,26 @@ function updateSessionZoneStats(
     hasZone2: snapshot.zone2?.enabled ?? true,
     targetTank: snapshot.dhw?.targetTankTemp ?? 52,
     fallbackCop: snapshot.telemetry?.seasonalCop ?? 3.3,
-  });
+  };
 
-  if (zoneStats) {
-    snapshot.zoneStats = zoneStats;
+  const todayStats = buildMelcloudZoneStats({
+    ...commonParams,
+    hourlyHistory: todayHourly,
+    dayYmd: todayYmd,
+    dayLabel: 'Aujourd’hui',
+  });
+  if (todayStats) {
+    snapshot.zoneStats = todayStats;
+  }
+
+  const yesterdayStats = buildMelcloudZoneStats({
+    ...commonParams,
+    hourlyHistory: yesterdayHourly,
+    dayYmd: yesterdayYmd,
+    dayLabel: 'Hier',
+  });
+  if (yesterdayStats) {
+    snapshot.yesterdayZoneStats = yesterdayStats;
   }
 }
 
@@ -2086,10 +2228,12 @@ export function recomputeAuthZoneStats(
   state: EcodanState
 ): void {
   if (!auth || auth.platform !== 'melcloud_home') return;
-  const stats = buildMelcloudZoneStats({
+  const todayYmd = getParisDateParts(new Date()).ymd;
+  const yesterdayYmd = shiftYmd(todayYmd, -1);
+
+  const commonParams = {
     points: auth.internalPointHistory ?? [],
     liveSamples: auth.liveZoneSamples ?? [],
-    hourlyHistory: state.hourlyHistory,
     tariff: state.tariff,
     zone1Name: state.zone1.name,
     zone2Name: state.zone2.name,
@@ -2102,9 +2246,26 @@ export function recomputeAuthZoneStats(
     hasZone2: state.zone2.enabled,
     targetTank: state.dhw.targetTankTemp,
     fallbackCop: state.telemetry.seasonalCop || 3.3,
+  };
+
+  const todayStats = buildMelcloudZoneStats({
+    ...commonParams,
+    hourlyHistory: state.hourlyHistory,
+    dayYmd: todayYmd,
+    dayLabel: 'Aujourd’hui',
   });
-  if (stats) {
-    state.zoneStats = stats;
+  if (todayStats) {
+    state.zoneStats = todayStats;
+  }
+
+  const yesterdayStats = buildMelcloudZoneStats({
+    ...commonParams,
+    hourlyHistory: state.yesterdayHourlyHistory ?? [],
+    dayYmd: yesterdayYmd,
+    dayLabel: 'Hier',
+  });
+  if (yesterdayStats) {
+    state.yesterdayZoneStats = yesterdayStats;
   }
 }
 
@@ -2199,6 +2360,7 @@ export async function connectMelcloudAccount(
       lastKnownOutdoorTemp: energy.liveOutdoorTemp,
       lastEnergyData: energy,
     };
+    await backfillCalendarDayInternalPoints(auth, workingContextUrl, headers);
     updateSessionZoneStats(auth, snapshot, tariff);
 
     const hasRawFlow =
@@ -2826,6 +2988,7 @@ export async function refreshMelcloudState(
       }
       auth.lastEnergyData = energy;
       enrichHomeSnapshotWithEnergy(snapshot, energy, found.unit);
+      await backfillCalendarDayInternalPoints(auth, contextUrl, headers);
     } else {
       if (
         !auth.lastInternalSyncMs ||

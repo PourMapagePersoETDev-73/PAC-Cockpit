@@ -151,12 +151,14 @@ export default function App() {
           connection: { ...prev.connection },
         };
         const stepped = stepSimulation(cloned);
-        stepped.zoneStats = buildSimulationZoneStats(stepped);
+        stepped.zoneStats = buildSimulationZoneStats(stepped, 'today');
+        stepped.yesterdayZoneStats = buildSimulationZoneStats(stepped, 'yesterday');
         return stepped;
       }
       const initial = createInitialEcodanState();
       initial.connection.accountLabel = 'Aperçu statique GitHub Pages (Simulation locale)';
-      initial.zoneStats = buildSimulationZoneStats(initial);
+      initial.zoneStats = buildSimulationZoneStats(initial, 'today');
+      initial.yesterdayZoneStats = buildSimulationZoneStats(initial, 'yesterday');
       return initial;
     });
     setErrorMsg(null);
@@ -291,7 +293,8 @@ export default function App() {
           tariff: { ...prev.tariff, ...config },
         };
         const updated = recalculateHistoryCosts(next);
-        updated.zoneStats = buildSimulationZoneStats(updated);
+        updated.zoneStats = buildSimulationZoneStats(updated, 'today');
+        updated.yesterdayZoneStats = buildSimulationZoneStats(updated, 'yesterday');
         return updated;
       });
       return;
@@ -696,12 +699,17 @@ export default function App() {
                 </div>
 
                 <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <div className="text-xs font-medium text-slate-500">Consommation 24h</div>
+                  <div className="text-xs font-medium text-slate-500">Aujourd’hui (depuis 00h00)</div>
                   <div className="text-3xl font-mono font-semibold tabular-nums text-slate-900 mt-1.5">
                     {state.telemetry.dailyElecKwh.toFixed(1)} kWh
                   </div>
                   <div className="text-xs text-slate-500 font-mono tabular-nums mt-2">
-                    {state.telemetry.dailyCostEur.toFixed(2)} € aujourd’hui · ~{state.telemetry.monthlyProjectedEur.toFixed(0)} €/mois
+                    {state.telemetry.dailyCostEur.toFixed(2)} € aujourd’hui
+                    {state.yesterdayHourlyHistory && state.yesterdayHourlyHistory.length > 0
+                      ? ` · Hier ${state.yesterdayHourlyHistory
+                          .reduce((a, p) => a + p.elecPeakKwh + p.elecOffPeakKwh, 0)
+                          .toFixed(1)} kWh`
+                      : ` · ~${state.telemetry.monthlyProjectedEur.toFixed(0)} €/mois`}
                   </div>
                 </div>
               </div>
