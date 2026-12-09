@@ -9,6 +9,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import type {
   CurvePoint,
+  DayZoneArchive,
   EcodanState,
   SystemVersionInfo,
   TariffConfig,
@@ -22,12 +23,17 @@ import {
 } from './server/ecodanEngine.ts';
 import {
   connectMelcloudAccount,
+  fetchMelcloudDayArchive,
+  fetchMelcloudMultiDayHistory,
   recomputeAuthZoneStats,
   refreshMelcloudState,
   type MelcloudSessionAuth,
   type MelcloudUnitMeta,
 } from './server/melcloudProxy.ts';
-import { buildSimulationZoneStats } from './server/zoneStatsEngine.ts';
+import {
+  buildSimulationDayArchive,
+  buildSimulationZoneStats,
+} from './server/zoneStatsEngine.ts';
 
 dotenv.config();
 
@@ -38,9 +44,9 @@ function readAppPackageVersion(): string {
   try {
     const pkgPath = path.resolve(process.cwd(), 'package.json');
     const raw = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
-    return raw.version ?? '1.1.0';
+    return raw.version ?? '1.2.0';
   } catch {
-    return '1.1.0';
+    return '1.2.0';
   }
 }
 
@@ -412,6 +418,146 @@ async function startServer() {
       session.state.yesterdayZoneStats = buildSimulationZoneStats(session.state, 'yesterday');
     }
     res.json(session.state);
+  });
+
+  const getParisTodayYmd = (): string =>
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Paris',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+
+  const shiftYmdStr = (ymd: string, deltaDays: number): string => {
+    const [y, m, d] = ymd.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+  };
+
+  const isValidCalendarYmd = (ymd: string): boolean => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
+    const [y, m, d] = ymd.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return (
+      dt.getUTCFullYear() === y &&
+      dt.getUTCMonth() === m - 1 &&
+      dt.getUTCDate() === d
+    );
+  };
+
+  // Historical single calendar day (00h00 -> 00h00 Paris) hourly & zone breakdown
+  app.get('/api/ecodan/day', async (req: Request, res: Response) => {
+    const session = getOrCreateSession(req);
+    const todayYmd = getParisTodayYmd();
+    const yesterdayYmd = shiftYmdStr(todayYmd, -1);
+    const minYmd = shiftYmdStr(todayYmd, -31);
+    const rawDate = typeof req.query.date === 'string' ? req.query.date.trim() : todayYmd;
+
+    if (!isValidCalendarYmd(rawDate)) {
+      res.status(400).json({ error: 'Format de date invalide (attendu YYYY-MM-DD).' });
+      return;
+    }
+    if (rawDate > todayYmd) {
+      res.status(400).json({ error: 'Impossible de consulter une date future.' });
+      return;
+    }
+    if (rawDate < minYmd) {
+      res.status(400).json({ error: 'Historique limité aux 31 derniers jours.' });
+      return;
+    }
+
+    if (!session.melcloudAuth || session.melcloudAuth.platform !== 'melcloud_home') {
+      if (rawDate === todayYmd) {
+        stepSimulation(session.state);
+        session.state.zoneStats = buildSimulationZoneStats(session.state, 'today');
+        const payload: DayZoneArchive = {
+          dayYmd: todayYmd,
+          label: 'Aujourd’hui',
+          hourlyHistory: session.state.hourlyHistory,
+          zoneStats: session.state.zoneStats,
+        };
+        res.json(payload);
+        return;
+      }
+      if (rawDate === yesterdayYmd) {
+        const yestStats =
+          session.state.yesterdayZoneStats ?? buildSimulationZoneStats(session.state, 'yesterday');
+        const payload: DayZoneArchive = {
+          dayYmd: yesterdayYmd,
+          label: 'Hier',
+          hourlyHistory: session.state.yesterdayHourlyHistory ?? [],
+          zoneStats: yestStats,
+        };
+        res.json(payload);
+        return;
+      }
+      res.json(buildSimulationDayArchive(session.state, rawDate));
+      return;
+    }
+
+    try {
+      const archive = await fetchMelcloudDayArchive(session.melcloudAuth, rawDate, session.state);
+      res.json(archive);
+    } catch (err) {
+      res.status(502).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Erreur lors de la récupération de la journée MELCloud.',
+      });
+    }
+  });
+
+  // Multi-day zone comparison (2 to 14 days, default 7 days)
+  app.get('/api/ecodan/zone-stats/history', async (req: Request, res: Response) => {
+    const session = getOrCreateSession(req);
+    const rawDays = Number(req.query.days ?? 7);
+    const days = Number.isFinite(rawDays) ? Math.max(2, Math.min(14, Math.round(rawDays))) : 7;
+
+    if (!session.melcloudAuth || session.melcloudAuth.platform !== 'melcloud_home') {
+      stepSimulation(session.state);
+      session.state.zoneStats = buildSimulationZoneStats(session.state, 'today');
+      session.state.yesterdayZoneStats = buildSimulationZoneStats(session.state, 'yesterday');
+
+      const todayYmd = getParisTodayYmd();
+      const yesterdayYmd = shiftYmdStr(todayYmd, -1);
+      const list: DayZoneArchive[] = [];
+      for (let i = days - 1; i >= 0; i--) {
+        const ymd = shiftYmdStr(todayYmd, -i);
+        if (ymd === todayYmd) {
+          list.push({
+            dayYmd: todayYmd,
+            label: 'Aujourd’hui',
+            hourlyHistory: session.state.hourlyHistory,
+            zoneStats: session.state.zoneStats,
+          });
+        } else if (ymd === yesterdayYmd) {
+          list.push({
+            dayYmd: yesterdayYmd,
+            label: 'Hier',
+            hourlyHistory: session.state.yesterdayHourlyHistory ?? [],
+            zoneStats: session.state.yesterdayZoneStats,
+          });
+        } else {
+          list.push(buildSimulationDayArchive(session.state, ymd));
+        }
+      }
+      res.json({ days: list });
+      return;
+    }
+
+    try {
+      const list = await fetchMelcloudMultiDayHistory(session.melcloudAuth, session.state, days);
+      res.json({ days: list });
+    } catch (err) {
+      res.status(502).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Erreur lors du chargement de l’historique multi-jours.',
+      });
+    }
   });
 
   // Control commands are strictly blocked in Read-Only Analysis mode

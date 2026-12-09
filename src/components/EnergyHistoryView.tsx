@@ -1,22 +1,66 @@
-import { useState } from 'react';
-import { Download } from 'lucide-react';
-import type { EcodanState, EnergyHistoryPoint } from '../shared/types.ts';
+import { useEffect, useState } from 'react';
+import { Calendar, ChevronLeft, ChevronRight, Download, Loader2 } from 'lucide-react';
+import type { DayZoneArchive, EcodanState, EnergyHistoryPoint } from '../shared/types.ts';
 
 interface EnergyHistoryViewProps {
   state: EcodanState;
+  onFetchDay?: (ymd: string) => Promise<DayZoneArchive>;
 }
 
-type RangeKey = 'today' | 'yesterday' | '14d' | '12m';
+type RangeKey = 'today' | 'yesterday' | 'custom' | '14d' | '12m';
 
-export function EnergyHistoryView({ state }: EnergyHistoryViewProps) {
+function getParisTodayYmd(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Paris',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function shiftYmdStr(ymd: string, delta: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + delta));
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+}
+
+export function EnergyHistoryView({ state, onFetchDay }: EnergyHistoryViewProps) {
   const [range, setRange] = useState<RangeKey>('today');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [customYmd, setCustomYmd] = useState<string>(() => shiftYmdStr(getParisTodayYmd(), -2));
+  const [customArchive, setCustomArchive] = useState<DayZoneArchive | null>(null);
+  const [loadingCustom, setLoadingCustom] = useState(false);
+
+  const todayYmd = getParisTodayYmd();
+  const minYmd = shiftYmdStr(todayYmd, -30);
+
+  useEffect(() => {
+    if (range !== 'custom' || !onFetchDay) return;
+    let cancelled = false;
+    setLoadingCustom(true);
+    onFetchDay(customYmd)
+      .then((res) => {
+        if (!cancelled) setCustomArchive(res);
+      })
+      .catch(() => {
+        if (!cancelled) setCustomArchive(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingCustom(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [range, customYmd, onFetchDay]);
 
   const series: EnergyHistoryPoint[] =
     range === 'today'
       ? state.hourlyHistory
       : range === 'yesterday'
       ? state.yesterdayHourlyHistory ?? []
+      : range === 'custom'
+      ? customArchive?.hourlyHistory ?? []
       : range === '14d'
       ? state.dailyHistory
       : state.monthlyHistory;
@@ -120,31 +164,116 @@ export function EnergyHistoryView({ state }: EnergyHistoryViewProps) {
       {/* Bar Chart Panel */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
-            {(
-              [
-                { id: 'today', label: 'Aujourd’hui (00h–00h)' },
-                { id: 'yesterday', label: 'Hier (00h–00h)' },
-                { id: '14d', label: '14 jours' },
-                { id: '12m', label: '12 mois' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setRange(tab.id);
-                  setHoverIdx(null);
-                }}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  range === tab.id
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+              {(
+                [
+                  { id: 'today', label: 'Aujourd’hui (00h–00h)' },
+                  { id: 'yesterday', label: 'Hier (00h–00h)' },
+                  { id: '14d', label: '14 jours' },
+                  { id: '12m', label: '12 mois' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setRange(tab.id);
+                    setHoverIdx(null);
+                  }}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    range === tab.id
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {onFetchDay && (
+              <div className="inline-flex items-center gap-1 border border-slate-200 rounded-lg px-1.5 py-1 bg-white">
+                <button
+                  type="button"
+                  aria-label="Jour précédent"
+                  disabled={(range === 'custom' ? customYmd : todayYmd) <= minYmd}
+                  onClick={() => {
+                    const base =
+                      range === 'today'
+                        ? todayYmd
+                        : range === 'yesterday'
+                        ? shiftYmdStr(todayYmd, -1)
+                        : range === 'custom'
+                        ? customYmd
+                        : todayYmd;
+                    const next = shiftYmdStr(base, -1);
+                    if (next >= minYmd) {
+                      setCustomYmd(next);
+                      setRange('custom');
+                      setHoverIdx(null);
+                    }
+                  }}
+                  className="p-1 rounded hover:bg-slate-100 text-slate-600 disabled:opacity-40"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 px-1">
+                  <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                  <input
+                    type="date"
+                    min={minYmd}
+                    max={todayYmd}
+                    value={
+                      range === 'today'
+                        ? todayYmd
+                        : range === 'yesterday'
+                        ? shiftYmdStr(todayYmd, -1)
+                        : customYmd
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) return;
+                      if (val === todayYmd) {
+                        setRange('today');
+                      } else if (val === shiftYmdStr(todayYmd, -1)) {
+                        setRange('yesterday');
+                      } else {
+                        setCustomYmd(val);
+                        setRange('custom');
+                      }
+                      setHoverIdx(null);
+                    }}
+                    className="text-xs font-mono bg-transparent text-slate-700 focus:outline-none"
+                  />
+                </label>
+                <button
+                  type="button"
+                  aria-label="Jour suivant"
+                  disabled={range !== 'custom' && range !== 'yesterday'}
+                  onClick={() => {
+                    const base =
+                      range === 'yesterday'
+                        ? shiftYmdStr(todayYmd, -1)
+                        : customYmd;
+                    const next = shiftYmdStr(base, 1);
+                    if (next === todayYmd) {
+                      setRange('today');
+                    } else if (next === shiftYmdStr(todayYmd, -1)) {
+                      setRange('yesterday');
+                    } else if (next < todayYmd) {
+                      setCustomYmd(next);
+                      setRange('custom');
+                    }
+                    setHoverIdx(null);
+                  }}
+                  className="p-1 rounded hover:bg-slate-100 text-slate-600 disabled:opacity-40"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                {loadingCustom && <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-600 ml-0.5" />}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-4">
@@ -286,7 +415,7 @@ export function EnergyHistoryView({ state }: EnergyHistoryViewProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {(range === 'today' || range === 'yesterday'
+              {(range === 'today' || range === 'yesterday' || range === 'custom'
                 ? [...series].reverse()
                 : series.slice(-10).reverse()
               ).map((pt) => (

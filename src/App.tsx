@@ -24,6 +24,7 @@ import {
 import type {
   ControlCommandPayload,
   CurvePoint,
+  DayZoneArchive,
   EcodanState,
   SystemVersionInfo,
   TariffConfig,
@@ -44,7 +45,10 @@ import {
   recalculateHistoryCosts,
   stepSimulation,
 } from '../server/ecodanEngine.ts';
-import { buildSimulationZoneStats } from '../server/zoneStatsEngine.ts';
+import {
+  buildSimulationDayArchive,
+  buildSimulationZoneStats,
+} from '../server/zoneStatsEngine.ts';
 import { ThemeSelectorView } from './components/ThemeSelectorView.tsx';
 import { UpdateModal } from './components/UpdateModal.tsx';
 import { ZoneStatsView } from './components/ZoneStatsView.tsx';
@@ -107,7 +111,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('realtime');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
-  const [appVersion, setAppVersion] = useState('V1.1');
+  const [appVersion, setAppVersion] = useState('V1.2');
   const [theme, setTheme] = useState<ThemeId>(() => {
     try {
       const saved = window.localStorage.getItem(THEME_STORAGE_KEY) as ThemeId | null;
@@ -228,7 +232,7 @@ export default function App() {
           if (info?.displayVersion) setAppVersion(info.displayVersion);
         })
         .catch(() => {
-          // fallback V1.1
+          // fallback V1.2
         });
     }
   }, [fetchState]);
@@ -403,8 +407,97 @@ export default function App() {
     }
   };
 
+  const fetchZoneDayArchive = useCallback(
+    async (ymd: string): Promise<DayZoneArchive> => {
+      if (staticMode && state) {
+        return buildSimulationDayArchive(state, ymd);
+      }
+      const res = await fetch(`/api/ecodan/day?date=${encodeURIComponent(ymd)}`, {
+        headers: authHeaders(),
+      });
+      const ct = (res.headers.get('content-type') ?? '').toLowerCase();
+      if (res.status === 404 || !ct.includes('json')) {
+        if (state) return buildSimulationDayArchive(state, ymd);
+        throw new Error('Historique indisponible');
+      }
+      const json = (await res.json()) as DayZoneArchive & { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error ?? `Erreur serveur (${res.status})`);
+      }
+      return json;
+    },
+    [authHeaders, state, staticMode]
+  );
+
+  const fetchZoneMultiDayHistory = useCallback(
+    async (days = 7): Promise<DayZoneArchive[]> => {
+      const parisToday = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Europe/Paris',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date());
+      const shiftYmdLocal = (baseYmd: string, delta: number) => {
+        const [y, m, d] = baseYmd.split('-').map(Number);
+        const dt = new Date(Date.UTC(y, m - 1, d + delta));
+        const pad = (n: number) => String(n).padStart(2, '0');
+        return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+      };
+
+      if (staticMode && state) {
+        const list: DayZoneArchive[] = [];
+        for (let i = days - 1; i >= 0; i--) {
+          const ymd = shiftYmdLocal(parisToday, -i);
+          if (i === 0 && state.zoneStats) {
+            list.push({
+              dayYmd: ymd,
+              label: 'Aujourd’hui',
+              hourlyHistory: state.hourlyHistory,
+              zoneStats: state.zoneStats,
+            });
+          } else if (i === 1 && state.yesterdayZoneStats) {
+            list.push({
+              dayYmd: ymd,
+              label: 'Hier',
+              hourlyHistory: state.yesterdayHourlyHistory ?? [],
+              zoneStats: state.yesterdayZoneStats,
+            });
+          } else {
+            list.push(buildSimulationDayArchive(state, ymd));
+          }
+        }
+        return list;
+      }
+
+      const res = await fetch(`/api/ecodan/zone-stats/history?days=${days}`, {
+        headers: authHeaders(),
+      });
+      const json = (await res.json()) as { days?: DayZoneArchive[]; error?: string };
+      if (!res.ok || !Array.isArray(json.days)) {
+        throw new Error(json.error ?? `Erreur chargement historique (${res.status})`);
+      }
+      return json.days;
+    },
+    [authHeaders, state, staticMode]
+  );
+
   const activeNavTitle =
     ALL_NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? 'Temps réel';
+
+  const nowRef = state?.connection.lastSyncAt ? new Date(state.connection.lastSyncAt) : new Date();
+  const parisFullDate = new Intl.DateTimeFormat('fr-FR', {
+    timeZone: 'Europe/Paris',
+    weekday: 'short',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(nowRef);
+  const parisCompactDate = new Intl.DateTimeFormat('fr-FR', {
+    timeZone: 'Europe/Paris',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(nowRef);
 
   if (loading && !state) {
     return (
@@ -476,6 +569,9 @@ export default function App() {
               {state.connection.source === 'simulation'
                 ? 'Simulateur Zubadan (Fictif)'
                 : state.connection.accountLabel.split(' · MELCloud')[0]}
+            </div>
+            <div className="text-slate-500 font-mono tabular-nums capitalize">
+              {parisFullDate}
             </div>
             <div className="text-slate-500 font-mono tabular-nums">
               T° ext {state.telemetry.outdoorTemp.toFixed(1)} °C ·{' '}
@@ -559,42 +655,52 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
         {/* Top Header */}
-        <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-30">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="h-16 bg-white border-b border-slate-200 px-3 sm:px-8 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               aria-label="Ouvrir le menu"
               onClick={() => setMobileNavOpen(true)}
-              className="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 hover:bg-slate-100"
+              className="lg:hidden p-2 -ml-1 rounded-lg text-slate-600 hover:bg-slate-100 shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2 text-sm text-slate-500 truncate">
-              <span className="hidden sm:inline">Ecodan Zubadan</span>
-              <span className="hidden sm:inline" aria-hidden="true">/</span>
-              <span className="font-semibold text-slate-900 truncate">{activeNavTitle}</span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-sm text-slate-500 truncate">
+                <span className="hidden md:inline">Ecodan Zubadan</span>
+                <span className="hidden md:inline" aria-hidden="true">/</span>
+                <span className="font-semibold text-slate-900 truncate">{activeNavTitle}</span>
+              </div>
+              <div className="text-[11px] font-mono tabular-nums text-slate-500 flex items-center gap-1.5 truncate">
+                <span className="sm:hidden">{parisCompactDate}</span>
+                <span className="hidden sm:inline capitalize">{parisFullDate}</span>
+              </div>
             </div>
           </div>
 
           {state && (
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setUpdateModalOpen(true)}
                 title={`Vérifier les mises à jour (${appVersion})`}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
                 <ArrowDownCircle className="w-3.5 h-3.5 text-sky-600" />
-                <span>MàJ</span>
-                <span className="font-mono text-[11px] text-slate-500">{appVersion}</span>
+                <span className="hidden sm:inline">MàJ</span>
+                <span className="font-mono text-[11px] text-slate-600">{appVersion}</span>
               </button>
               <button
                 type="button"
+                aria-label="Actualiser les données"
                 onClick={() => void fetchState(true)}
                 disabled={syncing}
-                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-2 w-11 h-11 sm:w-auto sm:h-10 sm:px-3.5 text-xs font-semibold text-sky-800 bg-sky-50 border border-sky-300 hover:bg-sky-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                <RefreshCw
+                  strokeWidth={2.25}
+                  className={`w-5 h-5 sm:w-4 sm:h-4 ${syncing ? 'animate-spin' : ''}`}
+                />
                 <span className="hidden sm:inline">Actualiser</span>
               </button>
               <button
@@ -602,7 +708,7 @@ export default function App() {
                 disabled={state.readOnlyMode || saving}
                 title={state.readOnlyMode ? 'Désactivé en mode lecture seule' : undefined}
                 onClick={() => void sendControl({ power: !state.power })}
-                className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2.5 sm:py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                   state.readOnlyMode
                     ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
                     : state.power
@@ -610,8 +716,11 @@ export default function App() {
                     : 'bg-sky-600 text-white hover:bg-sky-700'
                 }`}
               >
-                <Power className="w-3.5 h-3.5" />
-                <span>{state.power ? 'Arrêter la PAC' : 'Démarrer la PAC'}</span>
+                <Power className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                <span className="hidden sm:inline">
+                  {state.power ? 'Arrêter la PAC' : 'Démarrer la PAC'}
+                </span>
+                <span className="sm:hidden">PAC</span>
               </button>
             </div>
           )}
@@ -1021,7 +1130,13 @@ export default function App() {
             </>
           )}
 
-          {state && activeTab === 'zone_stats' && <ZoneStatsView state={state} />}
+          {state && activeTab === 'zone_stats' && (
+            <ZoneStatsView
+              state={state}
+              onFetchDay={fetchZoneDayArchive}
+              onFetchHistory={fetchZoneMultiDayHistory}
+            />
+          )}
 
           {state && activeTab === 'curve' && (
             <HeatingCurveEditor
@@ -1032,7 +1147,9 @@ export default function App() {
             />
           )}
 
-          {state && activeTab === 'history' && <EnergyHistoryView state={state} />}
+          {state && activeTab === 'history' && (
+            <EnergyHistoryView state={state} onFetchDay={fetchZoneDayArchive} />
+          )}
 
           {state && activeTab === 'automation' && (
             <AutomationTariffView

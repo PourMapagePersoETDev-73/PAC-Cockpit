@@ -1,4 +1,5 @@
 import type {
+  DayZoneArchive,
   EcodanState,
   EnergyHistoryPoint,
   MelcloudErrorEntry,
@@ -11,12 +12,14 @@ import type {
 } from '../src/shared/types.ts';
 import {
   buildMirrorHistoryFromHourly,
+  computeCurrentPrice,
   createInitialEcodanState,
   dissociateZones,
   interpolateCurve,
 } from './ecodanEngine.ts';
 import {
   buildMelcloudZoneStats,
+  buildSimulationDayArchive,
   getParisEpochMs,
   mergeInternalSeriesIntoCache,
   operationModeToRegime,
@@ -67,6 +70,10 @@ export interface MelcloudSessionAuth {
   internalPointHistory?: InternalTimelinePoint[];
   liveZoneSamples?: LiveZoneSample[];
   backfilledSlices?: Record<string, boolean>;
+  dayArchiveCache?: Record<
+    string,
+    { hourlyHistory: EnergyHistoryPoint[]; points: InternalTimelinePoint[] }
+  >;
 }
 
 export interface MelcloudUnitMeta {
@@ -1708,40 +1715,6 @@ async function fetchHomeCombinedTelemetry(
       ? round1(weeklyOut.latest.y)
       : undefined;
 
-  // Build calendar-day 00h00 -> 23h59 hourly histories (Aujourd'hui & Hier, Paris local time)
-  const buildDaySlotsFromBlock = (
-    block: CombinedReportBlock | null,
-    ymd: string,
-    outMap: Map<string, number>
-  ): EnergyHistoryPoint[] | undefined => {
-    if (!block) return undefined;
-    const consumed = extractDatasetMap(block, 'interval_energy_consumed', 13).map;
-    const produced = extractDatasetMap(block, 'interval_energy_produced', 13).map;
-    if (consumed.size === 0 && produced.size === 0 && outMap.size === 0) {
-      return undefined;
-    }
-    const slots: EnergyHistoryPoint[] = [];
-    for (let h = 0; h < 24; h++) {
-      const key = `${ymd}T${pad(h)}`;
-      const elec = round2(consumed.get(key) ?? 0);
-      const thermal = round2(produced.get(key) ?? 0);
-      const cop = elec > 0.02 ? round2(thermal / elec) : 0;
-      const outTemp = outMap.has(key) ? outMap.get(key)! : null;
-      const isHc = h >= 22 || h < 6;
-      slots.push({
-        label: `${pad(h)}h`,
-        dateIso: parisYmdHourToIso(ymd, h),
-        elecPeakKwh: isHc ? 0 : elec,
-        elecOffPeakKwh: isHc ? elec : 0,
-        thermalKwh: thermal,
-        avgCop: cop,
-        avgOutdoorTemp: outTemp,
-        costEur: 0,
-      });
-    }
-    return slots;
-  };
-
   const hourlyHistory = buildDaySlotsFromBlock(todayBlock, todayYmd, todayOut.map);
   const yesterdayHourlyHistory = buildDaySlotsFromBlock(
     yesterdayBlock,
@@ -2267,6 +2240,316 @@ export function recomputeAuthZoneStats(
   if (yesterdayStats) {
     state.yesterdayZoneStats = yesterdayStats;
   }
+}
+
+function buildDaySlotsFromBlock(
+  block: CombinedReportBlock | null,
+  ymd: string,
+  outMap: Map<string, number>,
+  tariff?: TariffConfig
+): EnergyHistoryPoint[] | undefined {
+  if (!block) return undefined;
+  const consumed = extractDatasetMap(block, 'interval_energy_consumed', 13).map;
+  const produced = extractDatasetMap(block, 'interval_energy_produced', 13).map;
+  if (consumed.size === 0 && produced.size === 0 && outMap.size === 0) {
+    return undefined;
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const slots: EnergyHistoryPoint[] = [];
+  for (let h = 0; h < 24; h++) {
+    const key = `${ymd}T${pad(h)}`;
+    const elec = round2(consumed.get(key) ?? 0);
+    const thermal = round2(produced.get(key) ?? 0);
+    const cop = elec > 0.02 ? round2(thermal / elec) : 0;
+    const outTemp = outMap.has(key) ? outMap.get(key)! : null;
+    let isHc = h >= 22 || h < 6;
+    let costEur = 0;
+    if (tariff) {
+      const priceInfo = computeCurrentPrice(tariff, h);
+      isHc = priceInfo.isOffPeak;
+      costEur = round2(elec * priceInfo.price);
+    }
+    slots.push({
+      label: `${pad(h)}h`,
+      dateIso: parisYmdHourToIso(ymd, h),
+      elecPeakKwh: isHc ? 0 : elec,
+      elecOffPeakKwh: isHc ? elec : 0,
+      thermalKwh: thermal,
+      avgCop: cop,
+      avgOutdoorTemp: outTemp,
+      costEur,
+    });
+  }
+  return slots;
+}
+
+function applyTariffToHourlySlots(
+  slots: EnergyHistoryPoint[],
+  tariff: TariffConfig
+): EnergyHistoryPoint[] {
+  return slots.map((pt, idx) => {
+    const hourNum = Number.parseInt(pt.label, 10);
+    const h = Number.isFinite(hourNum) ? hourNum % 24 : idx % 24;
+    const { isOffPeak, price } = computeCurrentPrice(tariff, h);
+    const total = round2(pt.elecPeakKwh + pt.elecOffPeakKwh);
+    return {
+      ...pt,
+      elecPeakKwh: isOffPeak ? 0 : total,
+      elecOffPeakKwh: isOffPeak ? total : 0,
+      costEur: round2(total * price),
+    };
+  });
+}
+
+function formatFrenchDayLabel(ymd: string, todayYmd: string): string {
+  if (ymd === todayYmd) return 'Aujourd’hui';
+  if (ymd === shiftYmd(todayYmd, -1)) return 'Hier';
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  return new Intl.DateTimeFormat('fr-FR', {
+    timeZone: 'UTC',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(dt);
+}
+
+async function fetchHomeComfortSliceSeries(
+  contextUrl: string,
+  unitId: string,
+  headers: Record<string, string>,
+  fromParisIso: string,
+  toParisIso: string
+): Promise<ExtraReportMaps['seriesPoints'] | null> {
+  const query = `unitId=${encodeURIComponent(
+    unitId
+  )}&period=Hourly&from=${encodeURIComponent(fromParisIso)}&to=${encodeURIComponent(toParisIso)}`;
+  const urls = buildReportCandidateUrls(contextUrl, 'comfort-graph', query);
+  for (const url of urls) {
+    try {
+      const { data } = await fetchHomeJson<CombinedReportBlock | CombinedReportBlock[]>(
+        url,
+        headers,
+        10_000
+      );
+      if (data) {
+        const blocks = Array.isArray(data) ? data : [data];
+        const parsed = parseComfortGraphBlocks(blocks);
+        if (parsed.seriesPoints && (parsed.seriesPoints.roomZ1 || parsed.seriesPoints.roomZ2)) {
+          return parsed.seriesPoints;
+        }
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+  return null;
+}
+
+export async function fetchMelcloudDayArchive(
+  auth: MelcloudSessionAuth | null,
+  ymd: string,
+  state: EcodanState
+): Promise<DayZoneArchive> {
+  const todayYmd = getParisDateParts(new Date()).ymd;
+  const yesterdayYmd = shiftYmd(todayYmd, -1);
+  const dayLabel = formatFrenchDayLabel(ymd, todayYmd);
+
+  if (!auth || auth.platform !== 'melcloud_home') {
+    return buildSimulationDayArchive(state, ymd);
+  }
+
+  if (ymd === todayYmd) {
+    const todayPoints = (auth.internalPointHistory ?? []).filter((p) => p.tsKey.startsWith(todayYmd));
+    const stats =
+      state.zoneStats ??
+      buildMelcloudZoneStats({
+        points: todayPoints,
+        liveSamples: auth.liveZoneSamples ?? [],
+        hourlyHistory: state.hourlyHistory,
+        tariff: state.tariff,
+        zone1Name: state.zone1.name,
+        zone2Name: state.zone2.name,
+        targetZ1: state.zone1.targetRoomTemp,
+        targetZ2: state.zone2.targetRoomTemp,
+        roomZ1Fallback: state.zone1.roomTemp,
+        roomZ2Fallback: state.zone2.roomTemp,
+        controlModeZ1: state.zone1.controlMode,
+        controlModeZ2: state.zone2.controlMode,
+        hasZone2: state.zone2.enabled,
+        targetTank: state.dhw.targetTankTemp,
+        fallbackCop: state.telemetry.seasonalCop || 3.3,
+        dayYmd: todayYmd,
+        dayLabel,
+      });
+    return {
+      dayYmd: todayYmd,
+      label: dayLabel,
+      hourlyHistory: state.hourlyHistory,
+      zoneStats: stats,
+    };
+  }
+
+  const cache = (auth.dayArchiveCache = auth.dayArchiveCache ?? {});
+  const cached = cache[ymd];
+  if (cached) {
+    const pricedHourly = applyTariffToHourlySlots(cached.hourlyHistory, state.tariff);
+    const stats = buildMelcloudZoneStats({
+      points: cached.points,
+      liveSamples: (auth.liveZoneSamples ?? []).filter((s) => s.tsKey.startsWith(ymd)),
+      hourlyHistory: pricedHourly,
+      tariff: state.tariff,
+      zone1Name: state.zone1.name,
+      zone2Name: state.zone2.name,
+      targetZ1: state.zone1.targetRoomTemp,
+      targetZ2: state.zone2.targetRoomTemp,
+      roomZ1Fallback: state.zone1.roomTemp,
+      roomZ2Fallback: state.zone2.roomTemp,
+      controlModeZ1: state.zone1.controlMode,
+      controlModeZ2: state.zone2.controlMode,
+      hasZone2: state.zone2.enabled,
+      targetTank: state.dhw.targetTankTemp,
+      fallbackCop: state.telemetry.seasonalCop || 3.3,
+      dayYmd: ymd,
+      dayLabel,
+    });
+    return {
+      dayYmd: ymd,
+      label: dayLabel,
+      hourlyHistory: pricedHourly,
+      zoneStats: stats,
+    };
+  }
+
+  // Fast path if yesterday was already backfilled during sync
+  if (ymd === yesterdayYmd) {
+    const yestPoints = (auth.internalPointHistory ?? []).filter((p) =>
+      p.tsKey.startsWith(yesterdayYmd)
+    );
+    const yestHourly = state.yesterdayHourlyHistory ?? [];
+    if (yestPoints.length >= 60 && yestHourly.length > 0 && state.yesterdayZoneStats) {
+      cache[ymd] = { hourlyHistory: yestHourly, points: yestPoints };
+      return {
+        dayYmd: ymd,
+        label: dayLabel,
+        hourlyHistory: applyTariffToHourlySlots(yestHourly, state.tariff),
+        zoneStats: state.yesterdayZoneStats,
+      };
+    }
+  }
+
+  const headers = buildHomeHeaders(auth);
+  const contextUrl = auth.homeBaseUrl ?? MELCLOUD_HOME_CANDIDATE_URLS[0];
+  const nextYmd = shiftYmd(ymd, 1);
+
+  const [dayBlock, slice00, slice08, slice16, comfortSeries] = await Promise.all([
+    fetchCombinedReport(
+      contextUrl,
+      auth.deviceId,
+      headers,
+      'Daily',
+      `${ymd}T00:00:00.0000000`,
+      `${nextYmd}T00:00:00.0000000`
+    ),
+    fetchHomeInternalSliceSeries(
+      contextUrl,
+      auth.deviceId,
+      headers,
+      `${ymd}T00:00:00.0000000`,
+      `${ymd}T08:00:00.0000000`
+    ),
+    fetchHomeInternalSliceSeries(
+      contextUrl,
+      auth.deviceId,
+      headers,
+      `${ymd}T08:00:00.0000000`,
+      `${ymd}T16:00:00.0000000`
+    ),
+    fetchHomeInternalSliceSeries(
+      contextUrl,
+      auth.deviceId,
+      headers,
+      `${ymd}T16:00:00.0000000`,
+      `${nextYmd}T00:00:00.0000000`
+    ),
+    fetchHomeComfortSliceSeries(
+      contextUrl,
+      auth.deviceId,
+      headers,
+      `${ymd}T00:00:00.0000000`,
+      `${nextYmd}T00:00:00.0000000`
+    ),
+  ]);
+
+  const dayOut = extractDatasetMap(dayBlock, 'outside_temperature', 13);
+  const rawSlots = buildDaySlotsFromBlock(dayBlock, ymd, dayOut.map, state.tariff) ?? [];
+
+  let dayPoints: InternalTimelinePoint[] = [];
+  for (const s of [slice00, slice08, slice16, comfortSeries]) {
+    if (s) {
+      dayPoints = mergeInternalSeriesIntoCache(dayPoints, s, 96);
+    }
+  }
+  dayPoints = dayPoints.filter((p) => p.tsKey.startsWith(ymd));
+
+  if (rawSlots.length > 0 || dayPoints.length > 0) {
+    const keys = Object.keys(cache).sort();
+    if (keys.length >= 31) {
+      delete cache[keys[0]];
+    }
+    cache[ymd] = { hourlyHistory: rawSlots, points: dayPoints };
+  }
+
+  const stats = buildMelcloudZoneStats({
+    points: dayPoints,
+    liveSamples: (auth.liveZoneSamples ?? []).filter((s) => s.tsKey.startsWith(ymd)),
+    hourlyHistory: rawSlots,
+    tariff: state.tariff,
+    zone1Name: state.zone1.name,
+    zone2Name: state.zone2.name,
+    targetZ1: state.zone1.targetRoomTemp,
+    targetZ2: state.zone2.targetRoomTemp,
+    roomZ1Fallback: state.zone1.roomTemp,
+    roomZ2Fallback: state.zone2.roomTemp,
+    controlModeZ1: state.zone1.controlMode,
+    controlModeZ2: state.zone2.controlMode,
+    hasZone2: state.zone2.enabled,
+    targetTank: state.dhw.targetTankTemp,
+    fallbackCop: state.telemetry.seasonalCop || 3.3,
+    dayYmd: ymd,
+    dayLabel,
+  });
+
+  return {
+    dayYmd: ymd,
+    label: dayLabel,
+    hourlyHistory: rawSlots,
+    zoneStats: stats,
+  };
+}
+
+export async function fetchMelcloudMultiDayHistory(
+  auth: MelcloudSessionAuth | null,
+  state: EcodanState,
+  days = 7
+): Promise<DayZoneArchive[]> {
+  const clampedDays = Math.max(2, Math.min(14, Math.round(days)));
+  const todayYmd = getParisDateParts(new Date()).ymd;
+  const ymds: string[] = [];
+  for (let i = clampedDays - 1; i >= 0; i--) {
+    ymds.push(shiftYmd(todayYmd, -i));
+  }
+
+  const results: DayZoneArchive[] = [];
+  // Fetch in small pairs (concurrency = 2) to stay polite toward MELCloud Home rate limits
+  for (let i = 0; i < ymds.length; i += 2) {
+    const chunk = ymds.slice(i, i + 2);
+    const chunkRes = await Promise.all(
+      chunk.map((ymd) => fetchMelcloudDayArchive(auth, ymd, state))
+    );
+    results.push(...chunkRes);
+  }
+  return results;
 }
 
 export async function connectMelcloudAccount(

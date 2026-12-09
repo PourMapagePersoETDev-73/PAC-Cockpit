@@ -208,10 +208,36 @@ export interface ZoneRegimeStat {
   costEur: number;
   avgElecW: number;
   avgThermalW: number;
+  minElecW?: number;
+  maxElecW?: number;
   avgCop: number;
   avgFlowTemp: number | null;
+  maxFlowTemp?: number | null;
   avgDeltaTK: number | null;
   cycles: number;
+  avgCycleMin?: number;
+  longestCycleMin?: number;
+  shortCyclesCount?: number;
+  peakKwh?: number;
+  offPeakKwh?: number;
+  avgOutdoorTemp?: number | null;
+}
+
+export interface HourlyZoneBreakdown {
+  hour: number;
+  label: string;
+  z1Kwh: number;
+  z2Kwh: number;
+  bothKwh: number;
+  dhwKwh: number;
+  totalKwh: number;
+  avgElecW: number;
+  dominantRegime: ZoneStatRegime;
+  z1Min: number;
+  z2Min: number;
+  bothMin: number;
+  dhwMin: number;
+  idleMin: number;
 }
 
 export interface ZoneAttributionSummary {
@@ -253,17 +279,29 @@ export interface ZoneTransitionEntry {
 }
 
 export interface ZoneStatsSnapshot {
+  dayYmd?: string;
   windowLabel: string;
   observedMinutes: number;
   activeMinutes: number;
   totalElecKwh: number;
   totalThermalKwh: number;
   totalCostEur: number;
+  outdoorAvg?: number | null;
+  outdoorMin?: number | null;
+  outdoorMax?: number | null;
   source: 'melcloud_reports' | 'live_session' | 'simulation';
   regimes: ZoneRegimeStat[];
   zones: [ZoneAttributionSummary, ZoneAttributionSummary];
+  hourlyBreakdown?: HourlyZoneBreakdown[];
   timeline: ZoneTimelineSegment[];
   recentTransitions: ZoneTransitionEntry[];
+}
+
+export interface DayZoneArchive {
+  dayYmd: string;
+  label: string;
+  hourlyHistory: EnergyHistoryPoint[];
+  zoneStats: ZoneStatsSnapshot | null;
 }
 
 export interface EcodanState {
