@@ -93,19 +93,19 @@ function TempStepper({
   onChange: (next: number) => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-2">
-      <span className="text-xs font-medium text-slate-700 truncate">{label}</span>
-      <div className="inline-flex items-center gap-1.5 shrink-0">
+    <div className="flex flex-col gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+      <span className="text-[11px] font-semibold text-slate-600">{label}</span>
+      <div className="flex items-center justify-between gap-1.5">
         <button
           type="button"
           onClick={() => onChange(Math.max(min, Math.round((value - step) * 10) / 10))}
           disabled={value <= min}
           aria-label={`Diminuer ${label}`}
-          className="w-7 h-7 inline-flex items-center justify-center rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+          className="w-8 h-8 inline-flex items-center justify-center rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40"
         >
           <Minus className="w-3.5 h-3.5" />
         </button>
-        <span className="w-14 text-center font-mono text-xs font-semibold tabular-nums text-slate-900">
+        <span className="text-center font-mono text-sm font-semibold tabular-nums text-slate-900">
           {step < 1 ? value.toFixed(1) : String(value).padStart(2, '0')} {suffix}
         </span>
         <button
@@ -113,7 +113,7 @@ function TempStepper({
           onClick={() => onChange(Math.min(max, Math.round((value + step) * 10) / 10))}
           disabled={value >= max}
           aria-label={`Augmenter ${label}`}
-          className="w-7 h-7 inline-flex items-center justify-center rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+          className="w-8 h-8 inline-flex items-center justify-center rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40"
         >
           <Plus className="w-3.5 h-3.5" />
         </button>
@@ -588,6 +588,69 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
               </span>
             </div>
           </div>
+
+          {selectedScenario.id !== 'baseline' && (() => {
+            const dStart = selectedScenario.profile.dayStartHour;
+            const nStart = selectedScenario.profile.nightStartHour;
+            let nightDelta = 0;
+            let nightCost = 0;
+            let morningDelta = 0;
+            let morningCost = 0;
+            let dayDelta = 0;
+            let dayCost = 0;
+
+            for (const pt of selectedScenario.hourlyComparison) {
+              const dk = pt.scenarioElecKwh - pt.baselineElecKwh;
+              const dc = pt.scenarioCostEur - pt.baselineCostEur;
+              const isDay =
+                dStart < nStart
+                  ? pt.hour >= dStart && pt.hour < nStart
+                  : pt.hour >= dStart || pt.hour < nStart;
+              const recDiff = (pt.hour - dStart + 24) % 24;
+              if (!isDay) {
+                nightDelta += dk;
+                nightCost += dc;
+              } else if (recDiff >= 0 && recDiff < 2) {
+                morningDelta += dk;
+                morningCost += dc;
+              } else {
+                dayDelta += dk;
+                dayCost += dc;
+              }
+            }
+            const fmtK = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)} kWh`;
+            const fmtC = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)} €`;
+            const mEnd = (dStart + 2) % 24;
+
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs font-mono tabular-nums">
+                <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  <div className="text-[11px] font-sans text-slate-500">
+                    Nuit ({String(nStart).padStart(2, '0')}h–{String(dStart).padStart(2, '0')}h)
+                  </div>
+                  <div className="font-semibold text-slate-900 mt-0.5">
+                    {fmtK(nightDelta)} · {fmtC(nightCost)}
+                  </div>
+                </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  <div className="text-[11px] font-sans text-slate-500">
+                    Relance ({String(dStart).padStart(2, '0')}h–{String(mEnd).padStart(2, '0')}h)
+                  </div>
+                  <div className="font-semibold text-slate-900 mt-0.5">
+                    {fmtK(morningDelta)} · {fmtC(morningCost)}
+                  </div>
+                </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  <div className="text-[11px] font-sans text-slate-500">
+                    Reste journée ({String(mEnd).padStart(2, '0')}h–{String(nStart).padStart(2, '0')}h)
+                  </div>
+                  <div className="font-semibold text-slate-900 mt-0.5">
+                    {fmtK(dayDelta)} · {fmtC(dayCost)}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {inspectedHour && (
             <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">

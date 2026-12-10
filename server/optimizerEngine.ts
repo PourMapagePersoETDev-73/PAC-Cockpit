@@ -107,7 +107,7 @@ function isDayHour(hour: number, profile: SetpointProfile): boolean {
 function isRecoveryHour(hour: number, profile: SetpointProfile): boolean {
   const start = ((profile.dayStartHour % 24) + 24) % 24;
   const diff = (hour - start + 24) % 24;
-  return diff >= 0 && diff < 3;
+  return diff >= 0 && diff < 2;
 }
 
 function getRegimeEntry(snap: ZoneStatsSnapshot | null | undefined, reg: ZoneStatRegime) {
@@ -460,16 +460,34 @@ export function simulateVirtualScenario(params: {
   const baseSpreadNight = Math.max(0, baselineProfile.z2NightTemp - baselineProfile.z1NightTemp);
   const candSpreadNight = Math.max(0, profile.z2NightTemp - profile.z1NightTemp);
 
-  let totalElec = 0;
-  let totalTherm = 0;
-  let totalCost = 0;
+  // Pass 1: Compute steady-state conductive demand shift per hour and total night energy delta
+  interface Pass1Hour {
+    h: number;
+    obsElec: number;
+    dhwH: number;
+    spaceElec: number;
+    tOut: number;
+    isDay: boolean;
+    isRecovery: boolean;
+    baseZ1Target: number;
+    baseZ2Target: number;
+    candZ1Target: number;
+    candZ2Target: number;
+    z1HourFrac: number;
+    z2HourFrac: number;
+    z1ShareH: number;
+    z2ShareH: number;
+    bothShareH: number;
+    z1ThermalRatio: number;
+    z2ThermalRatio: number;
+    spreadDelta: number;
+  }
 
-  let z1SoloElec = 0;
-  let z2SoloElec = 0;
-  let bothElec = 0;
-  let dhwElec = 0;
-
-  const hourlyComparison: VirtualScenarioHourlyPoint[] = [];
+  const hoursPass1: Pass1Hour[] = [];
+  let extraNightZ1ElecKwh = 0;
+  let extraNightZ2ElecKwh = 0;
+  let totalRecoveryZ1BaseElec = 0;
+  let totalRecoveryZ2BaseElec = 0;
 
   for (let h = 0; h < 24; h++) {
     const obsElec = calibration.hourlyObservedElec[h] ?? 0;
@@ -484,64 +502,136 @@ export function simulateVirtualScenario(params: {
       ? baselineProfile.z2DayTemp
       : baselineProfile.z2NightTemp;
 
-    const candZ1Target = isDayHour(h, profile) ? profile.z1DayTemp : profile.z1NightTemp;
-    const candZ2Target = isDayHour(h, profile) ? profile.z2DayTemp : profile.z2NightTemp;
+    const isDay = isDayHour(h, profile);
+    const isRec = !isDay ? false : isRecoveryHour(h, profile);
+    const candZ1Target = isDay ? profile.z1DayTemp : profile.z1NightTemp;
+    const candZ2Target = isDay ? profile.z2DayTemp : profile.z2NightTemp;
 
     const dtBaseZ1 = Math.max(3.0, baseZ1Target - tOut);
     const dtCandZ1 = Math.max(3.0, candZ1Target - tOut);
     const dtBaseZ2 = Math.max(3.0, baseZ2Target - tOut);
     const dtCandZ2 = Math.max(3.0, candZ2Target - tOut);
 
-    // Building thermal inertia softens instantaneous night setpoint drop (~72% realized on 8h window)
-    const rawZ1Ratio = dtCandZ1 / dtBaseZ1;
-    const rawZ2Ratio = dtCandZ2 / dtBaseZ2;
-    const z1ThermalRatio = 1 + (rawZ1Ratio - 1) * 0.85;
-    const z2ThermalRatio = 1 + (rawZ2Ratio - 1) * 0.88;
-
-    // Morning recovery penalty: larger night setback demands steeper flow temperature at dayStartHour..+3h
-    let morningZ1Mod = 1.0;
-    let morningZ2Mod = 1.0;
-    if (isRecoveryHour(h, profile)) {
-      const deltaDropZ1 = candZ1Drop - baseZ1Drop; // + if deeper setback, - if gentler setback
-      const deltaDropZ2 = candZ2Drop - baseZ2Drop;
-      // +4.5% morning power & COP loss per 1°C deeper night setback on 16-radiator building inertia
-      morningZ1Mod = clamp(1 + deltaDropZ1 * 0.045 * (calibration.morningSurgeFactor / 1.35), 0.84, 1.22);
-      morningZ2Mod = clamp(1 + deltaDropZ2 * 0.028, 0.9, 1.15);
-    }
-
-    // Single-radiator Z2 solo efficiency adjustment:
-    // Raising Z2 >> Z1 forces Zubadan 14kW onto 1 radiator (COP drop ~5.5%/°C spread above 1°C)
-    const isDay = isDayHour(h, profile);
-    const baseSpread = isDay ? baseSpreadDay : baseSpreadNight;
-    const candSpread = isDay ? candSpreadDay : candSpreadNight;
-    const spreadDelta = candSpread - baseSpread;
+    const z1ThermalRatio = 1 + (dtCandZ1 / dtBaseZ1 - 1) * 0.88;
+    const z2ThermalRatio = 1 + (dtCandZ2 / dtBaseZ2 - 1) * 0.90;
 
     const z1ShareH = calibration.hourlyZ1Share[h] ?? 0.25;
     const z2ShareH = calibration.hourlyZ2Share[h] ?? 0.2;
     const bothShareH = calibration.hourlyBothShare[h] ?? 0.55;
-
-    // Net Z1 vs Z2 thermal energy inside this hour
     const z1HourFrac = clamp(z1ShareH + bothShareH * calibration.z1WeightShare, 0.25, 0.92);
     const z2HourFrac = 1 - z1HourFrac;
 
-    const thermalScaleZ1 = z1ThermalRatio * morningZ1Mod;
-    const thermalScaleZ2 = z2ThermalRatio * morningZ2Mod;
+    const baseSpread = isDayHour(h, baselineProfile) ? baseSpreadDay : baseSpreadNight;
+    const candSpread = isDay ? candSpreadDay : candSpreadNight;
+    const spreadDelta = candSpread - baseSpread;
 
-    // Flow-temperature / single-radiator COP shift
-    // Higher target temperature raises water law flow ~1.6°C/°C room -> -2.4% COP per °C
+    if (!isDay) {
+      extraNightZ1ElecKwh += spaceElec * z1HourFrac * (z1ThermalRatio - 1);
+      extraNightZ2ElecKwh += spaceElec * z2HourFrac * (z2ThermalRatio - 1);
+    } else if (isRec) {
+      totalRecoveryZ1BaseElec += spaceElec * z1HourFrac;
+      totalRecoveryZ2BaseElec += spaceElec * z2HourFrac;
+    }
+
+    hoursPass1.push({
+      h,
+      obsElec,
+      dhwH,
+      spaceElec,
+      tOut,
+      isDay,
+      isRecovery: isRec,
+      baseZ1Target,
+      baseZ2Target,
+      candZ1Target,
+      candZ2Target,
+      z1HourFrac,
+      z2HourFrac,
+      z1ShareH,
+      z2ShareH,
+      bothShareH,
+      z1ThermalRatio,
+      z2ThermalRatio,
+      spreadDelta,
+    });
+  }
+
+  // First-Law conservation: raising night temp stores heat overnight; at most ~62% of that extra
+  // night heat offsets morning recovery (the remaining ~38% is lost through walls overnight).
+  // Conversely, lowering night temp saves overnight but costs ~62% of that in morning reheat.
+  const z1MorningCarryoverElec = -extraNightZ1ElecKwh * 0.62;
+  const z2MorningCarryoverElec = -extraNightZ2ElecKwh * 0.55;
+
+  let totalElec = 0;
+  let totalTherm = 0;
+  let totalCost = 0;
+
+  let z1SoloElec = 0;
+  let z2SoloElec = 0;
+  let bothElec = 0;
+  let dhwElec = 0;
+
+  const hourlyComparison: VirtualScenarioHourlyPoint[] = [];
+
+  for (const hp of hoursPass1) {
+    const {
+      h,
+      obsElec,
+      dhwH,
+      spaceElec,
+      tOut,
+      isRecovery,
+      baseZ1Target,
+      baseZ2Target,
+      candZ1Target,
+      candZ2Target,
+      z1HourFrac,
+      z2HourFrac,
+      z1ShareH,
+      z2ShareH,
+      bothShareH,
+      z1ThermalRatio,
+      z2ThermalRatio,
+      spreadDelta,
+    } = hp;
+
+    let z1CarryoverKwh = 0;
+    let z2CarryoverKwh = 0;
+    let morningCopBonus = 1.0;
+
+    if (isRecovery) {
+      const z1RecShare =
+        totalRecoveryZ1BaseElec > 0.05
+          ? (spaceElec * z1HourFrac) / totalRecoveryZ1BaseElec
+          : 0.5;
+      const z2RecShare =
+        totalRecoveryZ2BaseElec > 0.05
+          ? (spaceElec * z2HourFrac) / totalRecoveryZ2BaseElec
+          : 0.5;
+      z1CarryoverKwh = z1MorningCarryoverElec * z1RecShare;
+      z2CarryoverKwh = z2MorningCarryoverElec * z2RecShare;
+      // Smaller night setback softens the peak water law flow temp during the 2h morning ramp (~1.0% COP/°C)
+      const deltaDropZ1 = candZ1Drop - baseZ1Drop;
+      morningCopBonus = clamp(1 - deltaDropZ1 * 0.01, 0.96, 1.03);
+    }
+
+    // Flow-temperature & single-radiator COP shift
     const meanTempShift =
       (candZ1Target - baseZ1Target) * z1HourFrac + (candZ2Target - baseZ2Target) * z2HourFrac;
-    const copModFromTemp = clamp(1 - meanTempShift * 0.024, 0.86, 1.12);
-    // Aligning Z2 closer to Z1 reduces solo 1-radiator cycling -> +2.8% COP per °C spread reduction
+    const copModFromTemp = clamp(1 - meanTempShift * 0.022, 0.87, 1.11);
     const soloPenaltyMod = clamp(
-      1 - spreadDelta * (0.028 + calibration.z2SoloShare * 0.04),
-      0.85,
-      1.14
+      1 - spreadDelta * (0.045 * z2ShareH + 0.015 * calibration.z2SoloShare),
+      0.88,
+      1.12
     );
     const combinedCopFactor = copModFromTemp * soloPenaltyMod;
 
-    const candSpaceThermRatio = z1HourFrac * thermalScaleZ1 + z2HourFrac * thermalScaleZ2;
-    const candSpaceElec = spaceElec * (candSpaceThermRatio / combinedCopFactor);
+    const baseZ1Space = spaceElec * z1HourFrac;
+    const baseZ2Space = spaceElec * z2HourFrac;
+    const candZ1Space = Math.max(0.02, (baseZ1Space * z1ThermalRatio + z1CarryoverKwh) / morningCopBonus);
+    const candZ2Space = Math.max(0.02, baseZ2Space * z2ThermalRatio + z2CarryoverKwh);
+
+    const candSpaceElec = Math.max(0, (candZ1Space + candZ2Space) / combinedCopFactor);
 
     // Rebalance regime split according to Z2-Z1 spread change
     const z2ShiftRatio = clamp(1 + spreadDelta * 0.28, 0.15, 1.85);
@@ -606,14 +696,23 @@ export function simulateVirtualScenario(params: {
     65
   );
 
+  const z2SpreadReduced = candSpreadDay < baseSpreadDay - 0.2 || candSpreadNight < baseSpreadNight - 0.2;
+  const z1NightRaised = profile.z1NightTemp > baselineProfile.z1NightTemp + 0.1;
+
   let advice = 'Réglage de référence actuellement actif sur votre pompe à chaleur.';
   if (id !== 'baseline') {
-    if (deltaElecKwh <= -0.4) {
-      advice = `Économie estimée de ${Math.abs(deltaElecKwh).toFixed(1)} kWh/j (${Math.abs(deltaCostEur).toFixed(2)} €/j) grâce à la baisse de départ d’eau et moins de fonctionnement isolé Zone 2.`;
-    } else if (deltaElecKwh >= 0.4) {
-      advice = `Surconsommation estimée de +${deltaElecKwh.toFixed(1)} kWh/j (+${deltaCostEur.toFixed(2)} €/j), principalement liée au maintien thermique permanent plus élevé.`;
+    if (deltaElecKwh <= -0.35) {
+      advice = z2SpreadReduced
+        ? `Économie estimée de ${Math.abs(deltaElecKwh).toFixed(1)} kWh/j (${Math.abs(deltaCostEur).toFixed(2)} €/j) grâce à la baisse de consigne et à moins de cycles isolés en Zone 2.`
+        : `Économie estimée de ${Math.abs(deltaElecKwh).toFixed(1)} kWh/j (${Math.abs(deltaCostEur).toFixed(2)} €/j) grâce à une consigne moyenne plus basse et un meilleur COP.`;
+    } else if (deltaElecKwh >= 0.35) {
+      advice = z1NightRaised && !z2SpreadReduced
+        ? `Hausse nette de +${deltaElecKwh.toFixed(1)} kWh/j (+${deltaCostEur.toFixed(2)} €/j) : le maintien nocturne plus chaud (HC) compense une partie du pic de relance à 06h, mais augmente la déperdition sur 8h de nuit.`
+        : `Surconsommation estimée de +${deltaElecKwh.toFixed(1)} kWh/j (+${deltaCostEur.toFixed(2)} €/j) liée à une température moyenne intérieure plus élevée.`;
     } else {
-      advice = `Consommation quasi neutre (${deltaElecKwh >= 0 ? '+' : ''}${deltaElecKwh.toFixed(1)} kWh/j), mais confort et stabilité de relance améliorés.`;
+      advice = z1NightRaised
+        ? `Bilan quasi neutre (${deltaElecKwh >= 0 ? '+' : ''}${deltaElecKwh.toFixed(1)} kWh/j) : l’énergie ajoutée la nuit en Heures Creuses réduit la pointe de relance matinale.`
+        : `Consommation quasi neutre (${deltaElecKwh >= 0 ? '+' : ''}${deltaElecKwh.toFixed(1)} kWh/j), avec plus de stabilité hydraulique.`;
     }
   }
 

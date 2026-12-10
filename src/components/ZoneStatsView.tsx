@@ -1041,7 +1041,7 @@ export function ZoneStatsView({ state, onFetchDay, onFetchHistory, onOpenOptimiz
                   {formatDuration(z1Stat?.minutes ?? 0)}
                 </div>
                 <div className="text-sm font-mono font-semibold tabular-nums text-sky-700">
-                  {formatWatts(z1Stat?.avgElecW ?? 0)}
+                  {formatWatts(z1Stat?.avgElecW ?? 0)} moy.
                 </div>
               </div>
               <div className="text-[11px] font-mono text-slate-500 flex items-center justify-between gap-2">
@@ -1052,7 +1052,7 @@ export function ZoneStatsView({ state, onFetchDay, onFetchHistory, onOpenOptimiz
                 {z1Stat?.maxElecW ? <span>pic {formatWatts(z1Stat.maxElecW)}</span> : null}
               </div>
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-mono tabular-nums text-slate-500">
-                <span>{(z1Stat?.elecKwh ?? 0).toFixed(2)} kWh él.</span>
+                <span className="font-semibold text-slate-800">{(z1Stat?.elecKwh ?? 0).toFixed(2)} kWh él.</span>
                 <span>{((z1Stat?.avgThermalW ?? 0) / 1000).toFixed(2)} kW th.</span>
                 <span className="font-semibold text-slate-700">{(z1Stat?.costEur ?? 0).toFixed(2)} €</span>
               </div>
@@ -1074,7 +1074,7 @@ export function ZoneStatsView({ state, onFetchDay, onFetchHistory, onOpenOptimiz
                   {formatDuration(z2Stat?.minutes ?? 0)}
                 </div>
                 <div className="text-sm font-mono font-semibold tabular-nums text-amber-700">
-                  {formatWatts(z2Stat?.avgElecW ?? 0)}
+                  {formatWatts(z2Stat?.avgElecW ?? 0)} moy.
                 </div>
               </div>
               <div className="text-[11px] font-mono text-slate-500 flex items-center justify-between gap-2">
@@ -1085,7 +1085,7 @@ export function ZoneStatsView({ state, onFetchDay, onFetchHistory, onOpenOptimiz
                 {z2Stat?.maxElecW ? <span>pic {formatWatts(z2Stat.maxElecW)}</span> : null}
               </div>
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-mono tabular-nums text-slate-500">
-                <span>{(z2Stat?.elecKwh ?? 0).toFixed(2)} kWh él.</span>
+                <span className="font-semibold text-slate-800">{(z2Stat?.elecKwh ?? 0).toFixed(2)} kWh él.</span>
                 <span>{((z2Stat?.avgThermalW ?? 0) / 1000).toFixed(2)} kW th.</span>
                 <span className="font-semibold text-slate-700">{(z2Stat?.costEur ?? 0).toFixed(2)} €</span>
               </div>
@@ -1107,7 +1107,7 @@ export function ZoneStatsView({ state, onFetchDay, onFetchHistory, onOpenOptimiz
                   {formatDuration(bothStat?.minutes ?? 0)}
                 </div>
                 <div className="text-sm font-mono font-semibold tabular-nums text-violet-700">
-                  {formatWatts(bothStat?.avgElecW ?? 0)}
+                  {formatWatts(bothStat?.avgElecW ?? 0)} moy.
                 </div>
               </div>
               <div className="text-[11px] font-mono text-slate-500 flex items-center justify-between gap-2">
@@ -1118,7 +1118,7 @@ export function ZoneStatsView({ state, onFetchDay, onFetchHistory, onOpenOptimiz
                 {bothStat?.maxElecW ? <span>pic {formatWatts(bothStat.maxElecW)}</span> : null}
               </div>
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-mono tabular-nums text-slate-500">
-                <span>{(bothStat?.elecKwh ?? 0).toFixed(2)} kWh él.</span>
+                <span className="font-semibold text-slate-800">{(bothStat?.elecKwh ?? 0).toFixed(2)} kWh él.</span>
                 <span>{((bothStat?.avgThermalW ?? 0) / 1000).toFixed(2)} kW th.</span>
                 <span className="font-semibold text-slate-700">{(bothStat?.costEur ?? 0).toFixed(2)} €</span>
               </div>
