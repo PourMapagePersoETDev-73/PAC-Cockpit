@@ -11,6 +11,7 @@ import {
   Flame,
   Layers,
   Loader2,
+  PieChart,
   Thermometer,
   Zap,
 } from 'lucide-react';
@@ -149,6 +150,312 @@ function sourceBadgeLabel(source: 'melcloud_reports' | 'live_session' | 'simulat
   };
 }
 
+interface PieRegimeSliceInput {
+  regime: ZoneStatRegime;
+  label: string;
+  elecKwh: number;
+  costEur: number;
+  minutes: number;
+}
+
+function RegimePieBreakdown({
+  title,
+  subtitle,
+  slices,
+  metric,
+  onChangeMetric,
+  hoverRegime,
+  onHoverRegime,
+}: {
+  title: string;
+  subtitle: string;
+  slices: PieRegimeSliceInput[];
+  metric: 'kwh' | 'cost' | 'minutes';
+  onChangeMetric: (m: 'kwh' | 'cost' | 'minutes') => void;
+  hoverRegime: ZoneStatRegime | null;
+  onHoverRegime: (r: ZoneStatRegime | null) => void;
+}) {
+  const getVal = (s: PieRegimeSliceInput) =>
+    metric === 'kwh' ? s.elecKwh : metric === 'cost' ? s.costEur : s.minutes;
+
+  const nonZero = slices.filter((s) => getVal(s) > 0.001);
+  const totalVal = nonZero.reduce((acc, s) => acc + getVal(s), 0);
+
+  const cx = 110;
+  const cy = 110;
+  const rInner = 42;
+  const rOuterBase = 88;
+  const rOuterHover = 94;
+
+  let curAngle = -Math.PI / 2;
+  const arcs = nonZero.map((s) => {
+    const val = getVal(s);
+    const frac = totalVal > 0 ? val / totalVal : 0;
+    const sweep = frac * Math.PI * 2;
+    const a0 = curAngle;
+    const a1 = curAngle + sweep;
+    curAngle = a1;
+
+    const isHover = hoverRegime === s.regime;
+    const rO = isHover ? rOuterHover : rOuterBase;
+    const largeArc = sweep > Math.PI ? 1 : 0;
+
+    const x1o = cx + rO * Math.cos(a0);
+    const y1o = cy + rO * Math.sin(a0);
+    const x2o = cx + rO * Math.cos(a1);
+    const y2o = cy + rO * Math.sin(a1);
+    const x1i = cx + rInner * Math.cos(a1);
+    const y1i = cy + rInner * Math.sin(a1);
+    const x2i = cx + rInner * Math.cos(a0);
+    const y2i = cy + rInner * Math.sin(a0);
+
+    const midAngle = (a0 + a1) / 2;
+    const rLabel = (rO + rInner) / 2;
+    const lx = cx + rLabel * Math.cos(midAngle);
+    const ly = cy + rLabel * Math.sin(midAngle);
+
+    const path = `M ${x1o.toFixed(2)} ${y1o.toFixed(2)} A ${rO} ${rO} 0 ${largeArc} 1 ${x2o.toFixed(2)} ${y2o.toFixed(2)} L ${x1i.toFixed(2)} ${y1i.toFixed(2)} A ${rInner} ${rInner} 0 ${largeArc} 0 ${x2i.toFixed(2)} ${y2i.toFixed(2)} Z`;
+
+    return {
+      ...s,
+      val,
+      pct: frac * 100,
+      path,
+      lx,
+      ly,
+      fillHex: REGIME_STYLES[s.regime].fillHex,
+    };
+  });
+
+  const activeSlice = hoverRegime ? arcs.find((a) => a.regime === hoverRegime) ?? null : null;
+
+  const formatMetricVal = (v: number) =>
+    metric === 'kwh'
+      ? `${v.toFixed(2)} kWh`
+      : metric === 'cost'
+      ? `${v.toFixed(2)} €`
+      : formatDuration(v);
+
+  const heatingTotal = slices
+    .filter((s) => s.regime === 'heating_z1' || s.regime === 'heating_z2' || s.regime === 'heating_both')
+    .reduce((acc, s) => acc + getVal(s), 0);
+  const dhwTotal = slices
+    .filter((s) => s.regime === 'dhw')
+    .reduce((acc, s) => acc + getVal(s), 0);
+  const heatingPct = totalVal > 0 ? (heatingTotal / totalVal) * 100 : 0;
+  const dhwPct = totalVal > 0 ? (dhwTotal / totalVal) * 100 : 0;
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+            <PieChart className="w-4 h-4 text-slate-500" />
+            {title}
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>
+        </div>
+
+        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          {(
+            [
+              { id: 'kwh', label: 'Énergie (kWh)' },
+              { id: 'cost', label: 'Coût (€)' },
+              { id: 'minutes', label: 'Temps actif' },
+            ] as const
+          ).map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => onChangeMetric(m.id)}
+              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                metric === m.id
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {totalVal <= 0.001 ? (
+        <div className="py-8 text-center text-xs text-slate-500">
+          Aucune consommation active enregistrée sur cette période.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+          {/* Interactive SVG Camembert */}
+          <div className="lg:col-span-5 flex flex-col items-center justify-center">
+            <svg
+              viewBox="0 0 220 220"
+              className="w-56 h-56 sm:w-60 sm:h-60 select-none"
+              role="img"
+              aria-label={title}
+              onMouseLeave={() => onHoverRegime(null)}
+            >
+              {arcs.length === 1 ? (
+                <g
+                  className="cursor-pointer"
+                  onMouseEnter={() => onHoverRegime(arcs[0].regime)}
+                  onClick={() =>
+                    onHoverRegime(hoverRegime === arcs[0].regime ? null : arcs[0].regime)
+                  }
+                >
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={(rOuterBase + rInner) / 2}
+                    fill="none"
+                    stroke={arcs[0].fillHex}
+                    strokeWidth={rOuterBase - rInner}
+                  />
+                  <text
+                    x={cx}
+                    y={cy - rInner - 20}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    className="fill-white text-[11px] font-mono font-semibold pointer-events-none"
+                  >
+                    100%
+                  </text>
+                </g>
+              ) : (
+                arcs.map((a) => {
+                  const dimmed = hoverRegime !== null && hoverRegime !== a.regime;
+                  return (
+                    <g
+                      key={a.regime}
+                      className="cursor-pointer transition-opacity"
+                      opacity={dimmed ? 0.45 : 1}
+                      onMouseEnter={() => onHoverRegime(a.regime)}
+                      onClick={() => onHoverRegime(hoverRegime === a.regime ? null : a.regime)}
+                    >
+                      <path
+                        d={a.path}
+                        fill={a.fillHex}
+                        stroke="#FFFFFF"
+                        strokeWidth={2}
+                      />
+                      {a.pct >= 7 && (
+                        <text
+                          x={a.lx}
+                          y={a.ly}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          className="fill-white text-[11px] font-mono font-semibold pointer-events-none"
+                        >
+                          {a.pct.toFixed(0)}%
+                        </text>
+                      )}
+                    </g>
+                  );
+                })
+              )}
+
+              {/* Center readout */}
+              <text
+                x={cx}
+                y={cy - 10}
+                textAnchor="middle"
+                className="fill-slate-500 text-[10px] font-sans font-medium"
+              >
+                {activeSlice ? activeSlice.label : 'Total actif'}
+              </text>
+              <text
+                x={cx}
+                y={cy + 7}
+                textAnchor="middle"
+                className="fill-slate-900 text-[13px] font-mono font-bold"
+              >
+                {activeSlice ? `${activeSlice.pct.toFixed(1)}%` : formatMetricVal(totalVal)}
+              </text>
+              {activeSlice && (
+                <text
+                  x={cx}
+                  y={cy + 22}
+                  textAnchor="middle"
+                  className="fill-slate-600 text-[10px] font-mono"
+                >
+                  {formatMetricVal(activeSlice.val)}
+                </text>
+              )}
+            </svg>
+          </div>
+
+          {/* Tabular Share Breakdown */}
+          <div className="lg:col-span-7 space-y-3">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs sm:text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] text-slate-500">
+                    <th className="text-left font-medium py-2 pr-3">Régime</th>
+                    <th className="text-right font-medium py-2 px-2">Quote-part</th>
+                    <th className="text-right font-medium py-2 px-2">Élec.</th>
+                    <th className="text-right font-medium py-2 px-2">Durée</th>
+                    <th className="text-right font-medium py-2 pl-2">Coût</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {slices.map((s) => {
+                    const val = getVal(s);
+                    const pct = totalVal > 0 ? (val / totalVal) * 100 : 0;
+                    const st = REGIME_STYLES[s.regime];
+                    const isHover = hoverRegime === s.regime;
+                    return (
+                      <tr
+                        key={s.regime}
+                        onMouseEnter={() => onHoverRegime(s.regime)}
+                        onMouseLeave={() => onHoverRegime(null)}
+                        onClick={() => onHoverRegime(isHover ? null : s.regime)}
+                        className={`cursor-pointer transition-colors ${
+                          isHover ? 'bg-slate-100/80' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <td className="py-2.5 pr-3">
+                          <div className="flex items-center gap-2">
+                            <span className={`w-2.5 h-2.5 rounded-xs shrink-0 ${st.dotBg}`} />
+                            <span className="font-medium text-slate-900 whitespace-nowrap">
+                              {s.label}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                          {pct.toFixed(1)}%
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                          {s.elecKwh.toFixed(2)} kWh
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                          {formatDuration(s.minutes)}
+                        </td>
+                        <td className="py-2.5 pl-2 text-right font-mono font-semibold tabular-nums text-slate-800 whitespace-nowrap">
+                          {s.costEur.toFixed(2)} €
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums text-slate-600">
+              <span>
+                Chauffage (Z1 + Z2 + Z1+2) :{' '}
+                <strong className="text-slate-900">{heatingPct.toFixed(1)}%</strong> ({formatMetricVal(heatingTotal)})
+              </span>
+              <span>
+                ECS Ballon : <strong className="text-emerald-700">{dhwPct.toFixed(1)}%</strong> ({formatMetricVal(dhwTotal)})
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ZoneStatsView({ state, onFetchDay, onFetchHistory, onOpenOptimizer }: ZoneStatsViewProps) {
   const todayYmd = getParisTodayYmd();
   const yesterdayYmd = shiftYmd(todayYmd, -1);
@@ -168,6 +475,8 @@ export function ZoneStatsView({ state, onFetchDay, onFetchHistory, onOpenOptimiz
   const [weekError, setWeekError] = useState<string | null>(null);
   const [weekMetric, setWeekMetric] = useState<'kwh' | 'hours'>('kwh');
   const [hoverWeekIdx, setHoverWeekIdx] = useState<number | null>(null);
+  const [pieMetric, setPieMetric] = useState<'kwh' | 'cost' | 'minutes'>('kwh');
+  const [hoverPieRegime, setHoverPieRegime] = useState<ZoneStatRegime | null>(null);
 
   const tariffKey = `${state.tariff.plan}|${state.tariff.basePriceEur}|${state.tariff.hpPriceEur}|${state.tariff.hcPriceEur}|${state.tariff.hcStartHour}|${state.tariff.hcEndHour}|${state.tariff.tempoColorToday}|${state.connection.source}`;
 
@@ -445,6 +754,15 @@ export function ZoneStatsView({ state, onFetchDay, onFetchHistory, onOpenOptimiz
     let z1NetElec = 0;
     let z2NetElec = 0;
 
+    let z1Elec = 0;
+    let z2Elec = 0;
+    let bothElec = 0;
+    let dhwElec = 0;
+    let z1Cost = 0;
+    let z2Cost = 0;
+    let bothCost = 0;
+    let dhwCost = 0;
+
     for (const d of weekHistory) {
       const s = d.zoneStats;
       if (!s) continue;
@@ -453,6 +771,14 @@ export function ZoneStatsView({ state, onFetchDay, onFetchHistory, onOpenOptimiz
       z2Min += getRegimeMin(s, 'heating_z2');
       bothMin += getRegimeMin(s, 'heating_both');
       dhwMin += getRegimeMin(s, 'dhw');
+      z1Elec += getRegimeKwh(s, 'heating_z1');
+      z2Elec += getRegimeKwh(s, 'heating_z2');
+      bothElec += getRegimeKwh(s, 'heating_both');
+      dhwElec += getRegimeKwh(s, 'dhw');
+      z1Cost += s.regimes.find((r) => r.regime === 'heating_z1')?.costEur ?? 0;
+      z2Cost += s.regimes.find((r) => r.regime === 'heating_z2')?.costEur ?? 0;
+      bothCost += s.regimes.find((r) => r.regime === 'heating_both')?.costEur ?? 0;
+      dhwCost += s.regimes.find((r) => r.regime === 'dhw')?.costEur ?? 0;
       totalElec += s.totalElecKwh;
       totalTherm += s.totalThermalKwh;
       totalCost += s.totalCostEur;
@@ -474,6 +800,14 @@ export function ZoneStatsView({ state, onFetchDay, onFetchHistory, onOpenOptimiz
       z2Min,
       bothMin,
       dhwMin,
+      z1Elec,
+      z2Elec,
+      bothElec,
+      dhwElec,
+      z1Cost,
+      z2Cost,
+      bothCost,
+      dhwCost,
       totalElec,
       totalTherm,
       totalCost,
@@ -751,6 +1085,45 @@ export function ZoneStatsView({ state, onFetchDay, onFetchHistory, onOpenOptimiz
                   </div>
                 </div>
               </div>
+
+              <RegimePieBreakdown
+                title="Quote-part sur 7 jours (Zones 1, 2, Les 2 & ECS)"
+                subtitle="Répartition cumulée sur la semaine glissante entre Zone 1 seule, Zone 2 seule, Zones 1+2 et Ballon ECS"
+                metric={pieMetric}
+                onChangeMetric={setPieMetric}
+                hoverRegime={hoverPieRegime}
+                onHoverRegime={setHoverPieRegime}
+                slices={[
+                  {
+                    regime: 'heating_z1',
+                    label: 'Zone 1 seule · Maison',
+                    elecKwh: weekTotals.z1Elec,
+                    costEur: weekTotals.z1Cost,
+                    minutes: weekTotals.z1Min,
+                  },
+                  {
+                    regime: 'heating_z2',
+                    label: 'Zone 2 seule · Salon Suz',
+                    elecKwh: weekTotals.z2Elec,
+                    costEur: weekTotals.z2Cost,
+                    minutes: weekTotals.z2Min,
+                  },
+                  {
+                    regime: 'heating_both',
+                    label: 'Zones 1 + 2 simultanées',
+                    elecKwh: weekTotals.bothElec,
+                    costEur: weekTotals.bothCost,
+                    minutes: weekTotals.bothMin,
+                  },
+                  {
+                    regime: 'dhw',
+                    label: 'ECS (Ballon)',
+                    elecKwh: weekTotals.dhwElec,
+                    costEur: weekTotals.dhwCost,
+                    minutes: weekTotals.dhwMin,
+                  },
+                ]}
+              />
 
               {/* 7-day stacked bar chart */}
               <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
@@ -1157,6 +1530,59 @@ export function ZoneStatsView({ state, onFetchDay, onFetchHistory, onOpenOptimiz
               </div>
             </div>
           </div>
+
+          {/* Daily Camembert / Quote-part Breakdown */}
+          <RegimePieBreakdown
+            title={`Quote-part journalière · ${formatFrenchShortDate(selectedYmd, todayYmd)}`}
+            subtitle="Part de Zone 1 seule, Zone 2 seule, Zones 1+2 et ECS sur la consommation et le temps actif de la journée"
+            metric={pieMetric}
+            onChangeMetric={setPieMetric}
+            hoverRegime={hoverPieRegime}
+            onHoverRegime={setHoverPieRegime}
+            slices={[
+              {
+                regime: 'heating_z1',
+                label: 'Zone 1 seule · Maison',
+                elecKwh: z1Stat?.elecKwh ?? 0,
+                costEur: z1Stat?.costEur ?? 0,
+                minutes: z1Stat?.minutes ?? 0,
+              },
+              {
+                regime: 'heating_z2',
+                label: 'Zone 2 seule · Salon Suz',
+                elecKwh: z2Stat?.elecKwh ?? 0,
+                costEur: z2Stat?.costEur ?? 0,
+                minutes: z2Stat?.minutes ?? 0,
+              },
+              {
+                regime: 'heating_both',
+                label: 'Zones 1 + 2 simultanées',
+                elecKwh: bothStat?.elecKwh ?? 0,
+                costEur: bothStat?.costEur ?? 0,
+                minutes: bothStat?.minutes ?? 0,
+              },
+              {
+                regime: 'dhw',
+                label: 'ECS (Ballon)',
+                elecKwh: dhwStat?.elecKwh ?? 0,
+                costEur: dhwStat?.costEur ?? 0,
+                minutes: dhwStat?.minutes ?? 0,
+              },
+              ...(() => {
+                const defStat = byRegime.get('defrost');
+                if (!defStat || (defStat.elecKwh <= 0.01 && defStat.minutes <= 0)) return [];
+                return [
+                  {
+                    regime: 'defrost' as ZoneStatRegime,
+                    label: 'Dégivrage unité ext.',
+                    elecKwh: defStat.elecKwh,
+                    costEur: defStat.costEur,
+                    minutes: defStat.minutes,
+                  },
+                ];
+              })(),
+            ]}
+          />
 
           {/* Interactive Minute-by-Minute / Hourly Activity Timeline */}
           <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">

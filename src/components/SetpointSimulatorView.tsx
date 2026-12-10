@@ -29,6 +29,8 @@ import {
   buildAnticipationInsights,
   buildOptimizerCalibration,
   buildPresetScenarios,
+  formatHourHalf,
+  inferBaselineProfileFromMirror,
   summarizeConsolidatedRegimes,
   type OptimizerBaseMode,
 } from '../../server/optimizerEngine.ts';
@@ -38,8 +40,9 @@ interface SetpointSimulatorViewProps {
   onFetchHistory?: (days?: number) => Promise<DayZoneArchive[]>;
 }
 
-const BASELINE_STORAGE_KEY = 'ecodan_optimizer_baseline_v1';
-const CUSTOM_STORAGE_KEY = 'ecodan_optimizer_custom_v1';
+const BASELINE_STORAGE_KEY = 'ecodan_optimizer_baseline_v2';
+const BASELINE_MANUAL_KEY = 'ecodan_optimizer_baseline_manual_v2';
+const CUSTOM_STORAGE_KEY = 'ecodan_optimizer_custom_v2';
 
 function loadStoredProfile(key: string, fallback: SetpointProfile): SetpointProfile {
   try {
@@ -57,8 +60,16 @@ function loadStoredProfile(key: string, fallback: SetpointProfile): SetpointProf
         z1NightTemp: parsed.z1NightTemp,
         z2DayTemp: parsed.z2DayTemp,
         z2NightTemp: parsed.z2NightTemp,
-        dayStartHour: typeof parsed.dayStartHour === 'number' ? parsed.dayStartHour : 6,
-        nightStartHour: typeof parsed.nightStartHour === 'number' ? parsed.nightStartHour : 22,
+        dayStartHour:
+          typeof parsed.dayStartHour === 'number' ? parsed.dayStartHour : fallback.dayStartHour,
+        z2DayStartHour:
+          typeof parsed.z2DayStartHour === 'number'
+            ? parsed.z2DayStartHour
+            : fallback.z2DayStartHour,
+        nightStartHour:
+          typeof parsed.nightStartHour === 'number'
+            ? parsed.nightStartHour
+            : fallback.nightStartHour,
       };
     }
   } catch {
@@ -106,7 +117,9 @@ function TempStepper({
           <Minus className="w-3.5 h-3.5" />
         </button>
         <span className="text-center font-mono text-sm font-semibold tabular-nums text-slate-900">
-          {step < 1 ? value.toFixed(1) : String(value).padStart(2, '0')} {suffix}
+          {suffix === 'h'
+            ? formatHourHalf(value)
+            : `${step < 1 ? value.toFixed(1) : String(value).padStart(2, '0')} ${suffix}`}
         </span>
         <button
           type="button"
@@ -132,6 +145,13 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
   const [baselineProfile, setBaselineProfile] = useState<SetpointProfile>(() =>
     loadStoredProfile(BASELINE_STORAGE_KEY, DEFAULT_BASELINE_PROFILE)
   );
+  const [baselineManual, setBaselineManual] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(BASELINE_MANUAL_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [customProfile, setCustomProfile] = useState<SetpointProfile>(() =>
     loadStoredProfile(CUSTOM_STORAGE_KEY, DEFAULT_CUSTOM_PROFILE)
   );
@@ -139,13 +159,25 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
   const [hoverHourIdx, setHoverHourIdx] = useState<number | null>(null);
   const [editBaselineOpen, setEditBaselineOpen] = useState(false);
 
+  const observedMelcloudBaseline = useMemo(
+    () => inferBaselineProfileFromMirror(state, DEFAULT_BASELINE_PROFILE),
+    [state]
+  );
+
+  useEffect(() => {
+    if (!baselineManual && observedMelcloudBaseline) {
+      setBaselineProfile(observedMelcloudBaseline);
+    }
+  }, [baselineManual, observedMelcloudBaseline]);
+
   useEffect(() => {
     try {
       window.localStorage.setItem(BASELINE_STORAGE_KEY, JSON.stringify(baselineProfile));
+      window.localStorage.setItem(BASELINE_MANUAL_KEY, baselineManual ? '1' : '0');
     } catch {
       // ignore
     }
-  }, [baselineProfile]);
+  }, [baselineProfile, baselineManual]);
 
   useEffect(() => {
     try {
@@ -417,7 +449,7 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                 Consignes de référence &amp; Scénario perso
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Base actuelle : Z1 {baselineProfile.z1DayTemp.toFixed(1)}°/{baselineProfile.z1NightTemp.toFixed(1)}° · Z2 {baselineProfile.z2DayTemp.toFixed(1)}°/{baselineProfile.z2NightTemp.toFixed(1)}° ({String(baselineProfile.dayStartHour).padStart(2, '0')}h–{String(baselineProfile.nightStartHour).padStart(2, '0')}h)
+                Base actuelle : Z1 {baselineProfile.z1DayTemp.toFixed(1)}°/{baselineProfile.z1NightTemp.toFixed(1)}° ({formatHourHalf(baselineProfile.dayStartHour)}–{formatHourHalf(baselineProfile.nightStartHour)}) · Z2 {baselineProfile.z2DayTemp.toFixed(1)}°/{baselineProfile.z2NightTemp.toFixed(1)}° ({formatHourHalf(baselineProfile.z2DayStartHour ?? baselineProfile.dayStartHour)}–{formatHourHalf(baselineProfile.nightStartHour)})
               </p>
             </div>
             <button
@@ -431,39 +463,54 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
 
           {editBaselineOpen && (
             <div className="bg-sky-50/70 border border-sky-200 rounded-lg p-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-sky-900">
                   Vos consignes réelles actuelles (Référence)
                 </span>
                 <button
                   type="button"
-                  onClick={() => setBaselineProfile(DEFAULT_BASELINE_PROFILE)}
+                  onClick={() => {
+                    setBaselineManual(false);
+                    setBaselineProfile(observedMelcloudBaseline ?? DEFAULT_BASELINE_PROFILE);
+                  }}
                   className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-800 hover:underline"
                 >
                   <RotateCcw className="w-3 h-3" />
-                  20°/18.5° &amp; 22°/21°
+                  {observedMelcloudBaseline ? 'Synchro MELCloud' : '20°/18.5° & 22°/21°'}
                 </button>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <TempStepper
                   label="Z1 Jour"
                   value={baselineProfile.z1DayTemp}
-                  onChange={(v) => setBaselineProfile((p) => ({ ...p, z1DayTemp: v }))}
+                  onChange={(v) => {
+                    setBaselineManual(true);
+                    setBaselineProfile((p) => ({ ...p, z1DayTemp: v }));
+                  }}
                 />
                 <TempStepper
                   label="Z1 Nuit"
                   value={baselineProfile.z1NightTemp}
-                  onChange={(v) => setBaselineProfile((p) => ({ ...p, z1NightTemp: v }))}
+                  onChange={(v) => {
+                    setBaselineManual(true);
+                    setBaselineProfile((p) => ({ ...p, z1NightTemp: v }));
+                  }}
                 />
                 <TempStepper
                   label="Z2 Jour"
                   value={baselineProfile.z2DayTemp}
-                  onChange={(v) => setBaselineProfile((p) => ({ ...p, z2DayTemp: v }))}
+                  onChange={(v) => {
+                    setBaselineManual(true);
+                    setBaselineProfile((p) => ({ ...p, z2DayTemp: v }));
+                  }}
                 />
                 <TempStepper
                   label="Z2 Nuit"
                   value={baselineProfile.z2NightTemp}
-                  onChange={(v) => setBaselineProfile((p) => ({ ...p, z2NightTemp: v }))}
+                  onChange={(v) => {
+                    setBaselineManual(true);
+                    setBaselineProfile((p) => ({ ...p, z2NightTemp: v }));
+                  }}
                 />
               </div>
             </div>
@@ -522,14 +569,26 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                 }}
               />
               <TempStepper
-                label="Passage Jour"
+                label="Passage Jour Z1"
                 value={customProfile.dayStartHour}
                 min={4}
                 max={10}
-                step={1}
+                step={0.5}
                 suffix="h"
                 onChange={(v) => {
                   setCustomProfile((p) => ({ ...p, dayStartHour: v }));
+                  setSelectedScenarioId('custom');
+                }}
+              />
+              <TempStepper
+                label="Passage Jour Z2"
+                value={customProfile.z2DayStartHour ?? customProfile.dayStartHour}
+                min={4}
+                max={11}
+                step={0.5}
+                suffix="h"
+                onChange={(v) => {
+                  setCustomProfile((p) => ({ ...p, z2DayStartHour: v }));
                   setSelectedScenarioId('custom');
                 }}
               />
@@ -538,7 +597,7 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                 value={customProfile.nightStartHour}
                 min={19}
                 max={23}
-                step={1}
+                step={0.5}
                 suffix="h"
                 onChange={(v) => {
                   setCustomProfile((p) => ({ ...p, nightStartHour: v }));
@@ -591,6 +650,7 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
 
           {selectedScenario.id !== 'baseline' && (() => {
             const dStart = selectedScenario.profile.dayStartHour;
+            const dFloor = Math.floor(dStart);
             const nStart = selectedScenario.profile.nightStartHour;
             let nightDelta = 0;
             let nightCost = 0;
@@ -604,9 +664,9 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
               const dc = pt.scenarioCostEur - pt.baselineCostEur;
               const isDay =
                 dStart < nStart
-                  ? pt.hour >= dStart && pt.hour < nStart
-                  : pt.hour >= dStart || pt.hour < nStart;
-              const recDiff = (pt.hour - dStart + 24) % 24;
+                  ? pt.hour >= dFloor && pt.hour < nStart
+                  : pt.hour >= dFloor || pt.hour < nStart;
+              const recDiff = (pt.hour - dFloor + 24) % 24;
               if (!isDay) {
                 nightDelta += dk;
                 nightCost += dc;
@@ -626,7 +686,7 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs font-mono tabular-nums">
                 <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
                   <div className="text-[11px] font-sans text-slate-500">
-                    Nuit ({String(nStart).padStart(2, '0')}h–{String(dStart).padStart(2, '0')}h)
+                    Nuit ({formatHourHalf(nStart)}–{formatHourHalf(dStart)})
                   </div>
                   <div className="font-semibold text-slate-900 mt-0.5">
                     {fmtK(nightDelta)} · {fmtC(nightCost)}
@@ -634,7 +694,7 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
                   <div className="text-[11px] font-sans text-slate-500">
-                    Relance ({String(dStart).padStart(2, '0')}h–{String(mEnd).padStart(2, '0')}h)
+                    Relance ({formatHourHalf(dStart)}–{formatHourHalf(mEnd)})
                   </div>
                   <div className="font-semibold text-slate-900 mt-0.5">
                     {fmtK(morningDelta)} · {fmtC(morningCost)}
@@ -642,7 +702,7 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
                   <div className="text-[11px] font-sans text-slate-500">
-                    Reste journée ({String(mEnd).padStart(2, '0')}h–{String(nStart).padStart(2, '0')}h)
+                    Reste journée ({formatHourHalf(mEnd)}–{formatHourHalf(nStart)})
                   </div>
                   <div className="font-semibold text-slate-900 mt-0.5">
                     {fmtK(dayDelta)} · {fmtC(dayCost)}

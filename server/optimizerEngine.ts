@@ -70,7 +70,8 @@ export const DEFAULT_BASELINE_PROFILE: SetpointProfile = {
   z1NightTemp: 18.5,
   z2DayTemp: 22.0,
   z2NightTemp: 21.0,
-  dayStartHour: 6,
+  dayStartHour: 6.5,
+  z2DayStartHour: 7.5,
   nightStartHour: 22,
 };
 
@@ -79,9 +80,74 @@ export const DEFAULT_CUSTOM_PROFILE: SetpointProfile = {
   z1NightTemp: 19.0,
   z2DayTemp: 21.0,
   z2NightTemp: 20.5,
-  dayStartHour: 6,
+  dayStartHour: 6.5,
+  z2DayStartHour: 7.5,
   nightStartHour: 22,
 };
+
+export function formatHourHalf(value: number): string {
+  const norm = ((value % 24) + 24) % 24;
+  const h = Math.floor(norm);
+  const m = Math.round((norm - h) * 60);
+  return `${String(h).padStart(2, '0')}h${m >= 30 ? '30' : ''}`;
+}
+
+export function inferBaselineProfileFromMirror(
+  state: EcodanState,
+  fallback: SetpointProfile = DEFAULT_BASELINE_PROFILE
+): SetpointProfile | null {
+  if (state.connection.source !== 'melcloud_home') return null;
+  const hist = state.mirrorHistory;
+  if (!hist || hist.length < 8) return null;
+
+  const points = hist
+    .map((pt) => {
+      const parsed = Number.parseInt(pt.label, 10);
+      const hour = Number.isFinite(parsed) ? parsed % 24 : 0;
+      return { hour, z1: pt.targetTempZ1, z2: pt.targetTempZ2 };
+    })
+    .sort((a, b) => a.hour - b.hour);
+
+  const z1Vals = points.map((p) => p.z1);
+  const z2Vals = points.map((p) => p.z2);
+  const z1Min = Math.min(...z1Vals);
+  const z1Max = Math.max(...z1Vals);
+  const z2Min = Math.min(...z2Vals);
+  const z2Max = Math.max(...z2Vals);
+
+  // Need variation across the day to distinguish day vs night reliably
+  if (z1Max - z1Min < 0.4 && z2Max - z2Min < 0.4) {
+    return null;
+  }
+
+  const dayMidZ1 = (z1Min + z1Max) / 2;
+  const dayMidZ2 = (z2Min + z2Max) / 2;
+  const z1DayStart = points.find((p) => p.hour >= 4 && p.hour <= 11 && p.z1 >= dayMidZ1)?.hour;
+  const z2DayStart = points.find((p) => p.hour >= 4 && p.hour <= 12 && p.z2 >= dayMidZ2)?.hour;
+  const z1NightStart = points.find((p) => p.hour >= 19 && p.z1 <= dayMidZ1)?.hour;
+
+  const nightPtsZ1 = points.filter((p) => p.hour < 5 || p.hour >= 22).map((p) => p.z1);
+  const dayPtsZ1 = points.filter((p) => p.hour >= 8 && p.hour < 21).map((p) => p.z1);
+  const nightPtsZ2 = points.filter((p) => p.hour < 6 || p.hour >= 22).map((p) => p.z2);
+  const dayPtsZ2 = points.filter((p) => p.hour >= 9 && p.hour < 21).map((p) => p.z2);
+
+  const median = (arr: number[], fb: number) => {
+    if (arr.length === 0) return fb;
+    const s = [...arr].sort((a, b) => a - b);
+    return round1(s[Math.floor(s.length / 2)]);
+  };
+
+  return {
+    z1DayTemp: dayPtsZ1.length > 0 ? median(dayPtsZ1, fallback.z1DayTemp) : round1(z1Max),
+    z1NightTemp: nightPtsZ1.length > 0 ? median(nightPtsZ1, fallback.z1NightTemp) : round1(z1Min),
+    z2DayTemp: dayPtsZ2.length > 0 ? median(dayPtsZ2, fallback.z2DayTemp) : round1(z2Max),
+    z2NightTemp: nightPtsZ2.length > 0 ? median(nightPtsZ2, fallback.z2NightTemp) : round1(z2Min),
+    dayStartHour: z1DayStart !== undefined ? (z1DayStart === 6 ? 6.5 : z1DayStart) : fallback.dayStartHour,
+    z2DayStartHour:
+      z2DayStart !== undefined ? (z2DayStart === 7 ? 7.5 : z2DayStart) : fallback.z2DayStartHour ?? fallback.dayStartHour,
+    nightStartHour: z1NightStart ?? fallback.nightStartHour,
+  };
+}
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -95,18 +161,28 @@ function round2(v: number): number {
   return Math.round(v * 100) / 100;
 }
 
-function isDayHour(hour: number, profile: SetpointProfile): boolean {
-  const start = ((profile.dayStartHour % 24) + 24) % 24;
-  const end = ((profile.nightStartHour % 24) + 24) % 24;
+function getZoneDayFrac(hour: number, startRaw: number, endRaw: number): number {
+  const start = ((startRaw % 24) + 24) % 24;
+  const end = ((endRaw % 24) + 24) % 24;
+  const h0 = hour;
+  const h1 = hour + 1;
+
   if (start < end) {
-    return hour >= start && hour < end;
+    const overlap = Math.max(0, Math.min(h1, end) - Math.max(h0, start));
+    return clamp(overlap, 0, 1);
   }
-  return hour >= start || hour < end;
+  const o1 = Math.max(0, h1 - Math.max(h0, start));
+  const o2 = Math.max(0, Math.min(h1, end) - h0);
+  return clamp(o1 + o2, 0, 1);
+}
+
+function isDayHour(hour: number, profile: SetpointProfile): boolean {
+  return getZoneDayFrac(hour, profile.dayStartHour, profile.nightStartHour) >= 0.5;
 }
 
 function isRecoveryHour(hour: number, profile: SetpointProfile): boolean {
-  const start = ((profile.dayStartHour % 24) + 24) % 24;
-  const diff = (hour - start + 24) % 24;
+  const startFloor = Math.floor(((profile.dayStartHour % 24) + 24) % 24);
+  const diff = (hour - startFloor + 24) % 24;
   return diff >= 0 && diff < 2;
 }
 
@@ -495,17 +571,35 @@ export function simulateVirtualScenario(params: {
     const spaceElec = Math.max(0, obsElec - dhwH);
     const tOut = calibration.hourlyOutdoorTemp[h] ?? calibration.outdoorAvg;
 
-    const baseZ1Target = isDayHour(h, baselineProfile)
-      ? baselineProfile.z1DayTemp
-      : baselineProfile.z1NightTemp;
-    const baseZ2Target = isDayHour(h, baselineProfile)
-      ? baselineProfile.z2DayTemp
-      : baselineProfile.z2NightTemp;
+    const baseZ1DayFrac = getZoneDayFrac(
+      h,
+      baselineProfile.dayStartHour,
+      baselineProfile.nightStartHour
+    );
+    const baseZ2DayFrac = getZoneDayFrac(
+      h,
+      baselineProfile.z2DayStartHour ?? baselineProfile.dayStartHour,
+      baselineProfile.nightStartHour
+    );
+    const baseZ1Target =
+      baselineProfile.z1NightTemp +
+      (baselineProfile.z1DayTemp - baselineProfile.z1NightTemp) * baseZ1DayFrac;
+    const baseZ2Target =
+      baselineProfile.z2NightTemp +
+      (baselineProfile.z2DayTemp - baselineProfile.z2NightTemp) * baseZ2DayFrac;
 
-    const isDay = isDayHour(h, profile);
+    const candZ1DayFrac = getZoneDayFrac(h, profile.dayStartHour, profile.nightStartHour);
+    const candZ2DayFrac = getZoneDayFrac(
+      h,
+      profile.z2DayStartHour ?? profile.dayStartHour,
+      profile.nightStartHour
+    );
+    const isDay = candZ1DayFrac >= 0.5 || candZ2DayFrac >= 0.5;
     const isRec = !isDay ? false : isRecoveryHour(h, profile);
-    const candZ1Target = isDay ? profile.z1DayTemp : profile.z1NightTemp;
-    const candZ2Target = isDay ? profile.z2DayTemp : profile.z2NightTemp;
+    const candZ1Target =
+      profile.z1NightTemp + (profile.z1DayTemp - profile.z1NightTemp) * candZ1DayFrac;
+    const candZ2Target =
+      profile.z2NightTemp + (profile.z2DayTemp - profile.z2NightTemp) * candZ2DayFrac;
 
     const dtBaseZ1 = Math.max(3.0, baseZ1Target - tOut);
     const dtCandZ1 = Math.max(3.0, candZ1Target - tOut);
@@ -877,12 +971,12 @@ export function buildAnticipationInsights(params: {
     category: 'night_setback',
     title: `Abaissement nocturne Zone 1 (${baselineProfile.z1DayTemp.toFixed(
       1
-    )} °C → ${baselineProfile.z1NightTemp.toFixed(1)} °C) & relance ${String(
+    )} °C → ${baselineProfile.z1NightTemp.toFixed(1)} °C) & relance ${formatHourHalf(
       baselineProfile.dayStartHour
-    ).padStart(2, '0')}h`,
+    )}`,
     summary:
       calibration.morningSurgeFactor >= 1.35 && setback >= 1.2
-        ? `La relance de 06h–09h génère un pic ×${calibration.morningSurgeFactor.toFixed(
+        ? `La relance de ${formatHourHalf(baselineProfile.dayStartHour)}–09h génère un pic ×${calibration.morningSurgeFactor.toFixed(
             2
           )} par rapport à la nuit, en Pleines Heures. Tester 19.0 °C la nuit sur Z1 lisse le départ d’eau matinal.`
         : `La relance matinale reste modérée (×${calibration.morningSurgeFactor.toFixed(

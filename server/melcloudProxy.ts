@@ -23,6 +23,7 @@ import {
   getParisEpochMs,
   mergeInternalSeriesIntoCache,
   operationModeToRegime,
+  parseReportTimestamp,
   type InternalTimelinePoint,
   type LiveZoneSample,
 } from './zoneStatsEngine.ts';
@@ -853,6 +854,7 @@ export function extractGenuineReportDataset(
     roundDecimals?: 1 | 2;
     ignoreFlat25?: boolean;
     allowHourlyFallback?: boolean;
+    keepExactHourPoints?: boolean;
     excludeMatchers?: string[];
   } = {}
 ): {
@@ -866,6 +868,7 @@ export function extractGenuineReportDataset(
   const roundDecimals = options.roundDecimals ?? 1;
   const ignoreFlat25 = options.ignoreFlat25 ?? true;
   const allowHourlyFallback = options.allowHourlyFallback ?? false;
+  const keepExactHourPoints = options.keepExactHourPoints ?? false;
   const excludeLower = (options.excludeMatchers ?? []).map((s) => s.toLowerCase());
 
   const map = new Map<string, number>();
@@ -930,8 +933,13 @@ export function extractGenuineReportDataset(
   }
 
   const subHourPoints = nonEchoPoints.filter((p) => !isOnExactHourStamp(p.x));
-  const selectedPoints =
-    subHourPoints.length > 0 ? subHourPoints : allowHourlyFallback ? nonEchoPoints : [];
+  const selectedPoints = keepExactHourPoints
+    ? nonEchoPoints
+    : subHourPoints.length > 0
+    ? subHourPoints
+    : allowHourlyFallback
+    ? nonEchoPoints
+    : [];
 
   if (selectedPoints.length === 0) {
     return { map, points: [] };
@@ -945,7 +953,9 @@ export function extractGenuineReportDataset(
   selectedPoints.sort((a, b) => a.x.localeCompare(b.x));
 
   for (const pt of selectedPoints) {
-    map.set(pt.x.slice(0, keySliceLen), pt.y);
+    const parsed = keySliceLen === 13 ? parseReportTimestamp(pt.x) : null;
+    const key = parsed ? parsed.hourKey : pt.x.slice(0, keySliceLen);
+    map.set(key, pt.y);
   }
 
   const latest = selectedPoints[selectedPoints.length - 1];
@@ -975,6 +985,9 @@ export interface ExtraReportMaps {
   ret?: Map<string, number>;
   roomZ1?: Map<string, number>;
   roomZ2?: Map<string, number>;
+  targetZ1?: Map<string, number>;
+  targetZ2?: Map<string, number>;
+  targetTank?: Map<string, number>;
   tank?: Map<string, number>;
   latestFlow?: number;
   latestReturn?: number;
@@ -996,6 +1009,11 @@ export interface ExtraReportMaps {
   latestRoomZ2?: number;
   prevRoomZ2?: number;
   latestRoomZ2At?: string;
+  latestTargetZ1?: number;
+  latestTargetZ1At?: string;
+  latestTargetZ2?: number;
+  latestTargetZ2At?: string;
+  latestTargetTank?: number;
   latestTank?: number;
   latestOutdoor?: number;
   hasRealInternal?: boolean;
@@ -1009,6 +1027,9 @@ export interface ExtraReportMaps {
     tank?: Array<{ x: string; y: number }>;
     roomZ1?: Array<{ x: string; y: number }>;
     roomZ2?: Array<{ x: string; y: number }>;
+    targetZ1?: Array<{ x: string; y: number }>;
+    targetZ2?: Array<{ x: string; y: number }>;
+    targetTank?: Array<{ x: string; y: number }>;
   };
 }
 
@@ -1193,19 +1214,95 @@ export function parseComfortGraphBlocks(blocks: unknown[], into: ExtraReportMaps
       block,
       ['room_temperature_zone1'],
       ['room_temperature_zone1', 'zone 1 — température ambiante', 'zone 1 - température ambiante'],
-      { ignoreFlat25: false, allowHourlyFallback: true }
+      { ignoreFlat25: false, allowHourlyFallback: true, keepExactHourPoints: true }
     );
     const rz2Ds = extractGenuineReportDataset(
       block,
       ['room_temperature_zone2'],
       ['room_temperature_zone2', 'zone 2 : température ambiante', 'zone 2 - température ambiante'],
-      { ignoreFlat25: false, allowHourlyFallback: true }
+      { ignoreFlat25: false, allowHourlyFallback: true, keepExactHourPoints: true }
+    );
+    const tz1Ds = extractGenuineReportDataset(
+      block,
+      [
+        'set_temperature_zone1',
+        'set_temperature_zone_1',
+        'set_room_temperature_zone1',
+        'target_temperature_zone1',
+        'settemperaturezone1',
+        'comfort_report.dataset.labels.set_temperature_zone1',
+        'comfort_report.dataset.labels.set_temperature_zone_1',
+      ],
+      [
+        'température de consigne de la zone 1',
+        'consigne de la zone 1',
+        'consigne zone 1',
+        'set_temperature_zone1',
+        'set temperature zone 1',
+        'set temperature zone1',
+        'target temperature zone 1',
+      ],
+      {
+        ignoreFlat25: false,
+        allowHourlyFallback: true,
+        keepExactHourPoints: true,
+        excludeMatchers: ['zone 2', 'zone2', 'z2', 'ballon', 'tank'],
+      }
+    );
+    const tz2Ds = extractGenuineReportDataset(
+      block,
+      [
+        'set_temperature_zone2',
+        'set_temperature_zone_2',
+        'set_room_temperature_zone2',
+        'target_temperature_zone2',
+        'settemperaturezone2',
+        'comfort_report.dataset.labels.set_temperature_zone2',
+        'comfort_report.dataset.labels.set_temperature_zone_2',
+      ],
+      [
+        'température de consigne de la zone 2',
+        'consigne de la zone 2',
+        'consigne zone 2',
+        'set_temperature_zone2',
+        'set temperature zone 2',
+        'set temperature zone2',
+        'target temperature zone 2',
+      ],
+      {
+        ignoreFlat25: false,
+        allowHourlyFallback: true,
+        keepExactHourPoints: true,
+        excludeMatchers: ['zone 1', 'zone1', 'z1', 'ballon', 'tank'],
+      }
+    );
+    const tankDs = extractGenuineReportDataset(
+      block,
+      ['tank_water_temperature'],
+      ['tank_water_temperature', 'température du ballon'],
+      {
+        ignoreFlat25: true,
+        allowHourlyFallback: true,
+        keepExactHourPoints: true,
+        excludeMatchers: ['régler', 'set', 'consigne', 'target'],
+      }
+    );
+    const tTankDs = extractGenuineReportDataset(
+      block,
+      [
+        'set_tank_water_temperature',
+        'target_tank_water_temperature',
+        'settankwatertemperature',
+        'comfort_report.dataset.labels.set_tank_water_temperature',
+      ],
+      ['régler la température du ballon', 'consigne ballon', 'set tank water temperature'],
+      { ignoreFlat25: false, allowHourlyFallback: true, keepExactHourPoints: true }
     );
     const outDs = extractGenuineReportDataset(
       block,
       ['outside_temperature'],
-      ['outdoor_temperature', 'outside_temperature'],
-      { ignoreFlat25: false, allowHourlyFallback: true }
+      ['outdoor_temperature', 'outside_temperature', 'température extérieure'],
+      { ignoreFlat25: false, allowHourlyFallback: true, keepExactHourPoints: true }
     );
 
     into.seriesPoints = into.seriesPoints ?? {};
@@ -1226,6 +1323,28 @@ export function parseComfortGraphBlocks(blocks: unknown[], into: ExtraReportMaps
       if (rz2Ds.previous !== undefined) {
         into.prevRoomZ2 = round1(rz2Ds.previous.y);
       }
+    }
+    if (tz1Ds.latest !== undefined) {
+      into.targetZ1 = tz1Ds.map;
+      into.seriesPoints.targetZ1 = tz1Ds.points;
+      into.latestTargetZ1 = round1(tz1Ds.latest.y);
+      into.latestTargetZ1At = tz1Ds.latest.x;
+    }
+    if (tz2Ds.latest !== undefined) {
+      into.targetZ2 = tz2Ds.map;
+      into.seriesPoints.targetZ2 = tz2Ds.points;
+      into.latestTargetZ2 = round1(tz2Ds.latest.y);
+      into.latestTargetZ2At = tz2Ds.latest.x;
+    }
+    if (tankDs.latest !== undefined && into.latestTank === undefined) {
+      into.tank = tankDs.map;
+      into.seriesPoints.tank = tankDs.points;
+      into.latestTank = round1(tankDs.latest.y);
+    }
+    if (tTankDs.latest !== undefined) {
+      into.targetTank = tTankDs.map;
+      into.seriesPoints.targetTank = tTankDs.points;
+      into.latestTargetTank = round1(tTankDs.latest.y);
     }
     if (outDs.latest !== undefined) {
       into.latestOutdoor = round1(outDs.latest.y);
@@ -1377,7 +1496,7 @@ async function fetchHomeInternalAndComfortReports(
     `${yesterdayYmd}T00:00:00.0000000`
   )}&to=${encodeURIComponent(`${tomorrowYmd}T00:00:00.0000000`)}`;
 
-  const comfortFromUtc = new Date(now.getTime() - 24 * 3600_000);
+  const comfortFromUtc = new Date(now.getTime() - 48 * 3600_000);
   const comfortQueryUtc = `unitId=${encodeURIComponent(
     unitId
   )}&period=Hourly&from=${encodeURIComponent(
@@ -2123,6 +2242,31 @@ function enrichHomeSnapshotWithEnergy(
     snapshot.realtimeSeries = samples;
 
     if (snapshot.zone1 && snapshot.zone2 && snapshot.dhw) {
+      if (extra?.latestTargetZ1 !== undefined && snapshot.zone1.targetRoomTemp === 20 && unit) {
+        const hasSet1 = getHomeSetting(
+          unit,
+          'SetTemperatureZone1',
+          'TargetTemperatureZone1',
+          'SetRoomTemperatureZone1',
+          'setTemperatureZone1'
+        );
+        if (hasSet1 === undefined) {
+          snapshot.zone1.targetRoomTemp = extra.latestTargetZ1;
+        }
+      }
+      if (extra?.latestTargetZ2 !== undefined && snapshot.zone2.targetRoomTemp === 21 && unit) {
+        const hasSet2 = getHomeSetting(
+          unit,
+          'SetTemperatureZone2',
+          'TargetTemperatureZone2',
+          'SetRoomTemperatureZone2',
+          'setTemperatureZone2'
+        );
+        if (hasSet2 === undefined) {
+          snapshot.zone2.targetRoomTemp = extra.latestTargetZ2;
+        }
+      }
+
       const baseMirror: MirrorHistoryPoint[] = buildMirrorHistoryFromHourly(chartHours, {
         roomZ1: snapshot.zone1.roomTemp,
         targetZ1: snapshot.zone1.targetRoomTemp,
@@ -2138,16 +2282,48 @@ function enrichHomeSnapshotWithEnergy(
       });
 
       if (extra) {
-        snapshot.mirrorHistory = baseMirror.map((pt) => {
+        const sortedTargetZ1Keys = extra.targetZ1 ? Array.from(extra.targetZ1.keys()).sort() : [];
+        const sortedTargetZ2Keys = extra.targetZ2 ? Array.from(extra.targetZ2.keys()).sort() : [];
+        const sortedTargetTankKeys = extra.targetTank ? Array.from(extra.targetTank.keys()).sort() : [];
+
+        const lookupCarriedTarget = (
+          map: Map<string, number> | undefined,
+          sortedKeys: string[],
+          key: string,
+          fallback: number
+        ): number => {
+          if (!map || sortedKeys.length === 0) return fallback;
+          const exact = map.get(key);
+          if (exact !== undefined) return exact;
+          let carried: number | undefined;
+          for (const k of sortedKeys) {
+            if (k <= key) carried = map.get(k);
+            else break;
+          }
+          if (carried !== undefined) return carried;
+          return map.get(sortedKeys[0]) ?? fallback;
+        };
+
+        snapshot.mirrorHistory = baseMirror.map((pt, idx) => {
           const parisParts = getParisDateParts(new Date(pt.timestamp));
           const key = `${parisParts.ymd}T${String(parisParts.hour).padStart(2, '0')}`;
+          const isLast = idx === baseMirror.length - 1;
           return {
             ...pt,
             flowTemp: extra.flow?.get(key) ?? pt.flowTemp,
             returnTemp: extra.ret?.get(key) ?? pt.returnTemp,
             roomTempZ1: extra.roomZ1?.get(key) ?? pt.roomTempZ1,
             roomTempZ2: extra.roomZ2?.get(key) ?? pt.roomTempZ2,
+            targetTempZ1: isLast
+              ? snapshot.zone1!.targetRoomTemp
+              : lookupCarriedTarget(extra.targetZ1, sortedTargetZ1Keys, key, pt.targetTempZ1),
+            targetTempZ2: isLast
+              ? snapshot.zone2!.targetRoomTemp
+              : lookupCarriedTarget(extra.targetZ2, sortedTargetZ2Keys, key, pt.targetTempZ2),
             tankTemp: extra.tank?.get(key) ?? pt.tankTemp,
+            targetTankTemp: isLast
+              ? snapshot.dhw!.targetTankTemp
+              : lookupCarriedTarget(extra.targetTank, sortedTargetTankKeys, key, pt.targetTankTemp),
           };
         });
       } else {
@@ -2967,9 +3143,28 @@ function parseHomeUnitToSnapshot(
   const powerRaw = getHomeSetting(unit, 'Power');
   const power = powerRaw ? powerRaw.toLowerCase() !== 'false' : true;
   const inStandby = (getHomeSetting(unit, 'InStandbyMode') ?? '').toLowerCase() === 'true';
-  const setTempZ1 = safeNumber(getHomeSetting(unit, 'SetTemperatureZone1', 'setTemperatureZone1'), 20);
+  const setTempZ1 = safeNumber(
+    getHomeSetting(
+      unit,
+      'SetTemperatureZone1',
+      'TargetTemperatureZone1',
+      'SetRoomTemperatureZone1',
+      'RoomTemperatureSetpointZone1',
+      'setTemperatureZone1',
+      'targetTemperatureZone1'
+    ),
+    20
+  );
   const roomZ1 = safeNumber(getHomeSetting(unit, 'RoomTemperatureZone1', 'roomTemperatureZone1'), 20);
-  const setTempZ2Raw = getHomeSetting(unit, 'SetTemperatureZone2', 'setTemperatureZone2');
+  const setTempZ2Raw = getHomeSetting(
+    unit,
+    'SetTemperatureZone2',
+    'TargetTemperatureZone2',
+    'SetRoomTemperatureZone2',
+    'RoomTemperatureSetpointZone2',
+    'setTemperatureZone2',
+    'targetTemperatureZone2'
+  );
   const roomZ2Raw = getHomeSetting(unit, 'RoomTemperatureZone2', 'roomTemperatureZone2');
   const hasZone2Setting = (getHomeSetting(unit, 'HasZone2') ?? '').toLowerCase();
   const hasZone2 =
@@ -2978,9 +3173,12 @@ function parseHomeUnitToSnapshot(
     hasZone2Setting === 'true' ||
     setTempZ2Raw !== undefined ||
     roomZ2Raw !== undefined;
-  const setTempZ2 = safeNumber(setTempZ2Raw, 20);
-  const roomZ2 = safeNumber(roomZ2Raw, 20);
-  const setTank = safeNumber(getHomeSetting(unit, 'SetTankWaterTemperature', 'setTankWaterTemperature'), 50);
+  const setTempZ2 = safeNumber(setTempZ2Raw, 21);
+  const roomZ2 = safeNumber(roomZ2Raw, 21);
+  const setTank = safeNumber(
+    getHomeSetting(unit, 'SetTankWaterTemperature', 'TargetTankWaterTemperature', 'setTankWaterTemperature'),
+    52
+  );
   const tankTemp = safeNumber(getHomeSetting(unit, 'TankWaterTemperature', 'tankWaterTemperature'), 48);
   const forcedDhw = (getHomeSetting(unit, 'ForcedHotWaterMode', 'forcedHotWaterMode') ?? '').toLowerCase() === 'true';
   const holiday = (getHomeSetting(unit, 'HolidayMode', 'holidayMode') ?? '').toLowerCase() === 'true';
@@ -3212,7 +3410,7 @@ function parseClassicAtwToSnapshot(deviceWrapper: Record<string, unknown>): Part
   const power = safeBoolean(d.Power, true);
   const holiday = safeBoolean(d.HolidayMode, false);
   const roomZ1 = safeNumber(d.RoomTemperatureZone1, 20.5);
-  const setZ1 = safeNumber(d.SetTemperatureZone1, 21.0);
+  const setZ1 = safeNumber(d.SetTemperatureZone1, 20.0);
   const flowTemp = safeNumber(d.FlowTemperature, 35.0);
   const returnTemp = safeNumber(d.ReturnTemperature, 30.2);
   const outdoorTemp = safeNumber(d.OutdoorTemperature, 4.5);

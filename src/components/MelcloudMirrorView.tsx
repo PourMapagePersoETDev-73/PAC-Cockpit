@@ -841,6 +841,15 @@ function ComfortChartPanel({
   const buildPath = (fn: (pt: MirrorHistoryPoint) => number) =>
     series.map((p, i) => `${i === 0 ? 'M' : 'L'} ${getX(i).toFixed(1)} ${getY(fn(p)).toFixed(1)}`).join(' ');
 
+  const buildStepPath = (fn: (pt: MirrorHistoryPoint) => number) =>
+    series
+      .map((p, i) => {
+        const x = getX(i).toFixed(1);
+        const y = getY(fn(p)).toFixed(1);
+        return i === 0 ? `M ${x} ${y}` : `H ${x} V ${y}`;
+      })
+      .join(' ');
+
   const activeIdx = hoverIdx !== null ? hoverIdx : series.length - 1;
   const activePt = series[activeIdx];
 
@@ -1003,7 +1012,7 @@ function ComfortChartPanel({
         )}
         {effectiveVisible.z1Target && (
           <path
-            d={buildPath((p) => p.targetTempZ1)}
+            d={buildStepPath((p) => p.targetTempZ1)}
             fill="none"
             stroke="#16A34A"
             strokeWidth="1.8"
@@ -1012,7 +1021,7 @@ function ComfortChartPanel({
         )}
         {effectiveVisible.z2Target && (
           <path
-            d={buildPath((p) => p.targetTempZ2)}
+            d={buildStepPath((p) => p.targetTempZ2)}
             fill="none"
             stroke="#6366F1"
             strokeWidth="1.8"

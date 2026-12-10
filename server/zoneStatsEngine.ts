@@ -29,6 +29,9 @@ export interface InternalTimelinePoint {
   tank?: number;
   roomZ1?: number;
   roomZ2?: number;
+  targetZ1?: number;
+  targetZ2?: number;
+  targetTank?: number;
 }
 
 export interface LiveZoneSample {
@@ -158,6 +161,9 @@ export function mergeInternalSeriesIntoCache(
     tank?: Array<{ x: string; y: number }>;
     roomZ1?: Array<{ x: string; y: number }>;
     roomZ2?: Array<{ x: string; y: number }>;
+    targetZ1?: Array<{ x: string; y: number }>;
+    targetZ2?: Array<{ x: string; y: number }>;
+    targetTank?: Array<{ x: string; y: number }>;
   },
   retentionHours = 72
 ): InternalTimelinePoint[] {
@@ -168,7 +174,19 @@ export function mergeInternalSeriesIntoCache(
 
   const upsert = (
     pts: Array<{ x: string; y: number }> | undefined,
-    field: 'flow' | 'ret' | 'flowZ1' | 'retZ1' | 'flowZ2' | 'retZ2' | 'tank' | 'roomZ1' | 'roomZ2'
+    field:
+      | 'flow'
+      | 'ret'
+      | 'flowZ1'
+      | 'retZ1'
+      | 'flowZ2'
+      | 'retZ2'
+      | 'tank'
+      | 'roomZ1'
+      | 'roomZ2'
+      | 'targetZ1'
+      | 'targetZ2'
+      | 'targetTank'
   ) => {
     if (!pts) return;
     for (const p of pts) {
@@ -195,6 +213,9 @@ export function mergeInternalSeriesIntoCache(
   upsert(series.tank, 'tank');
   upsert(series.roomZ1, 'roomZ1');
   upsert(series.roomZ2, 'roomZ2');
+  upsert(series.targetZ1, 'targetZ1');
+  upsert(series.targetZ2, 'targetZ2');
+  upsert(series.targetTank, 'targetTank');
 
   const all = Array.from(byKey.values()).sort((a, b) => a.tsKey.localeCompare(b.tsKey));
   if (all.length === 0) return [];
@@ -675,9 +696,15 @@ export function buildMelcloudZoneStats(params: {
 
   if (points.length >= 2) {
     const dhwMask = detectDhwEpisodeMask(points, params.targetTank);
+    let activeTargetZ1 =
+      points.find((p) => typeof p.targetZ1 === 'number')?.targetZ1 ?? params.targetZ1;
+    let activeTargetZ2 =
+      points.find((p) => typeof p.targetZ2 === 'number')?.targetZ2 ?? params.targetZ2;
 
     for (let i = 0; i < points.length; i++) {
       const pt = points[i];
+      if (typeof pt.targetZ1 === 'number') activeTargetZ1 = pt.targetZ1;
+      if (typeof pt.targetZ2 === 'number') activeTargetZ2 = pt.targetZ2;
       const prevPt = i > 0 ? points[i - 1] : undefined;
       let dtMin = prevPt ? Math.round((pt.ms - prevPt.ms) / 60_000) : 1;
       if (!Number.isFinite(dtMin) || dtMin <= 0) dtMin = 1;
@@ -757,9 +784,9 @@ export function buildMelcloudZoneStats(params: {
           const dissoc = dissociateZones({
             operationMode: params.hasZone2 ? 'heating_both' : 'heating_z1',
             roomZ1: pt.roomZ1 ?? params.roomZ1Fallback,
-            targetZ1: params.targetZ1,
+            targetZ1: activeTargetZ1,
             roomZ2: pt.roomZ2 ?? params.roomZ2Fallback,
-            targetZ2: params.targetZ2,
+            targetZ2: activeTargetZ2,
             hasZone2: params.hasZone2,
             controlModeZ1: params.controlModeZ1,
             controlModeZ2: params.controlModeZ2,

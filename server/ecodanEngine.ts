@@ -108,6 +108,7 @@ function getParisCalendarParts(date: Date = new Date()): {
   month: number;
   day: number;
   hour: number;
+  minute: number;
   ymd: string;
 } {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -116,6 +117,7 @@ function getParisCalendarParts(date: Date = new Date()): {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
+    minute: '2-digit',
     hour12: false,
   }).formatToParts(date);
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '00';
@@ -123,12 +125,32 @@ function getParisCalendarParts(date: Date = new Date()): {
   const month = Number(get('month'));
   const day = Number(get('day'));
   const hour = Number(get('hour')) % 24;
+  const minute = Number(get('minute')) % 60;
   return {
     year,
     month,
     day,
     hour,
+    minute,
     ymd: `${get('year')}-${get('month')}-${get('day')}`,
+  };
+}
+
+export function getScheduledTargetsAtParisTime(date: Date = new Date()): {
+  z1Target: number;
+  z2Target: number;
+  z1IsDay: boolean;
+  z2IsDay: boolean;
+} {
+  const { hour, minute } = getParisCalendarParts(date);
+  const mins = hour * 60 + minute;
+  const z1IsDay = mins >= 6 * 60 + 30 && mins < 22 * 60;
+  const z2IsDay = mins >= 7 * 60 + 30 && mins < 22 * 60;
+  return {
+    z1Target: z1IsDay ? 20.0 : 18.5,
+    z2Target: z2IsDay ? 22.0 : 21.0,
+    z1IsDay,
+    z2IsDay,
   };
 }
 
@@ -282,7 +304,11 @@ export function buildMirrorHistoryFromHourly(
     const out = pt.avgOutdoorTemp ?? opts.outdoorFallback;
     const isLast = idx === sourceHours.length - 1;
     const totalElec = pt.elecPeakKwh + pt.elecOffPeakKwh;
-    const hourNum = Number.parseInt(pt.label, 10);
+    const hourNum = Number.isFinite(Number.parseInt(pt.label, 10))
+      ? Number.parseInt(pt.label, 10) % 24
+      : idx % 24;
+    const schedTargetZ1 = hourNum >= 7 && hourNum < 22 ? 20.0 : 18.5;
+    const schedTargetZ2 = hourNum >= 8 && hourNum < 22 ? 22.0 : 21.0;
     const isDhwHour = isLast
       ? opts.opMode === 'dhw'
       : totalElec > 0.3 && (hourNum === 3 || hourNum === 4);
@@ -300,10 +326,10 @@ export function buildMirrorHistoryFromHourly(
     return {
       timestamp: pt.dateIso,
       label: pt.label,
-      roomTempZ1: isLast ? opts.roomZ1 : round1(opts.roomZ1 + wave * 0.6),
-      targetTempZ1: opts.targetZ1,
-      roomTempZ2: isLast ? opts.roomZ2 : round1(opts.roomZ2 - wave * 0.5),
-      targetTempZ2: opts.targetZ2,
+      roomTempZ1: isLast ? opts.roomZ1 : round1(schedTargetZ1 - 0.2 + wave * 0.6),
+      targetTempZ1: isLast ? opts.targetZ1 : schedTargetZ1,
+      roomTempZ2: isLast ? opts.roomZ2 : round1(schedTargetZ2 - 0.2 - wave * 0.5),
+      targetTempZ2: isLast ? opts.targetZ2 : schedTargetZ2,
       tankTemp: isLast ? opts.tankTemp : round1(opts.tankTemp - (isDhwHour ? 2.5 : 0.3 * Math.cos(idx * 0.3))),
       targetTankTemp: opts.targetTank,
       flowTemp: flow,
@@ -1078,39 +1104,45 @@ export function createInitialEcodanState(): EcodanState {
       waterPressureBar: 1.7,
       circulatorActive: true,
     },
-    zone1: {
-      id: 1,
-      name: 'Zone 1 · Maison (16 radiateurs)',
-      enabled: true,
-      emitterType: 'radiateurs',
-      roomTemp: 20.8,
-      targetRoomTemp: 21.0,
-      flowTemp: targetFlow1,
-      targetFlowTemp: targetFlow1,
-      returnTemp: round1(targetFlow1 - 4.6),
-      controlMode: 'compensation_curve',
-      curve: zone1Curve,
-      activeHeating: true,
-      heatingReason: 'Demande active (-0.2 °C)',
-    },
-    zone2: {
-      id: 2,
-      name: 'Zone 2 · Salon Suz (1 radiateur)',
-      enabled: true,
-      emitterType: 'radiateurs',
-      roomTemp: 19.3,
-      targetRoomTemp: 19.5,
-      flowTemp: 41.2,
-      targetFlowTemp: interpolateCurve(zone2Curve, outdoorTemp),
-      returnTemp: 35.8,
-      controlMode: 'compensation_curve',
-      curve: zone2Curve,
-      activeHeating: true,
-      heatingReason: 'Demande active (-0.2 °C)',
-    },
+    zone1: (() => {
+      const sched = getScheduledTargetsAtParisTime();
+      return {
+        id: 1,
+        name: 'Zone 1 · Maison (16 radiateurs)',
+        enabled: true,
+        emitterType: 'radiateurs',
+        roomTemp: round1(sched.z1Target - 0.2),
+        targetRoomTemp: sched.z1Target,
+        flowTemp: targetFlow1,
+        targetFlowTemp: targetFlow1,
+        returnTemp: round1(targetFlow1 - 4.6),
+        controlMode: 'compensation_curve',
+        curve: zone1Curve,
+        activeHeating: true,
+        heatingReason: 'Demande active (-0.2 °C)',
+      };
+    })(),
+    zone2: (() => {
+      const sched = getScheduledTargetsAtParisTime();
+      return {
+        id: 2,
+        name: 'Zone 2 · Salon Suz (1 radiateur)',
+        enabled: true,
+        emitterType: 'radiateurs',
+        roomTemp: round1(sched.z2Target - 0.2),
+        targetRoomTemp: sched.z2Target,
+        flowTemp: 41.2,
+        targetFlowTemp: interpolateCurve(zone2Curve, outdoorTemp),
+        returnTemp: 35.8,
+        controlMode: 'compensation_curve',
+        curve: zone2Curve,
+        activeHeating: true,
+        heatingReason: 'Demande active (-0.2 °C)',
+      };
+    })(),
     dhw: {
       tankTemp: 48.6,
-      targetTankTemp: 50.0,
+      targetTankTemp: 52.0,
       mode: 'normal',
       forcedBoost: false,
       tankVolumeLiters: 300,
@@ -1139,19 +1171,22 @@ export function createInitialEcodanState(): EcodanState {
         message: 'Aucun défaut FTC ni anomalie de communication détectée.',
       },
     ] satisfies MelcloudErrorEntry[],
-    mirrorHistory: buildMirrorHistoryFromHourly(hourlyHistory, {
-      roomZ1: 20.8,
-      targetZ1: 21.0,
-      roomZ2: 19.3,
-      targetZ2: 19.5,
-      tankTemp: 48.6,
-      targetTank: 50.0,
-      curveZ1: zone1Curve,
-      outdoorFallback: outdoorTemp,
-      activeZ1: true,
-      activeZ2: true,
-      opMode: 'heating_both',
-    }),
+    mirrorHistory: (() => {
+      const sched = getScheduledTargetsAtParisTime();
+      return buildMirrorHistoryFromHourly(hourlyHistory, {
+        roomZ1: round1(sched.z1Target - 0.2),
+        targetZ1: sched.z1Target,
+        roomZ2: round1(sched.z2Target - 0.2),
+        targetZ2: sched.z2Target,
+        tankTemp: 48.6,
+        targetTank: 52.0,
+        curveZ1: zone1Curve,
+        outdoorFallback: outdoorTemp,
+        activeZ1: true,
+        activeZ2: true,
+        opMode: 'heating_both',
+      });
+    })(),
   };
 }
 

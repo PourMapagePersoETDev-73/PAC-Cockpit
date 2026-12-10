@@ -357,6 +357,7 @@ export interface SetpointProfile {
   z2DayTemp: number;
   z2NightTemp: number;
   dayStartHour: number;
+  z2DayStartHour?: number;
   nightStartHour: number;
 }
 
