@@ -1534,17 +1534,54 @@ async function fetchHomeInternalAndComfortReports(
   return extra;
 }
 
+function parisYmdHourMinToUtcIso(ymd: string, hour: number, minute = 0): string {
+  const baseMs = Date.parse(parisYmdHourToIso(ymd, hour));
+  return formatMelcloudUtcReportIso(new Date(baseMs + minute * 60_000));
+}
+
+function countSliceHydraulicPoints(sp: ExtraReportMaps['seriesPoints'] | undefined): number {
+  if (!sp) return 0;
+  return (
+    (sp.flow?.length ?? 0) +
+    (sp.flowZ1?.length ?? 0) +
+    (sp.flowZ2?.length ?? 0) +
+    (sp.tank?.length ?? 0)
+  );
+}
+
 async function fetchHomeInternalSliceSeries(
   contextUrl: string,
   unitId: string,
   headers: Record<string, string>,
-  fromParisIso: string,
-  toParisIso: string
+  ymd: string,
+  startHour: number,
+  endHour: number,
+  endMin = 0
 ): Promise<ExtraReportMaps['seriesPoints'] | null> {
-  const query = `unitId=${encodeURIComponent(
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const fromParis = `${ymd}T${pad(startHour)}:00:00.0000000`;
+  const toParis = `${ymd}T${pad(endHour)}:${pad(endMin)}:00.0000000`;
+  const fromUtc = parisYmdHourMinToUtcIso(ymd, startHour, 0);
+  const toUtc = parisYmdHourMinToUtcIso(ymd, endHour, endMin);
+  const isMobileBff = new URL(contextUrl).hostname.toLowerCase().startsWith('mobile.bff.');
+
+  const parisQuery = `unitId=${encodeURIComponent(
     unitId
-  )}&period=Hourly&from=${encodeURIComponent(fromParisIso)}&to=${encodeURIComponent(toParisIso)}`;
-  const urls = buildReportCandidateUrls(contextUrl, 'internaltemperatures', query);
+  )}&period=Hourly&from=${encodeURIComponent(fromParis)}&to=${encodeURIComponent(toParis)}`;
+  const utcQuery = `unitId=${encodeURIComponent(
+    unitId
+  )}&period=Hourly&from=${encodeURIComponent(fromUtc)}&to=${encodeURIComponent(toUtc)}`;
+
+  const urls = isMobileBff
+    ? [
+        ...buildReportCandidateUrls(contextUrl, 'internaltemperatures', utcQuery),
+        ...buildReportCandidateUrls(contextUrl, 'internaltemperatures', parisQuery),
+      ]
+    : [
+        ...buildReportCandidateUrls(contextUrl, 'internaltemperatures', parisQuery),
+        ...buildReportCandidateUrls(contextUrl, 'internaltemperatures', utcQuery),
+      ];
+
   for (const url of urls) {
     try {
       const { data } = await fetchHomeJson<CombinedReportBlock | CombinedReportBlock[]>(
@@ -1555,7 +1592,7 @@ async function fetchHomeInternalSliceSeries(
       if (data) {
         const blocks = Array.isArray(data) ? data : [data];
         const parsed = parseInternalTemperaturesBlocks(blocks);
-        if (parsed.seriesPoints && (parsed.hasRealInternal || parsed.latestTank !== undefined)) {
+        if (parsed.seriesPoints && countSliceHydraulicPoints(parsed.seriesPoints) >= 3) {
           return parsed.seriesPoints;
         }
       }
@@ -1585,56 +1622,76 @@ async function backfillCalendarDayInternalPoints(
     }
   }
 
-  const slicesToFetch: Array<{ key: string; from: string; to: string }> = [
-    {
-      key: `${yesterdayYmd}|00`,
-      from: `${yesterdayYmd}T00:00:00.0000000`,
-      to: `${yesterdayYmd}T08:00:00.0000000`,
-    },
-    {
-      key: `${yesterdayYmd}|08`,
-      from: `${yesterdayYmd}T08:00:00.0000000`,
-      to: `${yesterdayYmd}T16:00:00.0000000`,
-    },
-    {
-      key: `${yesterdayYmd}|16`,
-      from: `${yesterdayYmd}T16:00:00.0000000`,
-      to: `${todayYmd}T00:00:00.0000000`,
-    },
+  // Strictly same-day 6-hour slices avoid MELCloud midnight-crossing truncation or 8h limits
+  const slicesToFetch: Array<{
+    key: string;
+    ymd: string;
+    startHour: number;
+    endHour: number;
+    endMin: number;
+  }> = [
+    { key: `${yesterdayYmd}|00-06`, ymd: yesterdayYmd, startHour: 0, endHour: 6, endMin: 0 },
+    { key: `${yesterdayYmd}|06-12`, ymd: yesterdayYmd, startHour: 6, endHour: 12, endMin: 0 },
+    { key: `${yesterdayYmd}|12-18`, ymd: yesterdayYmd, startHour: 12, endHour: 18, endMin: 0 },
+    { key: `${yesterdayYmd}|18-23`, ymd: yesterdayYmd, startHour: 18, endHour: 23, endMin: 59 },
   ];
 
-  if (parisNow.hour >= 8) {
+  if (parisNow.hour >= 6) {
     slicesToFetch.push({
-      key: `${todayYmd}|00`,
-      from: `${todayYmd}T00:00:00.0000000`,
-      to: `${todayYmd}T08:00:00.0000000`,
+      key: `${todayYmd}|00-06`,
+      ymd: todayYmd,
+      startHour: 0,
+      endHour: 6,
+      endMin: 0,
     });
   }
-  if (parisNow.hour >= 16) {
+  if (parisNow.hour >= 12) {
     slicesToFetch.push({
-      key: `${todayYmd}|08`,
-      from: `${todayYmd}T08:00:00.0000000`,
-      to: `${todayYmd}T16:00:00.0000000`,
+      key: `${todayYmd}|06-12`,
+      ymd: todayYmd,
+      startHour: 6,
+      endHour: 12,
+      endMin: 0,
+    });
+  }
+  if (parisNow.hour >= 18) {
+    slicesToFetch.push({
+      key: `${todayYmd}|12-18`,
+      ymd: todayYmd,
+      startHour: 12,
+      endHour: 18,
+      endMin: 0,
     });
   }
 
   const pending = slicesToFetch.filter((s) => !cache[s.key]);
   if (pending.length === 0) return;
 
-  const results = await Promise.all(
-    pending.map(async (s) => ({
-      key: s.key,
-      series: await fetchHomeInternalSliceSeries(contextUrl, auth.deviceId, headers, s.from, s.to),
-    }))
-  );
-
-  for (const res of results) {
-    if (res.series) {
-      auth.internalPointHistory = mergeInternalSeriesIntoCache(
-        auth.internalPointHistory,
-        res.series
-      );
-      cache[res.key] = true;
+  // Bounded concurrency (2) avoids MELCloud Home throttling when combined-energy runs concurrently
+  for (let i = 0; i < pending.length; i += 2) {
+    const chunk = pending.slice(i, i + 2);
+    const results = await Promise.all(
+      chunk.map(async (s) => ({
+        key: s.key,
+        series: await fetchHomeInternalSliceSeries(
+          contextUrl,
+          auth.deviceId,
+          headers,
+          s.ymd,
+          s.startHour,
+          s.endHour,
+          s.endMin
+        ),
+      }))
+    );
+    for (const res of results) {
+      if (res.series && countSliceHydraulicPoints(res.series) >= 3) {
+        auth.internalPointHistory = mergeInternalSeriesIntoCache(
+          auth.internalPointHistory,
+          res.series
+        );
+        cache[res.key] = true;
+      }
     }
   }
 }
@@ -2421,13 +2478,17 @@ export async function fetchMelcloudDayArchive(
     };
   }
 
-  // Fast path if yesterday was already backfilled during sync
+  // Fast path only if yesterday has full 4-quarter hydraulic coverage
   if (ymd === yesterdayYmd) {
     const yestPoints = (auth.internalPointHistory ?? []).filter((p) =>
       p.tsKey.startsWith(yesterdayYmd)
     );
+    const hasQ1 = yestPoints.some((p) => p.hourNum < 6 && p.flow !== undefined);
+    const hasQ2 = yestPoints.some((p) => p.hourNum >= 6 && p.hourNum < 12 && p.flow !== undefined);
+    const hasQ3 = yestPoints.some((p) => p.hourNum >= 12 && p.hourNum < 18 && p.flow !== undefined);
+    const hasQ4 = yestPoints.some((p) => p.hourNum >= 18 && p.flow !== undefined);
     const yestHourly = state.yesterdayHourlyHistory ?? [];
-    if (yestPoints.length >= 60 && yestHourly.length > 0 && state.yesterdayZoneStats) {
+    if (hasQ1 && hasQ2 && hasQ3 && hasQ4 && yestHourly.length > 0 && state.yesterdayZoneStats) {
       cache[ymd] = { hourlyHistory: yestHourly, points: yestPoints };
       return {
         dayYmd: ymd,
@@ -2442,7 +2503,7 @@ export async function fetchMelcloudDayArchive(
   const contextUrl = auth.homeBaseUrl ?? MELCLOUD_HOME_CANDIDATE_URLS[0];
   const nextYmd = shiftYmd(ymd, 1);
 
-  const [dayBlock, slice00, slice08, slice16, comfortSeries] = await Promise.all([
+  const [dayBlock, comfortSeries] = await Promise.all([
     fetchCombinedReport(
       contextUrl,
       auth.deviceId,
@@ -2451,41 +2512,29 @@ export async function fetchMelcloudDayArchive(
       `${ymd}T00:00:00.0000000`,
       `${nextYmd}T00:00:00.0000000`
     ),
-    fetchHomeInternalSliceSeries(
-      contextUrl,
-      auth.deviceId,
-      headers,
-      `${ymd}T00:00:00.0000000`,
-      `${ymd}T08:00:00.0000000`
-    ),
-    fetchHomeInternalSliceSeries(
-      contextUrl,
-      auth.deviceId,
-      headers,
-      `${ymd}T08:00:00.0000000`,
-      `${ymd}T16:00:00.0000000`
-    ),
-    fetchHomeInternalSliceSeries(
-      contextUrl,
-      auth.deviceId,
-      headers,
-      `${ymd}T16:00:00.0000000`,
-      `${nextYmd}T00:00:00.0000000`
-    ),
     fetchHomeComfortSliceSeries(
       contextUrl,
       auth.deviceId,
       headers,
       `${ymd}T00:00:00.0000000`,
-      `${nextYmd}T00:00:00.0000000`
+      `${ymd}T23:59:00.0000000`
     ),
+  ]);
+
+  const [slice00, slice06] = await Promise.all([
+    fetchHomeInternalSliceSeries(contextUrl, auth.deviceId, headers, ymd, 0, 6, 0),
+    fetchHomeInternalSliceSeries(contextUrl, auth.deviceId, headers, ymd, 6, 12, 0),
+  ]);
+  const [slice12, slice18] = await Promise.all([
+    fetchHomeInternalSliceSeries(contextUrl, auth.deviceId, headers, ymd, 12, 18, 0),
+    fetchHomeInternalSliceSeries(contextUrl, auth.deviceId, headers, ymd, 18, 23, 59),
   ]);
 
   const dayOut = extractDatasetMap(dayBlock, 'outside_temperature', 13);
   const rawSlots = buildDaySlotsFromBlock(dayBlock, ymd, dayOut.map, state.tariff) ?? [];
 
   let dayPoints: InternalTimelinePoint[] = [];
-  for (const s of [slice00, slice08, slice16, comfortSeries]) {
+  for (const s of [slice00, slice06, slice12, slice18, comfortSeries]) {
     if (s) {
       dayPoints = mergeInternalSeriesIntoCache(dayPoints, s, 96);
     }
@@ -3300,6 +3349,7 @@ export async function refreshMelcloudState(
         } catch {
           // Keep cached extraReportMaps on transient error
         }
+        await backfillCalendarDayInternalPoints(auth, contextUrl, headers);
       }
       if (auth.lastEnergyData) {
         enrichHomeSnapshotWithEnergy(snapshot, auth.lastEnergyData, found.unit);

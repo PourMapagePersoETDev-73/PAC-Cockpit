@@ -350,3 +350,45 @@ export interface ControlCommandPayload {
   };
   outdoorTempOverride?: number;
 }
+
+export interface SetpointProfile {
+  z1DayTemp: number;
+  z1NightTemp: number;
+  z2DayTemp: number;
+  z2NightTemp: number;
+  dayStartHour: number;
+  nightStartHour: number;
+}
+
+export interface VirtualScenarioHourlyPoint {
+  hour: number;
+  label: string;
+  baselineElecKwh: number;
+  scenarioElecKwh: number;
+  baselineCostEur: number;
+  scenarioCostEur: number;
+}
+
+export interface VirtualScenarioResult {
+  id: string;
+  name: string;
+  description: string;
+  profile: SetpointProfile;
+  dailyElecKwh: number;
+  dailyThermalKwh: number;
+  dailyCostEur: number;
+  avgCop: number;
+  deltaElecKwh: number;
+  deltaCostEur: number;
+  deltaPct: number;
+  monthlyCostEur: number;
+  heatingSeasonSavingsEur: number;
+  z1SoloPct: number;
+  z2SoloPct: number;
+  bothPct: number;
+  dhwPct: number;
+  estimatedShortCyclesReductionPct: number;
+  hourlyComparison: VirtualScenarioHourlyPoint[];
+  advice: string;
+}
+

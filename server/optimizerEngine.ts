@@ -1,0 +1,839 @@
+import type {
+  DayZoneArchive,
+  EcodanState,
+  EnergyHistoryPoint,
+  SetpointProfile,
+  TariffConfig,
+  VirtualScenarioHourlyPoint,
+  VirtualScenarioResult,
+  ZoneStatRegime,
+  ZoneStatsSnapshot,
+} from '../src/shared/types.ts';
+import { computeCurrentPrice } from './ecodanEngine.ts';
+
+export type OptimizerBaseMode = 'today' | 'yesterday' | 'week_avg';
+
+export interface ConsolidatedRegimeBreakdown {
+  z1ElecKwh: number;
+  z1Min: number;
+  z1CostEur: number;
+  z2ElecKwh: number;
+  z2Min: number;
+  z2CostEur: number;
+  bothElecKwh: number;
+  bothMin: number;
+  bothCostEur: number;
+  dhwElecKwh: number;
+  dhwMin: number;
+  dhwCostEur: number;
+  idleMin: number;
+  totalElecKwh: number;
+  totalThermalKwh: number;
+  totalCostEur: number;
+  avgCop: number;
+  outdoorAvg: number | null;
+  observedHours: number;
+}
+
+export interface OptimizerCalibration {
+  baseMode: OptimizerBaseMode;
+  baseLabel: string;
+  calibrationDays: number;
+  calibrationHours: number;
+  sourceLabel: string;
+  outdoorAvg: number;
+  measuredCop: number;
+  z1WeightShare: number;
+  z2WeightShare: number;
+  z2SoloShare: number;
+  dhwShare: number;
+  morningSurgeFactor: number;
+  hourlyObservedElec: number[];
+  hourlyOutdoorTemp: number[];
+  hourlyDhwElec: number[];
+  hourlyZ1Share: number[];
+  hourlyZ2Share: number[];
+  hourlyBothShare: number[];
+}
+
+export interface AnticipationInsight {
+  id: string;
+  category: 'z2_solo' | 'night_setback' | 'tariff_hc' | 'ecs_timing';
+  title: string;
+  summary: string;
+  impactLabel: string;
+  tone: 'positive' | 'warning' | 'neutral';
+}
+
+export const DEFAULT_BASELINE_PROFILE: SetpointProfile = {
+  z1DayTemp: 20.0,
+  z1NightTemp: 18.5,
+  z2DayTemp: 22.0,
+  z2NightTemp: 21.0,
+  dayStartHour: 6,
+  nightStartHour: 22,
+};
+
+export const DEFAULT_CUSTOM_PROFILE: SetpointProfile = {
+  z1DayTemp: 20.0,
+  z1NightTemp: 19.0,
+  z2DayTemp: 21.0,
+  z2NightTemp: 20.5,
+  dayStartHour: 6,
+  nightStartHour: 22,
+};
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function round1(v: number): number {
+  return Math.round(v * 10) / 10;
+}
+
+function round2(v: number): number {
+  return Math.round(v * 100) / 100;
+}
+
+function isDayHour(hour: number, profile: SetpointProfile): boolean {
+  const start = ((profile.dayStartHour % 24) + 24) % 24;
+  const end = ((profile.nightStartHour % 24) + 24) % 24;
+  if (start < end) {
+    return hour >= start && hour < end;
+  }
+  return hour >= start || hour < end;
+}
+
+function isRecoveryHour(hour: number, profile: SetpointProfile): boolean {
+  const start = ((profile.dayStartHour % 24) + 24) % 24;
+  const diff = (hour - start + 24) % 24;
+  return diff >= 0 && diff < 3;
+}
+
+function getRegimeEntry(snap: ZoneStatsSnapshot | null | undefined, reg: ZoneStatRegime) {
+  return snap?.regimes.find((r) => r.regime === reg);
+}
+
+/**
+ * Summarize Zone 1 solo, Zone 2 solo, Zones 1+2, and ECS cleanly from a ZoneStatsSnapshot
+ * or averaged over a multi-day archive list.
+ */
+export function summarizeConsolidatedRegimes(
+  snapshots: Array<ZoneStatsSnapshot | null | undefined>
+): ConsolidatedRegimeBreakdown | null {
+  const valid = snapshots.filter((s): s is ZoneStatsSnapshot => Boolean(s));
+  if (valid.length === 0) return null;
+
+  const n = valid.length;
+  let z1Elec = 0;
+  let z1Min = 0;
+  let z1Cost = 0;
+  let z2Elec = 0;
+  let z2Min = 0;
+  let z2Cost = 0;
+  let bothElec = 0;
+  let bothMin = 0;
+  let bothCost = 0;
+  let dhwElec = 0;
+  let dhwMin = 0;
+  let dhwCost = 0;
+  let idleMin = 0;
+  let totalElec = 0;
+  let totalTherm = 0;
+  let totalCost = 0;
+  let outSum = 0;
+  let outCnt = 0;
+  let obsMin = 0;
+
+  for (const snap of valid) {
+    const rZ1 = getRegimeEntry(snap, 'heating_z1');
+    const rZ2 = getRegimeEntry(snap, 'heating_z2');
+    const rBoth = getRegimeEntry(snap, 'heating_both');
+    const rDhw = getRegimeEntry(snap, 'dhw');
+    const rIdle = getRegimeEntry(snap, 'idle');
+
+    z1Elec += rZ1?.elecKwh ?? 0;
+    z1Min += rZ1?.minutes ?? 0;
+    z1Cost += rZ1?.costEur ?? 0;
+
+    z2Elec += rZ2?.elecKwh ?? 0;
+    z2Min += rZ2?.minutes ?? 0;
+    z2Cost += rZ2?.costEur ?? 0;
+
+    bothElec += rBoth?.elecKwh ?? 0;
+    bothMin += rBoth?.minutes ?? 0;
+    bothCost += rBoth?.costEur ?? 0;
+
+    dhwElec += rDhw?.elecKwh ?? 0;
+    dhwMin += rDhw?.minutes ?? 0;
+    dhwCost += rDhw?.costEur ?? 0;
+
+    idleMin += rIdle?.minutes ?? 0;
+    totalElec += snap.totalElecKwh;
+    totalTherm += snap.totalThermalKwh;
+    totalCost += snap.totalCostEur;
+    obsMin += snap.observedMinutes;
+
+    if (typeof snap.outdoorAvg === 'number' && Number.isFinite(snap.outdoorAvg)) {
+      outSum += snap.outdoorAvg;
+      outCnt += 1;
+    }
+  }
+
+  return {
+    z1ElecKwh: round2(z1Elec / n),
+    z1Min: Math.round(z1Min / n),
+    z1CostEur: round2(z1Cost / n),
+    z2ElecKwh: round2(z2Elec / n),
+    z2Min: Math.round(z2Min / n),
+    z2CostEur: round2(z2Cost / n),
+    bothElecKwh: round2(bothElec / n),
+    bothMin: Math.round(bothMin / n),
+    bothCostEur: round2(bothCost / n),
+    dhwElecKwh: round2(dhwElec / n),
+    dhwMin: Math.round(dhwMin / n),
+    dhwCostEur: round2(dhwCost / n),
+    idleMin: Math.round(idleMin / n),
+    totalElecKwh: round2(totalElec / n),
+    totalThermalKwh: round2(totalTherm / n),
+    totalCostEur: round2(totalCost / n),
+    avgCop: totalElec > 0.05 ? round2(totalTherm / totalElec) : 0,
+    outdoorAvg: outCnt > 0 ? round1(outSum / outCnt) : null,
+    observedHours: round1(obsMin / n / 60),
+  };
+}
+
+function buildHourlySlotVectors(
+  hourlyList: EnergyHistoryPoint[][],
+  zoneStatsList: Array<ZoneStatsSnapshot | null | undefined>,
+  fallbackOutTemp: number
+): {
+  hourlyObservedElec: number[];
+  hourlyOutdoorTemp: number[];
+  hourlyDhwElec: number[];
+  hourlyZ1Share: number[];
+  hourlyZ2Share: number[];
+  hourlyBothShare: number[];
+} {
+  const elecSum = new Array<number>(24).fill(0);
+  const elecCnt = new Array<number>(24).fill(0);
+  const outSum = new Array<number>(24).fill(0);
+  const outCnt = new Array<number>(24).fill(0);
+  const dhwSum = new Array<number>(24).fill(0);
+  const z1Sum = new Array<number>(24).fill(0);
+  const z2Sum = new Array<number>(24).fill(0);
+  const bothSum = new Array<number>(24).fill(0);
+  const bdCnt = new Array<number>(24).fill(0);
+
+  for (const hArr of hourlyList) {
+    for (let i = 0; i < hArr.length; i++) {
+      const pt = hArr[i];
+      const h = Number.parseInt(pt.label, 10);
+      const hr = Number.isFinite(h) ? ((h % 24) + 24) % 24 : i % 24;
+      const tot = pt.elecPeakKwh + pt.elecOffPeakKwh;
+      elecSum[hr] += tot;
+      elecCnt[hr] += 1;
+      if (typeof pt.avgOutdoorTemp === 'number' && Number.isFinite(pt.avgOutdoorTemp)) {
+        outSum[hr] += pt.avgOutdoorTemp;
+        outCnt[hr] += 1;
+      }
+    }
+  }
+
+  for (const zs of zoneStatsList) {
+    if (!zs?.hourlyBreakdown) continue;
+    for (const hb of zs.hourlyBreakdown) {
+      const hr = ((hb.hour % 24) + 24) % 24;
+      const tot = Math.max(0.01, hb.z1Kwh + hb.z2Kwh + hb.bothKwh + hb.dhwKwh);
+      if (hb.totalKwh > 0.01) {
+        dhwSum[hr] += hb.dhwKwh / tot;
+        z1Sum[hr] += hb.z1Kwh / tot;
+        z2Sum[hr] += hb.z2Kwh / tot;
+        bothSum[hr] += hb.bothKwh / tot;
+        bdCnt[hr] += 1;
+      }
+    }
+  }
+
+  const hourlyObservedElec = new Array<number>(24).fill(0);
+  const hourlyOutdoorTemp = new Array<number>(24).fill(fallbackOutTemp);
+  const hourlyDhwElec = new Array<number>(24).fill(0);
+  const hourlyZ1Share = new Array<number>(24).fill(0.25);
+  const hourlyZ2Share = new Array<number>(24).fill(0.2);
+  const hourlyBothShare = new Array<number>(24).fill(0.55);
+
+  // Fill average hourly pattern for missing future hours in today mode using past hours
+  const validHours = elecSum.filter((_, idx) => elecCnt[idx] > 0 && elecSum[idx] > 0.01);
+  const avgActiveHourElec =
+    validHours.length > 0 ? validHours.reduce((a, b) => a + b, 0) / validHours.length : 1.1;
+
+  for (let h = 0; h < 24; h++) {
+    const rawElec = elecCnt[h] > 0 ? elecSum[h] / elecCnt[h] : avgActiveHourElec;
+    hourlyObservedElec[h] = round2(rawElec);
+    hourlyOutdoorTemp[h] =
+      outCnt[h] > 0
+        ? round1(outSum[h] / outCnt[h])
+        : round1(fallbackOutTemp + Math.sin(((h - 7) / 24) * Math.PI * 2) * 1.8);
+
+    if (bdCnt[h] > 0) {
+      const dhwS = dhwSum[h] / bdCnt[h];
+      const z1S = z1Sum[h] / bdCnt[h];
+      const z2S = z2Sum[h] / bdCnt[h];
+      const bS = bothSum[h] / bdCnt[h];
+      hourlyDhwElec[h] = round2(rawElec * dhwS);
+      const heatSum = Math.max(0.01, z1S + z2S + bS);
+      hourlyZ1Share[h] = z1S / heatSum;
+      hourlyZ2Share[h] = z2S / heatSum;
+      hourlyBothShare[h] = bS / heatSum;
+    } else {
+      hourlyDhwElec[h] = 0;
+      hourlyZ1Share[h] = 0.25;
+      hourlyZ2Share[h] = 0.22;
+      hourlyBothShare[h] = 0.53;
+    }
+  }
+
+  return {
+    hourlyObservedElec,
+    hourlyOutdoorTemp,
+    hourlyDhwElec,
+    hourlyZ1Share,
+    hourlyZ2Share,
+    hourlyBothShare,
+  };
+}
+
+/**
+ * Calibrate the thermal & hydraulic response model directly from MELCloud telemetry and history.
+ * Continuously refines Z1/Z2 load weights, outdoor temperature curves, COP, and morning reheat surge.
+ */
+export function buildOptimizerCalibration(params: {
+  state: EcodanState;
+  weekHistory?: DayZoneArchive[] | null;
+  baseMode: OptimizerBaseMode;
+}): OptimizerCalibration {
+  const { state, weekHistory, baseMode } = params;
+  const validWeek = (weekHistory ?? []).filter(
+    (d) =>
+      d.zoneStats &&
+      d.zoneStats.totalElecKwh > 0.5 &&
+      d.hourlyHistory.some((h) => h.elecPeakKwh + h.elecOffPeakKwh > 0.05)
+  );
+
+  // Learn long-term parameters across all available real days
+  const calibrationSnapshots =
+    validWeek.length > 0
+      ? validWeek.map((d) => d.zoneStats)
+      : [state.yesterdayZoneStats, state.zoneStats];
+  const longTermSummary = summarizeConsolidatedRegimes(calibrationSnapshots);
+
+  let targetHourlyLists: EnergyHistoryPoint[][] = [];
+  let targetStatsList: Array<ZoneStatsSnapshot | null | undefined> = [];
+  let baseLabel = 'Hier (24h complètes)';
+
+  if (baseMode === 'week_avg' && validWeek.length > 0) {
+    targetHourlyLists = validWeek.map((d) => d.hourlyHistory);
+    targetStatsList = validWeek.map((d) => d.zoneStats);
+    baseLabel = `Moyenne ${validWeek.length} jours réels`;
+  } else if (baseMode === 'today' && state.zoneStats && state.hourlyHistory.length > 0) {
+    // Use completed elapsed hours + Yesterday fill for remaining hours if today is partial
+    const yest = state.yesterdayHourlyHistory ?? [];
+    const mergedToday = state.hourlyHistory.map((h, idx) => {
+      const e = h.elecPeakKwh + h.elecOffPeakKwh;
+      if (e > 0.01) return h;
+      const fallback = yest[idx];
+      return fallback && fallback.elecPeakKwh + fallback.elecOffPeakKwh > 0.01 ? fallback : h;
+    });
+    targetHourlyLists = [mergedToday];
+    targetStatsList = [state.zoneStats ?? state.yesterdayZoneStats];
+    baseLabel = 'Aujourd’hui (complété par tendance Hier)';
+  } else if (state.yesterdayHourlyHistory && state.yesterdayHourlyHistory.length > 0) {
+    targetHourlyLists = [state.yesterdayHourlyHistory];
+    targetStatsList = [state.yesterdayZoneStats ?? state.zoneStats];
+    baseLabel = 'Hier (24h réelles MELCloud)';
+  } else {
+    targetHourlyLists = [state.hourlyHistory];
+    targetStatsList = [state.zoneStats];
+    baseLabel = 'Journée courante';
+  }
+
+  const baseSummary = summarizeConsolidatedRegimes(targetStatsList) ?? longTermSummary;
+  const vectors = buildHourlySlotVectors(
+    targetHourlyLists,
+    targetStatsList,
+    state.telemetry.outdoorTemp
+  );
+
+  const avgOut =
+    vectors.hourlyOutdoorTemp.reduce((a, b) => a + b, 0) / vectors.hourlyOutdoorTemp.length;
+  const measuredCop = clamp(
+    baseSummary?.avgCop && baseSummary.avgCop > 1.2
+      ? baseSummary.avgCop
+      : state.telemetry.seasonalCop || 3.4,
+    1.8,
+    5.2
+  );
+
+  // Measure real Z1 vs Z2 hydraulic balance from active zones
+  const z1ElecRef =
+    (longTermSummary?.z1ElecKwh ?? 5) + (longTermSummary?.bothElecKwh ?? 15) * 0.76;
+  const z2ElecRef =
+    (longTermSummary?.z2ElecKwh ?? 4) + (longTermSummary?.bothElecKwh ?? 15) * 0.24;
+  const totalHeatRef = Math.max(0.5, z1ElecRef + z2ElecRef);
+
+  const z1WeightShare = clamp(z1ElecRef / totalHeatRef, 0.58, 0.85);
+  const z2WeightShare = round2(1 - z1WeightShare);
+
+  const totalDayElec = Math.max(1, baseSummary?.totalElecKwh ?? 25);
+  const z2SoloShare = clamp((longTermSummary?.z2ElecKwh ?? 4) / totalDayElec, 0, 0.45);
+  const dhwShare = clamp((longTermSummary?.dhwElecKwh ?? 2.5) / totalDayElec, 0, 0.4);
+
+  // Measure actual morning recovery surge (06h-09h vs 00h-05h heating load)
+  const nightElec =
+    vectors.hourlyObservedElec.slice(0, 6).reduce((a, b) => a + b, 0) / 6;
+  const morningElec =
+    vectors.hourlyObservedElec.slice(6, 10).reduce((a, b) => a + b, 0) / 4;
+  const morningSurgeFactor =
+    nightElec > 0.15 ? clamp(morningElec / nightElec, 1.0, 2.3) : 1.35;
+
+  const calDays = Math.max(
+    validWeek.length,
+    state.yesterdayZoneStats ? 2 : state.zoneStats ? 1 : 1
+  );
+  const calHours = Math.round(
+    (validWeek.length > 0
+      ? validWeek.reduce((acc, d) => acc + (d.zoneStats?.observedMinutes ?? 0) / 60, 0)
+      : baseSummary?.observedHours ?? 24)
+  );
+
+  const isReal = state.connection.source !== 'simulation';
+  const sourceLabel = isReal
+    ? `Calibré sur ${calDays} jour(s) / ${calHours}h de relevés MELCloud réels`
+    : `Calibré sur ${calDays} jour(s) de simulation locale`;
+
+  return {
+    baseMode,
+    baseLabel,
+    calibrationDays: calDays,
+    calibrationHours: calHours,
+    sourceLabel,
+    outdoorAvg: round1(avgOut),
+    measuredCop: round2(measuredCop),
+    z1WeightShare: round2(z1WeightShare),
+    z2WeightShare,
+    z2SoloShare: round2(z2SoloShare),
+    dhwShare: round2(dhwShare),
+    morningSurgeFactor: round2(morningSurgeFactor),
+    ...vectors,
+  };
+}
+
+/**
+ * Simulate one candidate SetpointProfile relative to the user's calibrated baseline profile.
+ * Models:
+ * 1. Degree-hour conductive thermal load ratio: (T_target - T_ext) / (T_base - T_ext)
+ * 2. Night setback thermal mass carryover + morning reheat recovery & flow-temp COP penalty (~2.4%/°C)
+ * 3. Single-radiator Zone 2 solo inefficiency penalty when Z2 target exceeds Z1 by >= 1.5°C
+ * 4. Exact HP/HC hourly tariff weighting
+ */
+export function simulateVirtualScenario(params: {
+  id: string;
+  name: string;
+  description: string;
+  profile: SetpointProfile;
+  baselineProfile: SetpointProfile;
+  calibration: OptimizerCalibration;
+  tariff: TariffConfig;
+  baselineResult?: VirtualScenarioResult;
+}): VirtualScenarioResult {
+  const { id, name, description, profile, baselineProfile, calibration, tariff, baselineResult } =
+    params;
+
+  const baseZ1Drop = Math.max(0, baselineProfile.z1DayTemp - baselineProfile.z1NightTemp);
+  const candZ1Drop = Math.max(0, profile.z1DayTemp - profile.z1NightTemp);
+  const baseZ2Drop = Math.max(0, baselineProfile.z2DayTemp - baselineProfile.z2NightTemp);
+  const candZ2Drop = Math.max(0, profile.z2DayTemp - profile.z2NightTemp);
+
+  // Differential spread between Z2 and Z1 drives inefficient 1-radiator "Zone 2 seule" operation
+  const baseSpreadDay = Math.max(0, baselineProfile.z2DayTemp - baselineProfile.z1DayTemp);
+  const candSpreadDay = Math.max(0, profile.z2DayTemp - profile.z1DayTemp);
+  const baseSpreadNight = Math.max(0, baselineProfile.z2NightTemp - baselineProfile.z1NightTemp);
+  const candSpreadNight = Math.max(0, profile.z2NightTemp - profile.z1NightTemp);
+
+  let totalElec = 0;
+  let totalTherm = 0;
+  let totalCost = 0;
+
+  let z1SoloElec = 0;
+  let z2SoloElec = 0;
+  let bothElec = 0;
+  let dhwElec = 0;
+
+  const hourlyComparison: VirtualScenarioHourlyPoint[] = [];
+
+  for (let h = 0; h < 24; h++) {
+    const obsElec = calibration.hourlyObservedElec[h] ?? 0;
+    const dhwH = Math.min(obsElec, calibration.hourlyDhwElec[h] ?? 0);
+    const spaceElec = Math.max(0, obsElec - dhwH);
+    const tOut = calibration.hourlyOutdoorTemp[h] ?? calibration.outdoorAvg;
+
+    const baseZ1Target = isDayHour(h, baselineProfile)
+      ? baselineProfile.z1DayTemp
+      : baselineProfile.z1NightTemp;
+    const baseZ2Target = isDayHour(h, baselineProfile)
+      ? baselineProfile.z2DayTemp
+      : baselineProfile.z2NightTemp;
+
+    const candZ1Target = isDayHour(h, profile) ? profile.z1DayTemp : profile.z1NightTemp;
+    const candZ2Target = isDayHour(h, profile) ? profile.z2DayTemp : profile.z2NightTemp;
+
+    const dtBaseZ1 = Math.max(3.0, baseZ1Target - tOut);
+    const dtCandZ1 = Math.max(3.0, candZ1Target - tOut);
+    const dtBaseZ2 = Math.max(3.0, baseZ2Target - tOut);
+    const dtCandZ2 = Math.max(3.0, candZ2Target - tOut);
+
+    // Building thermal inertia softens instantaneous night setpoint drop (~72% realized on 8h window)
+    const rawZ1Ratio = dtCandZ1 / dtBaseZ1;
+    const rawZ2Ratio = dtCandZ2 / dtBaseZ2;
+    const z1ThermalRatio = 1 + (rawZ1Ratio - 1) * 0.85;
+    const z2ThermalRatio = 1 + (rawZ2Ratio - 1) * 0.88;
+
+    // Morning recovery penalty: larger night setback demands steeper flow temperature at dayStartHour..+3h
+    let morningZ1Mod = 1.0;
+    let morningZ2Mod = 1.0;
+    if (isRecoveryHour(h, profile)) {
+      const deltaDropZ1 = candZ1Drop - baseZ1Drop; // + if deeper setback, - if gentler setback
+      const deltaDropZ2 = candZ2Drop - baseZ2Drop;
+      // +4.5% morning power & COP loss per 1°C deeper night setback on 16-radiator building inertia
+      morningZ1Mod = clamp(1 + deltaDropZ1 * 0.045 * (calibration.morningSurgeFactor / 1.35), 0.84, 1.22);
+      morningZ2Mod = clamp(1 + deltaDropZ2 * 0.028, 0.9, 1.15);
+    }
+
+    // Single-radiator Z2 solo efficiency adjustment:
+    // Raising Z2 >> Z1 forces Zubadan 14kW onto 1 radiator (COP drop ~5.5%/°C spread above 1°C)
+    const isDay = isDayHour(h, profile);
+    const baseSpread = isDay ? baseSpreadDay : baseSpreadNight;
+    const candSpread = isDay ? candSpreadDay : candSpreadNight;
+    const spreadDelta = candSpread - baseSpread;
+
+    const z1ShareH = calibration.hourlyZ1Share[h] ?? 0.25;
+    const z2ShareH = calibration.hourlyZ2Share[h] ?? 0.2;
+    const bothShareH = calibration.hourlyBothShare[h] ?? 0.55;
+
+    // Net Z1 vs Z2 thermal energy inside this hour
+    const z1HourFrac = clamp(z1ShareH + bothShareH * calibration.z1WeightShare, 0.25, 0.92);
+    const z2HourFrac = 1 - z1HourFrac;
+
+    const thermalScaleZ1 = z1ThermalRatio * morningZ1Mod;
+    const thermalScaleZ2 = z2ThermalRatio * morningZ2Mod;
+
+    // Flow-temperature / single-radiator COP shift
+    // Higher target temperature raises water law flow ~1.6°C/°C room -> -2.4% COP per °C
+    const meanTempShift =
+      (candZ1Target - baseZ1Target) * z1HourFrac + (candZ2Target - baseZ2Target) * z2HourFrac;
+    const copModFromTemp = clamp(1 - meanTempShift * 0.024, 0.86, 1.12);
+    // Aligning Z2 closer to Z1 reduces solo 1-radiator cycling -> +2.8% COP per °C spread reduction
+    const soloPenaltyMod = clamp(
+      1 - spreadDelta * (0.028 + calibration.z2SoloShare * 0.04),
+      0.85,
+      1.14
+    );
+    const combinedCopFactor = copModFromTemp * soloPenaltyMod;
+
+    const candSpaceThermRatio = z1HourFrac * thermalScaleZ1 + z2HourFrac * thermalScaleZ2;
+    const candSpaceElec = spaceElec * (candSpaceThermRatio / combinedCopFactor);
+
+    // Rebalance regime split according to Z2-Z1 spread change
+    const z2ShiftRatio = clamp(1 + spreadDelta * 0.28, 0.15, 1.85);
+    const newZ2Solo = z2ShareH * z2ShiftRatio;
+    const shiftedToBoth = z2ShareH - newZ2Solo;
+    const newBoth = Math.max(0.05, bothShareH + shiftedToBoth * 0.65);
+    const newZ1Solo = Math.max(0.05, z1ShareH + shiftedToBoth * 0.35);
+    const normSum = Math.max(0.01, newZ1Solo + newZ2Solo + newBoth);
+
+    z1SoloElec += candSpaceElec * (newZ1Solo / normSum);
+    z2SoloElec += candSpaceElec * (newZ2Solo / normSum);
+    bothElec += candSpaceElec * (newBoth / normSum);
+    dhwElec += dhwH;
+
+    const candTotalElec = candSpaceElec + dhwH;
+    const { price } = computeCurrentPrice(tariff, h);
+    const candCost = candTotalElec * price;
+    const baseCost = obsElec * price;
+
+    const hourCop = clamp(
+      calibration.measuredCop *
+        combinedCopFactor *
+        (1 + (tOut - calibration.outdoorAvg) * 0.018),
+      1.7,
+      5.2
+    );
+
+    totalElec += candTotalElec;
+    totalTherm += candSpaceElec * hourCop + dhwH * Math.max(2.1, hourCop - 0.65);
+    totalCost += candCost;
+
+    const baseElecPoint = baselineResult?.hourlyComparison[h]?.scenarioElecKwh ?? obsElec;
+    const baseCostPoint = baselineResult?.hourlyComparison[h]?.scenarioCostEur ?? baseCost;
+
+    hourlyComparison.push({
+      hour: h,
+      label: `${String(h).padStart(2, '0')}h`,
+      baselineElecKwh: round2(baseElecPoint),
+      scenarioElecKwh: round2(candTotalElec),
+      baselineCostEur: round2(baseCostPoint),
+      scenarioCostEur: round2(candCost),
+    });
+  }
+
+  const dailyElecKwh = round2(totalElec);
+  const dailyThermalKwh = round2(totalTherm);
+  const dailyCostEur = round2(totalCost);
+  const avgCop = totalElec > 0.05 ? round2(totalTherm / totalElec) : calibration.measuredCop;
+
+  const refElec = baselineResult ? baselineResult.dailyElecKwh : dailyElecKwh;
+  const refCost = baselineResult ? baselineResult.dailyCostEur : dailyCostEur;
+  const deltaElecKwh = round2(dailyElecKwh - refElec);
+  const deltaCostEur = round2(dailyCostEur - refCost);
+  const deltaPct = refElec > 0.1 ? round1((deltaElecKwh / refElec) * 100) : 0;
+
+  const sumTot = Math.max(0.01, z1SoloElec + z2SoloElec + bothElec + dhwElec);
+  const spreadReduction = Math.max(0, baseSpreadDay - candSpreadDay + (baseSpreadNight - candSpreadNight) * 0.5);
+  const setbackSmoothing = Math.max(0, baseZ1Drop - candZ1Drop);
+  const shortCycleGainPct = clamp(
+    Math.round(spreadReduction * 16 + setbackSmoothing * 6 - Math.max(0, candSpreadDay - baseSpreadDay) * 14),
+    -30,
+    65
+  );
+
+  let advice = 'Réglage de référence actuellement actif sur votre pompe à chaleur.';
+  if (id !== 'baseline') {
+    if (deltaElecKwh <= -0.4) {
+      advice = `Économie estimée de ${Math.abs(deltaElecKwh).toFixed(1)} kWh/j (${Math.abs(deltaCostEur).toFixed(2)} €/j) grâce à la baisse de départ d’eau et moins de fonctionnement isolé Zone 2.`;
+    } else if (deltaElecKwh >= 0.4) {
+      advice = `Surconsommation estimée de +${deltaElecKwh.toFixed(1)} kWh/j (+${deltaCostEur.toFixed(2)} €/j), principalement liée au maintien thermique permanent plus élevé.`;
+    } else {
+      advice = `Consommation quasi neutre (${deltaElecKwh >= 0 ? '+' : ''}${deltaElecKwh.toFixed(1)} kWh/j), mais confort et stabilité de relance améliorés.`;
+    }
+  }
+
+  return {
+    id,
+    name,
+    description,
+    profile,
+    dailyElecKwh,
+    dailyThermalKwh,
+    dailyCostEur,
+    avgCop,
+    deltaElecKwh,
+    deltaCostEur,
+    deltaPct,
+    monthlyCostEur: round2(dailyCostEur * 30),
+    heatingSeasonSavingsEur: round2(-deltaCostEur * 150),
+    z1SoloPct: round1((z1SoloElec / sumTot) * 100),
+    z2SoloPct: round1((z2SoloElec / sumTot) * 100),
+    bothPct: round1((bothElec / sumTot) * 100),
+    dhwPct: round1((dhwElec / sumTot) * 100),
+    estimatedShortCyclesReductionPct: shortCycleGainPct,
+    hourlyComparison,
+    advice,
+  };
+}
+
+export function buildPresetScenarios(params: {
+  baselineProfile: SetpointProfile;
+  customProfile: SetpointProfile;
+  calibration: OptimizerCalibration;
+  tariff: TariffConfig;
+}): VirtualScenarioResult[] {
+  const { baselineProfile, customProfile, calibration, tariff } = params;
+
+  const baseline = simulateVirtualScenario({
+    id: 'baseline',
+    name: 'Réglage actuel (Référence)',
+    description: `Z1 ${baselineProfile.z1DayTemp.toFixed(1)}° / ${baselineProfile.z1NightTemp.toFixed(1)}° · Z2 ${baselineProfile.z2DayTemp.toFixed(1)}° / ${baselineProfile.z2NightTemp.toFixed(1)}°`,
+    profile: baselineProfile,
+    baselineProfile,
+    calibration,
+    tariff,
+  });
+
+  const defs: Array<{
+    id: string;
+    name: string;
+    description: string;
+    profile: SetpointProfile;
+  }> = [
+    {
+      id: 'z2_always_22',
+      name: 'Zone 2 toujours à 22 °C',
+      description: `Z1 ${baselineProfile.z1DayTemp.toFixed(1)}°/${baselineProfile.z1NightTemp.toFixed(1)}° · Z2 22.0° jour & nuit`,
+      profile: {
+        ...baselineProfile,
+        z2DayTemp: 22.0,
+        z2NightTemp: 22.0,
+      },
+    },
+    {
+      id: 'z2_always_21',
+      name: 'Zone 2 toujours à 21 °C',
+      description: `Z1 ${baselineProfile.z1DayTemp.toFixed(1)}°/${baselineProfile.z1NightTemp.toFixed(1)}° · Z2 21.0° jour & nuit`,
+      profile: {
+        ...baselineProfile,
+        z2DayTemp: 21.0,
+        z2NightTemp: 21.0,
+      },
+    },
+    {
+      id: 'z1_night_19_z2_21',
+      name: 'Zone 1 à 19 °C nuit + Z2 21 °C',
+      description: `Réduit la relance 06h–09h (Z1 ${baselineProfile.z1DayTemp.toFixed(1)}°/19.0° · Z2 21.0°/20.5°)`,
+      profile: {
+        ...baselineProfile,
+        z1NightTemp: 19.0,
+        z2DayTemp: 21.0,
+        z2NightTemp: 20.5,
+      },
+    },
+    {
+      id: 'equalized_20_19',
+      name: 'Zones 1 & 2 alignées (20° / 19°)',
+      description: 'Supprime les cycles isolés sur 1 radiateur en synchronisant Z1 et Z2',
+      profile: {
+        ...baselineProfile,
+        z1DayTemp: 20.0,
+        z1NightTemp: 19.0,
+        z2DayTemp: 20.0,
+        z2NightTemp: 19.0,
+      },
+    },
+    {
+      id: 'custom',
+      name: 'Mon scénario personnalisé',
+      description: `Z1 ${customProfile.z1DayTemp.toFixed(1)}°/${customProfile.z1NightTemp.toFixed(1)}° · Z2 ${customProfile.z2DayTemp.toFixed(1)}°/${customProfile.z2NightTemp.toFixed(1)}°`,
+      profile: customProfile,
+    },
+  ];
+
+  return [
+    baseline,
+    ...defs.map((d) =>
+      simulateVirtualScenario({
+        ...d,
+        baselineProfile,
+        calibration,
+        tariff,
+        baselineResult: baseline,
+      })
+    ),
+  ];
+}
+
+export function buildAnticipationInsights(params: {
+  calibration: OptimizerCalibration;
+  scenarios: VirtualScenarioResult[];
+  baselineProfile: SetpointProfile;
+  tariff: TariffConfig;
+  summary: ConsolidatedRegimeBreakdown | null;
+}): AnticipationInsight[] {
+  const { calibration, scenarios, baselineProfile, tariff, summary } = params;
+  const insights: AnticipationInsight[] = [];
+
+  const z2Min = summary?.z2Min ?? 0;
+  const z2Hours = z2Min / 60;
+  const z2_21 = scenarios.find((s) => s.id === 'z2_always_21');
+  const z1_19 = scenarios.find((s) => s.id === 'z1_night_19_z2_21');
+  const eq = scenarios.find((s) => s.id === 'equalized_20_19');
+
+  if (z2Hours >= 1.5 || calibration.z2SoloShare >= 0.12) {
+    insights.push({
+      id: 'z2-solo',
+      category: 'z2_solo',
+      title: 'Zone 2 seule sollicite la Zubadan 14 kW sur 1 seul radiateur',
+      summary: `Sur la période analysée, Salon Suz a tourné seul ${z2Hours.toFixed(1)} h (${(
+        calibration.z2SoloShare * 100
+      ).toFixed(0)}% de l’électricité). Baisser Zone 2 à 21 °C ou l’aligner sur Zone 1 réduit les cycles courts.`,
+      impactLabel: eq
+        ? `${eq.deltaCostEur <= 0 ? '' : '+'}${eq.deltaCostEur.toFixed(2)} €/j (${eq.estimatedShortCyclesReductionPct >= 0 ? '-' : '+'}${Math.abs(eq.estimatedShortCyclesReductionPct)}% courts cycles)`
+        : 'Réduction des courts cycles',
+      tone: 'warning',
+    });
+  } else {
+    insights.push({
+      id: 'z2-solo',
+      category: 'z2_solo',
+      title: 'Équilibre hydraulique Zone 1 / Zone 2 maîtrisé',
+      summary: `La part de Zone 2 seule reste contenue (${z2Hours.toFixed(
+        1
+      )} h). Les 16 radiateurs de Zone 1 absorbent l’essentiel de la puissance de la PAC.`,
+      impactLabel: z2_21 ? `Option Z2 21 °C : ${z2_21.deltaElecKwh.toFixed(1)} kWh/j` : 'Stable',
+      tone: 'positive',
+    });
+  }
+
+  const setback = baselineProfile.z1DayTemp - baselineProfile.z1NightTemp;
+  insights.push({
+    id: 'night-setback',
+    category: 'night_setback',
+    title: `Abaissement nocturne Zone 1 (${baselineProfile.z1DayTemp.toFixed(
+      1
+    )} °C → ${baselineProfile.z1NightTemp.toFixed(1)} °C) & relance ${String(
+      baselineProfile.dayStartHour
+    ).padStart(2, '0')}h`,
+    summary:
+      calibration.morningSurgeFactor >= 1.35 && setback >= 1.2
+        ? `La relance de 06h–09h génère un pic ×${calibration.morningSurgeFactor.toFixed(
+            2
+          )} par rapport à la nuit, en Pleines Heures. Tester 19.0 °C la nuit sur Z1 lisse le départ d’eau matinal.`
+        : `La relance matinale reste modérée (×${calibration.morningSurgeFactor.toFixed(
+            2
+          )}). Votre abaissement actuel de ${setback.toFixed(1)} °C reste pertinent.`,
+    impactLabel: z1_19
+      ? `Z1 19 °C nuit : ${z1_19.deltaElecKwh >= 0 ? '+' : ''}${z1_19.deltaElecKwh.toFixed(1)} kWh/j`
+      : 'Analyse relance',
+    tone: calibration.morningSurgeFactor >= 1.35 ? 'warning' : 'neutral',
+  });
+
+  if (tariff.plan !== 'base') {
+    const preheatStart = (tariff.hcEndHour + 23) % 24;
+    insights.push({
+      id: 'tariff-hc',
+      category: 'tariff_hc',
+      title: 'Anticipation Heures Creuses avant la relance matin',
+      summary: `Vos HC s’achèvent à ${String(tariff.hcEndHour).padStart(
+        2,
+        '0'
+      )}h00 (${tariff.hcPriceEur.toFixed(3)} €/kWh vs ${tariff.hpPriceEur.toFixed(
+        3
+      )} €/kWh en HP). Démarrer la remontée Z1 dès ${String(preheatStart).padStart(
+        2,
+        '0'
+      )}h00 en HC réduit la facture du pic HP matinal.`,
+      impactLabel: `Écart HP/HC ${((1 - tariff.hcPriceEur / Math.max(0.01, tariff.hpPriceEur)) * 100).toFixed(0)}%`,
+      tone: 'positive',
+    });
+  }
+
+  const dhwKwh = summary?.dhwElecKwh ?? 0;
+  insights.push({
+    id: 'ecs-timing',
+    category: 'ecs_timing',
+    title: 'Créneau ECS & récupération par T° extérieure',
+    summary:
+      dhwKwh > 0.2
+        ? `L’ECS consomme en moyenne ${dhwKwh.toFixed(
+            2
+          )} kWh/j (${Math.round(summary?.dhwMin ?? 0)} min). Programmer la charge en fin de nuit HC (${String(
+            (tariff.hcEndHour + 22) % 24
+          ).padStart(2, '0')}h–${String(tariff.hcEndHour).padStart(
+            2,
+            '0'
+          )}h) ou l’après-midi le plus doux maximise le COP ballon.`
+        : 'Aucune charge ECS détectée sur le créneau analysé (ou ballon déjà à consigne).',
+    impactLabel: `${dhwKwh.toFixed(2)} kWh/j ECS`,
+    tone: 'neutral',
+  });
+
+  return insights;
+}

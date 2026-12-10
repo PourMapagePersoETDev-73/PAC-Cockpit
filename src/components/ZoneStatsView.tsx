@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Compass,
   Download,
   Flame,
   Layers,
@@ -27,6 +28,7 @@ interface ZoneStatsViewProps {
   state: EcodanState;
   onFetchDay?: (ymd: string) => Promise<DayZoneArchive>;
   onFetchHistory?: (days?: number) => Promise<DayZoneArchive[]>;
+  onOpenOptimizer?: () => void;
 }
 
 const REGIME_STYLES: Record<
@@ -147,7 +149,7 @@ function sourceBadgeLabel(source: 'melcloud_reports' | 'live_session' | 'simulat
   };
 }
 
-export function ZoneStatsView({ state, onFetchDay, onFetchHistory }: ZoneStatsViewProps) {
+export function ZoneStatsView({ state, onFetchDay, onFetchHistory, onOpenOptimizer }: ZoneStatsViewProps) {
   const todayYmd = getParisTodayYmd();
   const yesterdayYmd = shiftYmd(todayYmd, -1);
   const minYmd = shiftYmd(todayYmd, -30);
@@ -620,6 +622,17 @@ export function ZoneStatsView({ state, onFetchDay, onFetchHistory }: ZoneStatsVi
               >
                 <BarChart3 className="w-3.5 h-3.5" />
                 Bilan 7 jours
+              </button>
+            )}
+
+            {onOpenOptimizer && (
+              <button
+                type="button"
+                onClick={onOpenOptimizer}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-sky-800 bg-sky-50 border border-sky-200 hover:bg-sky-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <Compass className="w-3.5 h-3.5" />
+                Simuler réglages
               </button>
             )}
 

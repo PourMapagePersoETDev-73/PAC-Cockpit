@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowDownCircle,
   BarChart3,
+  Compass,
   LayoutGrid,
   LineChart,
   Link2,
@@ -52,10 +53,12 @@ import {
 import { ThemeSelectorView } from './components/ThemeSelectorView.tsx';
 import { UpdateModal } from './components/UpdateModal.tsx';
 import { ZoneStatsView } from './components/ZoneStatsView.tsx';
+import { SetpointSimulatorView } from './components/SetpointSimulatorView.tsx';
 
 type NavTab =
   | 'realtime'
   | 'zone_stats'
+  | 'optimizer'
   | 'curve'
   | 'history'
   | 'automation'
@@ -74,6 +77,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'realtime', label: 'Temps réel', icon: Activity },
       { id: 'zone_stats', label: 'Stats par zone', icon: PieChart },
+      { id: 'optimizer', label: 'Scénarios & Réglages', icon: Compass },
       { id: 'curve', label: 'Loi d’eau', icon: TrendingUp },
       { id: 'history', label: 'Consommation', icon: BarChart3 },
       { id: 'automation', label: 'Tarifs & Règles', icon: SlidersHorizontal },
@@ -1134,6 +1138,14 @@ export default function App() {
             <ZoneStatsView
               state={state}
               onFetchDay={fetchZoneDayArchive}
+              onFetchHistory={fetchZoneMultiDayHistory}
+              onOpenOptimizer={() => setActiveTab('optimizer')}
+            />
+          )}
+
+          {state && activeTab === 'optimizer' && (
+            <SetpointSimulatorView
+              state={state}
               onFetchHistory={fetchZoneMultiDayHistory}
             />
           )}

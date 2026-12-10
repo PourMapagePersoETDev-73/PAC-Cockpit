@@ -464,7 +464,8 @@ function detectDhwEpisodeMask(points: InternalTimelinePoint[], targetTank: numbe
       (pt.flowZ1 !== undefined || pt.flowZ2 !== undefined
         ? Math.max(pt.flowZ1 ?? 0, pt.flowZ2 ?? 0)
         : undefined);
-    if (primaryFlow !== undefined && primaryFlow < Math.max(41, pt.tank - 5.5)) {
+    // Allow cool drawn-down tanks (e.g. 32.8°C tank with 37°C+ primary flow at charge start)
+    if (primaryFlow !== undefined && primaryFlow < Math.max(34, pt.tank - 6.0)) {
       continue;
     }
 
@@ -472,7 +473,7 @@ function detectDhwEpisodeMask(points: InternalTimelinePoint[], targetTank: numbe
     let earliestTank = pt.tank;
     for (let j = i - 1; j >= 0; j--) {
       const ageMin = (pt.ms - points[j].ms) / 60_000;
-      if (ageMin > 14) break;
+      if ((ageMin > 35 && j < i - 1) || ageMin > 50) break;
       const t = points[j].tank;
       if (t !== undefined) {
         if (t < minBehind) minBehind = t;
@@ -484,7 +485,7 @@ function detectDhwEpisodeMask(points: InternalTimelinePoint[], targetTank: numbe
     let latestTank = pt.tank;
     for (let j = i + 1; j < n; j++) {
       const aheadMin = (points[j].ms - pt.ms) / 60_000;
-      if (aheadMin > 14) break;
+      if ((aheadMin > 35 && j > i + 1) || aheadMin > 50) break;
       const t = points[j].tank;
       if (t !== undefined) {
         if (t > maxAhead) maxAhead = t;
@@ -494,13 +495,17 @@ function detectDhwEpisodeMask(points: InternalTimelinePoint[], targetTank: numbe
 
     const windowSpan = maxAhead - minBehind;
     const netSlope = latestTank - earliestTank;
-    // Active DHW charge rises >= ~0.9°C across a 28-minute window (>= ~1.9°C/hr)
-    if (windowSpan >= 0.9 && netSlope >= 0.6) {
+    const hasHydraulics = primaryFlow !== undefined;
+    // Active DHW charge rises >= 0.6°C across the window (or >= 1.5°C if flow probe absent)
+    if (
+      (hasHydraulics && windowSpan >= 0.6 && netSlope >= 0.45) ||
+      (!hasHydraulics && windowSpan >= 1.5 && netSlope >= 1.0)
+    ) {
       seed[i] = true;
     }
   }
 
-  // Bridge flat quantization plateaus (<= 14 min) between consecutive seed points
+  // Bridge flat quantization plateaus or brief pauses (<= 35 min) between consecutive seed points
   const mask = [...seed];
   let lastSeedIdx = -1;
   for (let i = 0; i < n; i++) {
@@ -509,14 +514,14 @@ function detectDhwEpisodeMask(points: InternalTimelinePoint[], targetTank: numbe
       const gapMin = (points[i].ms - points[lastSeedIdx].ms) / 60_000;
       const startTank = points[lastSeedIdx].tank ?? 0;
       const endTank = points[i].tank ?? 0;
-      if (gapMin <= 14 && endTank >= startTank - 0.3) {
+      if (gapMin <= 35 && endTank >= startTank - 0.5) {
         for (let k = lastSeedIdx + 1; k < i; k++) {
           const pf =
             points[k].flow ??
             (points[k].flowZ1 !== undefined || points[k].flowZ2 !== undefined
               ? Math.max(points[k].flowZ1 ?? 0, points[k].flowZ2 ?? 0)
               : undefined);
-          if (pf === undefined || pf >= 36) {
+          if (pf === undefined || pf >= 34) {
             mask[k] = true;
           }
         }
@@ -529,7 +534,7 @@ function detectDhwEpisodeMask(points: InternalTimelinePoint[], targetTank: numbe
 }
 
 /**
- * Smooth 1–2 minute sensor quantization flips between heating regimes (Z1 / Z2 / Z1+Z2)
+ * Smooth 1–3 minute sensor quantization flips between heating regimes (Z1 / Z2 / Z1+Z2)
  * without suppressing DHW, defrost, or idle blocks.
  */
 function smoothShortHeatingGlitches(
@@ -538,10 +543,10 @@ function smoothShortHeatingGlitches(
   const isHeat = (r: ZoneStatRegime) =>
     r === 'heating_z1' || r === 'heating_z2' || r === 'heating_both';
 
-  // Pass 1: 1-minute island (A -> B(1m) -> A)
+  // Pass 1: short single-interval island (A -> B(<=3m) -> A)
   for (let i = 1; i < items.length - 1; i++) {
     if (
-      items[i].dtMin <= 2 &&
+      items[i].dtMin <= 3 &&
       isHeat(items[i].regime) &&
       isHeat(items[i - 1].regime) &&
       items[i - 1].regime === items[i + 1].regime &&
@@ -552,11 +557,10 @@ function smoothShortHeatingGlitches(
     }
   }
 
-  // Pass 2: 2-sample island (A -> B(1m) -> B(1m) -> A)
+  // Pass 2: 2-sample island (A -> B(<=3m) -> A)
   for (let i = 1; i < items.length - 2; i++) {
     if (
-      items[i].dtMin <= 1 &&
-      items[i + 1].dtMin <= 1 &&
+      items[i].dtMin + items[i + 1].dtMin <= 3 &&
       isHeat(items[i].regime) &&
       items[i].regime === items[i + 1].regime &&
       isHeat(items[i - 1].regime) &&
@@ -677,16 +681,16 @@ export function buildMelcloudZoneStats(params: {
       const prevPt = i > 0 ? points[i - 1] : undefined;
       let dtMin = prevPt ? Math.round((pt.ms - prevPt.ms) / 60_000) : 1;
       if (!Number.isFinite(dtMin) || dtMin <= 0) dtMin = 1;
-      if (dtMin > 15) dtMin = 1;
+      if (dtMin > 30) dtMin = 5;
 
       let lookback = prevPt;
       for (let j = i - 1; j >= 0; j--) {
         const ageMin = (pt.ms - points[j].ms) / 60_000;
-        if (ageMin >= 4 && ageMin <= 25) {
+        if (ageMin >= 4 && ageMin <= 40) {
           lookback = points[j];
           break;
         }
-        if (ageMin > 25) break;
+        if (ageMin > 40) break;
       }
 
       const primaryFlow =
@@ -720,7 +724,9 @@ export function buildMelcloudZoneStats(params: {
         reason = matchedLive.reason;
       } else {
         const hourEnergy = hourlyByHourKey.get(pt.hourKey);
-        const lowHourEnergy = hourEnergy !== undefined && hourEnergy.elec < 0.08;
+        const lowHourEnergy = hourEnergy !== undefined && hourEnergy.elec < 0.05;
+        const missingFlowWithHourElec =
+          primaryFlow === undefined && hourEnergy !== undefined && hourEnergy.elec >= 0.08;
 
         const z1Delta =
           pt.flowZ1 !== undefined && pt.retZ1 !== undefined ? pt.flowZ1 - pt.retZ1 : undefined;
@@ -729,15 +735,19 @@ export function buildMelcloudZoneStats(params: {
 
         const looksIdle =
           lowHourEnergy ||
-          primaryFlow === undefined ||
-          primaryFlow < 25.5 ||
-          ((deltaT === undefined || deltaT <= 0.3) &&
+          (primaryFlow === undefined && !missingFlowWithHourElec) ||
+          (primaryFlow !== undefined && primaryFlow < 25.5) ||
+          (primaryFlow !== undefined &&
+            (deltaT === undefined || deltaT <= 0.3) &&
             (z1Delta === undefined || z1Delta <= 0.3) &&
             (z2Delta === undefined || z2Delta <= 0.3) &&
             (flowTrend === undefined || flowTrend <= 0) &&
             primaryFlow < 32);
 
-        if (dhwMask[i] && !lowHourEnergy) {
+        if (
+          dhwMask[i] &&
+          !(hourEnergy !== undefined && hourEnergy.elec < 0.015 && primaryFlow !== undefined && primaryFlow < 35)
+        ) {
           regime = 'dhw';
           reason = `Charge ballon ECS (${pt.tank?.toFixed(1) ?? '—'} °C)`;
         } else if (looksIdle) {
@@ -874,7 +884,78 @@ export function buildMelcloudZoneStats(params: {
     }
   }
 
-  // Assign smooth physical weights after regime smoothing
+  // Ensure every hour present in MELCloud combined-energy (hourlyHistory) is preserved
+  // even if internal minute-by-minute slices had gaps (e.g. missing 16h..23h slice)
+  const rawHourStats = new Map<string, { observedMin: number; activeMin: number }>();
+  for (const c of classified) {
+    const hs = rawHourStats.get(c.hourKey) ?? { observedMin: 0, activeMin: 0 };
+    hs.observedMin += c.dtMin;
+    if (c.regime !== 'idle') hs.activeMin += c.dtMin;
+    rawHourStats.set(c.hourKey, hs);
+  }
+
+  for (const h of hourlyHistory) {
+    const dt = new Date(h.dateIso);
+    if (!Number.isFinite(dt.getTime())) continue;
+    const parts = getParisEpochMs(dt);
+    if (dayYmd && !parts.hourKey.startsWith(dayYmd)) continue;
+
+    const elec = h.elecPeakKwh + h.elecOffPeakKwh;
+    const existing = rawHourStats.get(parts.hourKey);
+    const missingWholeHour = !existing || (existing.observedMin < 20 && existing.activeMin === 0);
+    const activeElecWithAllIdle =
+      existing !== undefined && existing.activeMin === 0 && elec >= 0.08;
+
+    if (!missingWholeHour && !activeElecWithAllIdle) continue;
+    if (elec <= 0.05 && existing) continue;
+    if (!existing && elec <= 0.01 && h.thermalKwh <= 0.01) continue;
+
+    // Infer whether this missing hour likely included an ECS charge across surrounding tank readings
+    let fallbackRegime: ZoneStatRegime =
+      elec <= 0.05 ? 'idle' : params.hasZone2 ? 'heating_both' : 'heating_z1';
+    let fallbackReason =
+      elec <= 0.05
+        ? 'Veille horaire'
+        : 'Bilan horaire MELCloud (sondes partielles sur ce créneau)';
+
+    if (elec >= 0.35 && points.length >= 2) {
+      const beforePt = [...points].reverse().find((p) => p.ms <= parts.ms && p.tank !== undefined);
+      const afterPt = points.find((p) => p.ms >= parts.ms + 3600_000 && p.tank !== undefined);
+      if (
+        beforePt?.tank !== undefined &&
+        afterPt?.tank !== undefined &&
+        afterPt.tank - beforePt.tank >= 3.0 &&
+        afterPt.ms - beforePt.ms <= 5 * 3600_000
+      ) {
+        fallbackRegime = 'dhw';
+        fallbackReason = `Charge ECS déduite (+${(afterPt.tank - beforePt.tank).toFixed(1)} °C ballon)`;
+      }
+    }
+
+    const fillMin = existing ? Math.max(15, 60 - existing.observedMin) : 60;
+    classified.push({
+      tsKey: `${parts.hourKey}:00`,
+      label: h.label,
+      ms: parts.ms,
+      hourKey: parts.hourKey,
+      hourNum: parts.hourNum,
+      dtMin: fillMin,
+      regime: fallbackRegime,
+      reason: fallbackReason,
+      elecWeight: 0,
+      thermWeight: 0,
+      primaryFlow: null,
+      primaryReturn: null,
+      flowZ1: null,
+      flowZ2: null,
+      deltaTK: null,
+      z1ShareHint: 0.75,
+    });
+  }
+
+  classified.sort((a, b) => a.ms - b.ms || a.tsKey.localeCompare(b.tsKey));
+
+  // Assign smooth physical weights after regime smoothing & hour backfill
   for (const c of classified) {
     if (c.regime === 'idle') {
       c.elecWeight = 0;
@@ -961,13 +1042,9 @@ export function buildMelcloudZoneStats(params: {
 
     if (c.regime !== 'idle') {
       if (hourEnergy && hourEnergy.elec > 0.02 && hs.totalElecWeight > 0) {
-        const coverageRatio = hs.observedMin >= 45 ? 1 : Math.min(1, hs.observedMin / 60);
-        const usableElec = hourEnergy.elec * coverageRatio;
-        const usableTherm = hourEnergy.thermal * coverageRatio;
-        const rawElec = usableElec * (c.elecWeight / hs.totalElecWeight);
-        // Physical Zubadan 14 kW max electrical input cap (~4.8 kW) prevents single-minute edge spikes
-        const maxElecForDt = 4.8 * (c.dtMin / 60);
-        intervalElecKwh = Math.min(rawElec, maxElecForDt);
+        const usableElec = hourEnergy.elec;
+        const usableTherm = hourEnergy.thermal;
+        intervalElecKwh = usableElec * (c.elecWeight / hs.totalElecWeight);
         intervalThermalKwh =
           hs.totalThermWeight > 0
             ? usableTherm * (c.thermWeight / hs.totalThermWeight)
@@ -1082,7 +1159,7 @@ export function buildMelcloudZoneStats(params: {
     }
 
     const lastSeg = timeline[timeline.length - 1];
-    if (lastSeg && lastSeg.regime === c.regime && c.dtMin <= 10) {
+    if (lastSeg && lastSeg.regime === c.regime && c.dtMin <= 30) {
       const nextMin = lastSeg.minutes + c.dtMin;
       const nextElec = lastSeg.elecKwh + intervalElecKwh;
       lastSeg.endIso = c.tsKey;
