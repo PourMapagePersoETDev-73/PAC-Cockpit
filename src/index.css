@@ -182,8 +182,9 @@
   color: #fca5a5;
 }
 
-:root[data-theme="sombre"] .theme-shell .bg-amber-50 {
-  background-color: rgba(180, 83, 9, 0.22);
+:root[data-theme="sombre"] .theme-shell .bg-amber-50,
+:root[data-theme="sombre"] .theme-shell .bg-amber-50\/40 {
+  background-color: rgba(180, 83, 9, 0.16);
 }
 
 :root[data-theme="sombre"] .theme-shell .bg-amber-100 {
@@ -192,7 +193,11 @@
 
 :root[data-theme="sombre"] .theme-shell .border-amber-200,
 :root[data-theme="sombre"] .theme-shell .border-amber-300 {
-  border-color: rgba(245, 158, 11, 0.42);
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+:root[data-theme="sombre"] .theme-shell .border-slate-200\/70 {
+  border-color: var(--app-border-soft);
 }
 
 :root[data-theme="sombre"] .theme-shell .bg-emerald-50,

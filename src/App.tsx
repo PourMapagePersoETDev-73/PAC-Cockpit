@@ -120,8 +120,8 @@ function isMirrorTab(tab: NavTab): tab is MirrorSectionTab {
 function BrandHeatLogo() {
   return (
     <svg
-      viewBox="0 0 36 36"
-      className="w-9 h-9 rounded-lg shrink-0"
+      viewBox="0 0 40 40"
+      className="w-10 h-10 rounded-xl shrink-0"
       aria-hidden="true"
     >
       <defs>
@@ -130,24 +130,51 @@ function BrandHeatLogo() {
           <stop offset="100%" stopColor="#0D9488" />
         </linearGradient>
       </defs>
-      <rect width="36" height="36" rx="9" fill="url(#ecodanBrandGrad)" />
+      <rect width="40" height="40" rx="10" fill="url(#ecodanBrandGrad)" />
       <rect
         x="1"
         y="1"
-        width="34"
-        height="34"
-        rx="8"
+        width="38"
+        height="38"
+        rx="9"
         fill="none"
         stroke="#FFFFFF"
-        strokeOpacity="0.22"
+        strokeOpacity="0.25"
       />
+      {/* House with chimney silhouette */}
       <path
-        d="M11 23c1.6-2.8-1.6-5.2 0-8M18 23c1.6-2.8-1.6-5.2 0-8M25 23c1.6-2.8-1.6-5.2 0-8"
-        fill="none"
+        d="M11 14V9.5h3v2.4L20 7.5l12 8.2h-2.5v15.8H10.5V15.7H8l3-1.7Z"
+        fill="#BAE6FD"
+        fillOpacity="0.22"
         stroke="#FFFFFF"
-        strokeWidth="2.2"
-        strokeLinecap="round"
+        strokeWidth="1.9"
+        strokeLinejoin="round"
       />
+      {/* Heat pump unit box */}
+      <rect
+        x="12.5"
+        y="18.2"
+        width="15"
+        height="10.2"
+        rx="1.2"
+        fill="#0F172A"
+        fillOpacity="0.32"
+        stroke="#FFFFFF"
+        strokeWidth="1.5"
+      />
+      {/* Unit feet */}
+      <line x1="15" y1="28.6" x2="15" y2="30.8" stroke="#FFFFFF" strokeWidth="1.7" strokeLinecap="round" />
+      <line x1="25" y1="28.6" x2="25" y2="30.8" stroke="#FFFFFF" strokeWidth="1.7" strokeLinecap="round" />
+      {/* Fan circle + blades */}
+      <circle cx="17.3" cy="23.3" r="3.4" fill="#38BDF8" fillOpacity="0.35" stroke="#FFFFFF" strokeWidth="1.3" />
+      <path
+        d="M17.3 23.3c0-1.4.9-2.1 1.4-1.6s-.3 1.4-1.4 1.6Zm0 0c1.4 0 2.1.9 1.6 1.4s-1.4-.3-1.6-1.4Zm0 0c0 1.4-.9 2.1-1.4 1.6s.3-1.4 1.4-1.6Zm0 0c-1.4 0-2.1-.9-1.6-1.4s1.4.3 1.6 1.4Z"
+        fill="#FFFFFF"
+      />
+      {/* Louver vents */}
+      <line x1="22.4" y1="20.7" x2="25.6" y2="20.7" stroke="#FFFFFF" strokeWidth="1.4" strokeLinecap="round" />
+      <line x1="22.4" y1="23.3" x2="25.6" y2="23.3" stroke="#FFFFFF" strokeWidth="1.4" strokeLinecap="round" />
+      <line x1="22.4" y1="25.9" x2="25.6" y2="25.9" stroke="#FFFFFF" strokeWidth="1.4" strokeLinecap="round" />
     </svg>
   );
 }
@@ -688,33 +715,6 @@ export default function App() {
             </div>
           ))}
         </nav>
-
-        {state && (
-          <div className="p-5 border-t border-slate-200 text-xs space-y-1.5">
-            <div className="font-medium text-slate-900 truncate">
-              {state.connection.source === 'simulation'
-                ? 'Simulateur Zubadan (Fictif)'
-                : state.connection.accountLabel.split(' · MELCloud')[0]}
-            </div>
-            <div className="text-slate-500 font-mono tabular-nums capitalize">
-              {parisFullDate}
-            </div>
-            <div className="text-slate-500 font-mono tabular-nums">
-              T° ext {state.telemetry.outdoorTemp.toFixed(1)} °C ·{' '}
-              {state.tariff.plan === 'base'
-                ? 'Tarif Base'
-                : state.tariff.currentIsOffPeak
-                ? 'Heures Creuses'
-                : 'Heures Pleines'}
-            </div>
-            {state.readOnlyMode && (
-              <div className="text-slate-500 flex items-center gap-1.5 pt-0.5">
-                <Lock className="w-3 h-3 shrink-0" />
-                <span>Lecture seule</span>
-              </div>
-            )}
-          </div>
-        )}
       </aside>
 
       {/* Mobile Navigation Drawer */}
@@ -789,8 +789,8 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
         {/* Top Header */}
-        <header className="h-16 bg-white border-b border-slate-200 px-3 sm:px-8 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <header className="h-16 bg-white border-b border-slate-200 px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
+          <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
             <button
               type="button"
               aria-label="Ouvrir le menu"
@@ -808,28 +808,49 @@ export default function App() {
               <div className="text-[11px] font-mono tabular-nums text-slate-500 flex items-center gap-1.5 truncate">
                 <span className="sm:hidden">{parisCompactDate}</span>
                 <span className="hidden sm:inline capitalize">{parisFullDate}</span>
+                {state && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-semibold text-sky-700">
+                      T° ext {state.telemetry.outdoorTemp.toFixed(1)} °C
+                    </span>
+                    <span className="hidden md:inline" aria-hidden="true">·</span>
+                    <span className="hidden md:inline">
+                      {state.tariff.plan === 'base'
+                        ? 'Tarif Base'
+                        : state.tariff.currentIsOffPeak
+                        ? 'HC'
+                        : 'HP'}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
+
+            {state && (
+              <div className="flex items-center gap-2 sm:gap-2.5 pl-1 sm:pl-2 shrink-0">
+                <ConnectionChainBadge
+                  connected={state.connection.connected && state.connection.source !== 'simulation'}
+                />
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('connection')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                    activeTab === 'connection'
+                      ? 'bg-sky-700 text-white'
+                      : 'bg-sky-600 text-white hover:bg-sky-700'
+                  }`}
+                >
+                  <Link2 className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden md:inline">Connexion MELCloud</span>
+                  <span className="md:hidden sr-only">Connexion MELCloud</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {state && (
             <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-              <ConnectionChainBadge
-                connected={state.connection.connected && state.connection.source !== 'simulation'}
-              />
-              <button
-                type="button"
-                onClick={() => setActiveTab('connection')}
-                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                  activeTab === 'connection'
-                    ? 'bg-sky-700 text-white'
-                    : 'bg-sky-600 text-white hover:bg-sky-700'
-                }`}
-              >
-                <Link2 className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden md:inline">Connexion MELCloud</span>
-                <span className="md:hidden sr-only">Connexion MELCloud</span>
-              </button>
               <button
                 type="button"
                 onClick={() => setUpdateModalOpen(true)}

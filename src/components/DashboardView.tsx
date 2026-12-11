@@ -413,96 +413,187 @@ export function DashboardView({ state, onNavigate }: DashboardViewProps) {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {/* Zone 1 */}
-            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-900 truncate">
-                  {state.zone1.name}
-                </span>
-                <span
-                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${
-                    state.zone1.activeHeating
-                      ? 'bg-sky-100 text-sky-800'
-                      : 'bg-slate-200 text-slate-600'
-                  }`}
-                >
-                  {state.zone1.activeHeating ? 'Chauffe' : 'Veille'}
-                </span>
-              </div>
-              <div className="flex items-baseline justify-between">
-                <span className="text-2xl font-mono font-semibold tabular-nums text-slate-900">
-                  {state.zone1.roomTemp.toFixed(1)} °C
-                </span>
-                <span className="text-xs font-mono text-slate-500 tabular-nums">
-                  Cible {state.zone1.targetRoomTemp.toFixed(1)} °C
-                </span>
-              </div>
-              <div className="text-[11px] font-mono text-slate-500">
-                Départ {state.zone1.flowTemp.toFixed(1)}° · Retour {state.zone1.returnTemp.toFixed(1)}°
-              </div>
-            </div>
+          {(() => {
+            const z1Active = Boolean(
+              state.zone1.activeHeating ||
+                state.operationMode === 'heating_z1' ||
+                state.operationMode === 'heating_both'
+            );
+            const z2Active = Boolean(
+              state.zone2.activeHeating ||
+                state.operationMode === 'heating_z2' ||
+                state.operationMode === 'heating_both'
+            );
+            const dhwActive = state.operationMode === 'dhw' || state.dhw.forcedBoost;
 
-            {/* Zone 2 */}
-            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-900 truncate">
-                  {state.zone2.name}
-                </span>
-                <span
-                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${
-                    state.zone2.activeHeating
-                      ? 'bg-amber-100 text-amber-800'
-                      : 'bg-slate-200 text-slate-600'
-                  }`}
-                >
-                  {state.zone2.activeHeating ? 'Chauffe' : 'Veille'}
-                </span>
-              </div>
-              <div className="flex items-baseline justify-between">
-                <span className="text-2xl font-mono font-semibold tabular-nums text-slate-900">
-                  {state.zone2.roomTemp.toFixed(1)} °C
-                </span>
-                <span className="text-xs font-mono text-slate-500 tabular-nums">
-                  Cible {state.zone2.targetRoomTemp.toFixed(1)} °C
-                </span>
-              </div>
-              <div className="text-[11px] font-mono text-slate-500">
-                Départ {state.zone2.flowTemp.toFixed(1)}° · Retour {state.zone2.returnTemp.toFixed(1)}°
-              </div>
-            </div>
+            const formatDelta = (meas: number, target: number) => {
+              const diff = Math.round((meas - target) * 10) / 10;
+              if (Math.abs(diff) < 0.05) return { text: 'À consigne', cls: 'text-emerald-600' };
+              if (diff < 0) return { text: `${diff.toFixed(1)} °C sous consigne`, cls: 'text-amber-600' };
+              return { text: `+${diff.toFixed(1)} °C sur consigne`, cls: 'text-emerald-600' };
+            };
 
-            {/* ECS Ballon */}
-            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-900 flex items-center gap-1">
-                  <Droplets className="w-3.5 h-3.5 text-emerald-600" />
-                  Ballon ECS 300 L
-                </span>
-                <span
-                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${
-                    state.operationMode === 'dhw'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-slate-200 text-slate-600'
+            const z1Delta = formatDelta(state.zone1.roomTemp, state.zone1.targetRoomTemp);
+            const z2Delta = formatDelta(state.zone2.roomTemp, state.zone2.targetRoomTemp);
+            const dhwDelta = formatDelta(state.dhw.tankTemp, state.dhw.targetTankTemp);
+
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {/* Zone 1 */}
+                <div
+                  className={`border rounded-xl p-3.5 space-y-2.5 transition-colors ${
+                    z1Active
+                      ? 'bg-amber-50/40 border-amber-300'
+                      : 'bg-slate-50 border-slate-200'
                   }`}
                 >
-                  {state.operationMode === 'dhw' ? 'Charge' : 'Prêt'}
-                </span>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900 truncate">
+                        {state.zone1.name}
+                      </div>
+                      <div className="text-[11px] text-slate-500">16 radiateurs</div>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md shrink-0 ${
+                        z1Active
+                          ? 'bg-amber-100 text-amber-900'
+                          : 'bg-slate-200 text-slate-600'
+                      }`}
+                    >
+                      <Flame className={`w-3 h-3 ${z1Active ? 'text-amber-600' : 'opacity-50'}`} />
+                      {z1Active ? 'Chauffe active' : 'En veille'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-end justify-between gap-2">
+                    <div>
+                      <div className="text-2xl font-mono font-semibold tabular-nums text-slate-900">
+                        {state.zone1.roomTemp.toFixed(1)} <span className="text-sm font-normal text-slate-500">°C</span>
+                      </div>
+                      <div className={`text-[11px] font-mono font-medium mt-0.5 ${z1Delta.cls}`}>
+                        {z1Delta.text}
+                      </div>
+                    </div>
+                    <div className="text-right font-mono tabular-nums">
+                      <div className="text-[10px] font-sans text-slate-500">Départ eau</div>
+                      <div className="text-xs font-semibold text-sky-600">
+                        {state.zone1.flowTemp.toFixed(1)} °C
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
+                    <span>Consigne <strong className="text-slate-900">{state.zone1.targetRoomTemp.toFixed(1)} °C</strong></span>
+                    <span>Ret. {state.zone1.returnTemp.toFixed(1)}°</span>
+                  </div>
+                </div>
+
+                {/* Zone 2 */}
+                <div
+                  className={`border rounded-xl p-3.5 space-y-2.5 transition-colors ${
+                    z2Active
+                      ? 'bg-amber-50/40 border-amber-300'
+                      : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900 truncate">
+                        {state.zone2.name}
+                      </div>
+                      <div className="text-[11px] text-slate-500">1 radiateur</div>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md shrink-0 ${
+                        z2Active
+                          ? 'bg-amber-100 text-amber-900'
+                          : 'bg-slate-200 text-slate-600'
+                      }`}
+                    >
+                      <Flame className={`w-3 h-3 ${z2Active ? 'text-amber-600' : 'opacity-50'}`} />
+                      {z2Active ? 'Chauffe active' : 'En veille'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-end justify-between gap-2">
+                    <div>
+                      <div className="text-2xl font-mono font-semibold tabular-nums text-slate-900">
+                        {state.zone2.roomTemp.toFixed(1)} <span className="text-sm font-normal text-slate-500">°C</span>
+                      </div>
+                      <div className={`text-[11px] font-mono font-medium mt-0.5 ${z2Delta.cls}`}>
+                        {z2Delta.text}
+                      </div>
+                    </div>
+                    <div className="text-right font-mono tabular-nums">
+                      <div className="text-[10px] font-sans text-slate-500">Départ eau</div>
+                      <div className="text-xs font-semibold text-sky-600">
+                        {state.zone2.flowTemp.toFixed(1)} °C
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
+                    <span>Consigne <strong className="text-slate-900">{state.zone2.targetRoomTemp.toFixed(1)} °C</strong></span>
+                    <span>Ret. {state.zone2.returnTemp.toFixed(1)}°</span>
+                  </div>
+                </div>
+
+                {/* Eau Chaude Sanitaire */}
+                <div
+                  className={`border rounded-xl p-3.5 space-y-2.5 transition-colors ${
+                    dhwActive
+                      ? 'bg-amber-50/40 border-amber-300'
+                      : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900 flex items-center gap-1 truncate">
+                        <Droplets className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        Eau Chaude Sanitaire
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Ballon {state.dhw.tankVolumeLiters} L · {state.dhw.mode === 'eco' ? 'Éco' : 'Normal'}
+                      </div>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md shrink-0 ${
+                        dhwActive
+                          ? 'bg-amber-100 text-amber-900'
+                          : 'bg-slate-200 text-slate-600'
+                      }`}
+                    >
+                      <Flame className={`w-3 h-3 ${dhwActive ? 'text-amber-600' : 'opacity-50'}`} />
+                      {dhwActive ? 'Chauffe active' : 'En veille'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-end justify-between gap-2">
+                    <div>
+                      <div className="text-2xl font-mono font-semibold tabular-nums text-slate-900">
+                        {state.dhw.tankTemp.toFixed(1)} <span className="text-sm font-normal text-slate-500">°C</span>
+                      </div>
+                      <div className={`text-[11px] font-mono font-medium mt-0.5 ${dhwDelta.cls}`}>
+                        {dhwDelta.text}
+                      </div>
+                    </div>
+                    <div className="text-right font-mono tabular-nums">
+                      <div className="text-[10px] font-sans text-slate-500">Boost</div>
+                      <div className="text-xs font-semibold text-slate-700">
+                        {state.dhw.forcedBoost ? 'Actif' : 'Auto'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
+                    <span>Consigne <strong className="text-slate-900">{state.dhw.targetTankTemp.toFixed(0)} °C</strong></span>
+                    <span>{dhwActive ? 'Charge ECS' : 'Maintien'}</span>
+                  </div>
+                </div>
               </div>
-              <div className="flex items-baseline justify-between">
-                <span className="text-2xl font-mono font-semibold tabular-nums text-slate-900">
-                  {state.dhw.tankTemp.toFixed(1)} °C
-                </span>
-                <span className="text-xs font-mono text-slate-500 tabular-nums">
-                  Cible {state.dhw.targetTankTemp.toFixed(0)} °C
-                </span>
-              </div>
-              <div className="text-[11px] font-mono text-slate-500">
-                Mode {state.dhw.mode === 'eco' ? 'Éco' : 'Normal'} ·{' '}
-                {state.dhw.forcedBoost ? 'Boost actif' : 'Auto'}
-              </div>
-            </div>
-          </div>
+            );
+          })()}
 
           {/* Mini timeline 00h -> now */}
           <div className="pt-2 border-t border-slate-100 space-y-2">
