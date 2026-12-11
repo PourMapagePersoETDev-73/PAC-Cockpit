@@ -3,6 +3,7 @@ import {
   Activity,
   BarChart3,
   CheckCircle2,
+  CloudSnow,
   Compass,
   Flame,
   Info,
@@ -12,14 +13,17 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Save,
   Sliders,
   Sparkles,
+  Trash2,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
 import type {
   DayZoneArchive,
   EcodanState,
+  SavedCustomScenario,
   SetpointProfile,
   VirtualScenarioResult,
 } from '../shared/types.ts';
@@ -43,6 +47,7 @@ interface SetpointSimulatorViewProps {
 const BASELINE_STORAGE_KEY = 'ecodan_optimizer_baseline_v2';
 const BASELINE_MANUAL_KEY = 'ecodan_optimizer_baseline_manual_v2';
 const CUSTOM_STORAGE_KEY = 'ecodan_optimizer_custom_v2';
+const SAVED_SCENARIOS_KEY = 'ecodan_saved_scenarios_v1';
 
 function loadStoredProfile(key: string, fallback: SetpointProfile): SetpointProfile {
   try {
@@ -78,12 +83,62 @@ function loadStoredProfile(key: string, fallback: SetpointProfile): SetpointProf
   return fallback;
 }
 
+function loadSavedScenarios(): SavedCustomScenario[] {
+  try {
+    const raw = window.localStorage.getItem(SAVED_SCENARIOS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is SavedCustomScenario =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as SavedCustomScenario).id === 'string' &&
+        typeof (item as SavedCustomScenario).name === 'string' &&
+        typeof (item as SavedCustomScenario).profile === 'object'
+    );
+  } catch {
+    return [];
+  }
+}
+
 function formatDuration(minutes: number): string {
   const m = Math.max(0, Math.round(minutes));
   const h = Math.floor(m / 60);
   const rem = m % 60;
   if (h === 0) return `${rem} min`;
   return `${h}h ${String(rem).padStart(2, '0')}m`;
+}
+
+function formatDailyEuroVerdict(deltaCostEur: number): {
+  kind: 'saving' | 'cost' | 'neutral';
+  shortLabel: string;
+  headline: string;
+  subline: string;
+} {
+  if (deltaCostEur <= -0.02) {
+    const gain = Math.abs(deltaCostEur);
+    return {
+      kind: 'saving',
+      shortLabel: `Gagne ${gain.toFixed(2)} €/j`,
+      headline: `Économie estimée : vous gagnez ${gain.toFixed(2)} €/jour`,
+      subline: `Vous dépensez moins (~${(gain * 30).toFixed(0)} €/mois · ~${(gain * 150).toFixed(0)} € sur 150j de chauffe)`,
+    };
+  }
+  if (deltaCostEur >= 0.02) {
+    return {
+      kind: 'cost',
+      shortLabel: `Coûte +${deltaCostEur.toFixed(2)} €/j`,
+      headline: `Surcoût estimé : vous dépensez +${deltaCostEur.toFixed(2)} €/jour`,
+      subline: `Vous dépensez plus (~+${(deltaCostEur * 30).toFixed(0)} €/mois · ~+${(deltaCostEur * 150).toFixed(0)} € sur 150j de chauffe)`,
+    };
+  }
+  return {
+    kind: 'neutral',
+    shortLabel: 'Neutre (~0 €/j)',
+    headline: 'Bilan neutre : écart inférieur à 0,02 €/jour',
+    subline: 'Dépense quasi identique à votre réglage de référence',
+  };
 }
 
 function TempStepper({
@@ -119,7 +174,7 @@ function TempStepper({
         <span className="text-center font-mono text-sm font-semibold tabular-nums text-slate-900">
           {suffix === 'h'
             ? formatHourHalf(value)
-            : `${step < 1 ? value.toFixed(1) : String(value).padStart(2, '0')} ${suffix}`}
+            : `${step < 1 ? value.toFixed(1) : String(value)} ${suffix}`}
         </span>
         <button
           type="button"
@@ -142,6 +197,12 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
 
+  // Outdoor temperature test criterion
+  const [outdoorMode, setOutdoorMode] = useState<'measured' | 'custom'>('measured');
+  const [customOutdoorTemp, setCustomOutdoorTemp] = useState<number>(() =>
+    Math.round(state.telemetry.outdoorTemp)
+  );
+
   const [baselineProfile, setBaselineProfile] = useState<SetpointProfile>(() =>
     loadStoredProfile(BASELINE_STORAGE_KEY, DEFAULT_BASELINE_PROFILE)
   );
@@ -155,7 +216,12 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
   const [customProfile, setCustomProfile] = useState<SetpointProfile>(() =>
     loadStoredProfile(CUSTOM_STORAGE_KEY, DEFAULT_CUSTOM_PROFILE)
   );
-  const [selectedScenarioId, setSelectedScenarioId] = useState<string>('z2_always_21');
+  const [savedScenarios, setSavedScenarios] = useState<SavedCustomScenario[]>(loadSavedScenarios);
+  const [customName, setCustomName] = useState<string>('Mon scénario éco');
+  const [editingSavedId, setEditingSavedId] = useState<string | null>(null);
+  const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+
+  const [selectedScenarioId, setSelectedScenarioId] = useState<string>('custom');
   const [hoverHourIdx, setHoverHourIdx] = useState<number | null>(null);
   const [editBaselineOpen, setEditBaselineOpen] = useState(false);
 
@@ -186,6 +252,14 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
       // ignore
     }
   }, [customProfile]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SAVED_SCENARIOS_KEY, JSON.stringify(savedScenarios));
+    } catch {
+      // ignore
+    }
+  }, [savedScenarios]);
 
   const tariffKey = `${state.tariff.plan}|${state.tariff.basePriceEur}|${state.tariff.hpPriceEur}|${state.tariff.hcPriceEur}|${state.connection.source}`;
 
@@ -229,8 +303,9 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
         state,
         weekHistory,
         baseMode,
+        simulatedOutdoorAvg: outdoorMode === 'custom' ? customOutdoorTemp : null,
       }),
-    [state, weekHistory, baseMode]
+    [state, weekHistory, baseMode, outdoorMode, customOutdoorTemp]
   );
 
   const scenarios: VirtualScenarioResult[] = useMemo(
@@ -238,15 +313,22 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
       buildPresetScenarios({
         baselineProfile,
         customProfile,
+        customName,
+        savedScenarios,
         calibration,
         tariff: state.tariff,
       }),
-    [baselineProfile, customProfile, calibration, state.tariff]
+    [baselineProfile, customProfile, customName, savedScenarios, calibration, state.tariff]
   );
 
   const baselineScenario = scenarios[0];
+  const liveCustomScenario =
+    scenarios.find((s) => s.id === 'custom') ?? scenarios[scenarios.length - 1] ?? baselineScenario;
   const selectedScenario =
-    scenarios.find((s) => s.id === selectedScenarioId) ?? scenarios[2] ?? baselineScenario;
+    scenarios.find((s) => s.id === selectedScenarioId) ?? liveCustomScenario ?? baselineScenario;
+
+  const liveVerdict = formatDailyEuroVerdict(liveCustomScenario.deltaCostEur);
+  const selectedVerdict = formatDailyEuroVerdict(selectedScenario.deltaCostEur);
 
   const insights = useMemo(
     () =>
@@ -267,9 +349,8 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
     )
   );
   const inspectedHour =
-    selectedScenario.hourlyComparison[
-      hoverHourIdx !== null ? hoverHourIdx : 7
-    ] ?? selectedScenario.hourlyComparison[0];
+    selectedScenario.hourlyComparison[hoverHourIdx !== null ? hoverHourIdx : 7] ??
+    selectedScenario.hourlyComparison[0];
 
   const totalRegimeKwh = Math.max(
     0.01,
@@ -279,9 +360,58 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
       (consolidated?.dhwElecKwh ?? 0)
   );
 
+  const handleSaveCustomScenario = (asNewCopy = false) => {
+    const cleanName = customName.trim() || `Scénario ${savedScenarios.length + 1}`;
+    const nowIso = new Date().toISOString();
+
+    if (editingSavedId && !asNewCopy) {
+      setSavedScenarios((prev) =>
+        prev.map((sc) =>
+          sc.id === editingSavedId
+            ? { ...sc, name: cleanName, profile: { ...customProfile }, updatedAt: nowIso }
+            : sc
+        )
+      );
+      setSelectedScenarioId(editingSavedId);
+      setSaveFeedback(`« ${cleanName} » mis à jour`);
+    } else {
+      const newId = `saved_${Date.now()}`;
+      const next: SavedCustomScenario = {
+        id: newId,
+        name: cleanName,
+        profile: { ...customProfile },
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      setSavedScenarios((prev) => [...prev, next]);
+      setEditingSavedId(newId);
+      setSelectedScenarioId(newId);
+      setSaveFeedback(`« ${cleanName} » enregistré`);
+    }
+    setTimeout(() => setSaveFeedback(null), 3000);
+  };
+
+  const handleLoadSavedScenario = (sc: SavedCustomScenario) => {
+    setCustomProfile({ ...sc.profile });
+    setCustomName(sc.name);
+    setEditingSavedId(sc.id);
+    setSelectedScenarioId(sc.id);
+  };
+
+  const handleDeleteSavedScenario = (id: string) => {
+    setSavedScenarios((prev) => prev.filter((sc) => sc.id !== id));
+    if (editingSavedId === id) setEditingSavedId(null);
+    if (selectedScenarioId === id) setSelectedScenarioId('custom');
+  };
+
+  const updateCustomProfile = (updater: (prev: SetpointProfile) => SetpointProfile) => {
+    setCustomProfile(updater);
+    setSelectedScenarioId('custom');
+  };
+
   return (
     <div className="space-y-6">
-      {/* Top Header: Calibration Status & Period Selector */}
+      {/* Top Header: Calibration Status & Period + Outdoor Weather Selector */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
@@ -290,14 +420,13 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                 <Compass className="w-4 h-4 text-sky-600" />
                 Suivi consolidé &amp; Simulateur de consignes
               </h2>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-medium rounded-md border bg-emerald-50 text-emerald-800 border-emerald-200">
-                <Sparkles className="w-3 h-3" />
+              <span className="text-xs text-emerald-700 font-medium flex items-center gap-1">
+                <Sparkles className="w-3.5 h-3.5" />
                 {calibration.sourceLabel}
               </span>
             </div>
             <p className="text-xs text-slate-500">
-              Comparez la consommation réelle par régime (Z1, Z2, Z1+2, ECS) avec des réglages
-              virtuels calibrés en continu sur vos relevés MELCloud.
+              Testez vos consignes Z1/Z2 et la température extérieure en direct pour savoir immédiatement combien vous économisez ou dépensez par jour (€).
             </p>
           </div>
 
@@ -343,6 +472,98 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
           </div>
         </div>
 
+        {/* Outdoor Temperature Criterion Strip */}
+        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+              <CloudSnow className="w-4 h-4 text-sky-600" />
+              Critère température extérieure :
+            </span>
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setOutdoorMode('measured')}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  outdoorMode === 'measured'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Mesurée ({calibration.measuredOutdoorAvg.toFixed(1)} °C)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (outdoorMode === 'measured') {
+                    setCustomOutdoorTemp(Math.round(calibration.measuredOutdoorAvg));
+                  }
+                  setOutdoorMode('custom');
+                }}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  outdoorMode === 'custom'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Simuler T° ext
+              </button>
+            </div>
+          </div>
+
+          {outdoorMode === 'custom' ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
+                <button
+                  type="button"
+                  onClick={() => setCustomOutdoorTemp((t) => Math.max(-12, t - 1))}
+                  disabled={customOutdoorTemp <= -12}
+                  aria-label="Baisser température extérieure simulée"
+                  className="w-7 h-7 inline-flex items-center justify-center rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <span className="w-16 text-center font-mono text-xs font-semibold tabular-nums text-sky-700">
+                  {customOutdoorTemp.toFixed(1)} °C
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCustomOutdoorTemp((t) => Math.min(18, t + 1))}
+                  disabled={customOutdoorTemp >= 18}
+                  aria-label="Augmenter température extérieure simulée"
+                  className="w-7 h-7 inline-flex items-center justify-center rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex items-center gap-1">
+                {[
+                  { label: 'Gel -2°', val: -2 },
+                  { label: 'Froid 2°', val: 2 },
+                  { label: 'Frais 7°', val: 7 },
+                  { label: 'Doux 12°', val: 12 },
+                ].map((preset) => (
+                  <button
+                    key={preset.val}
+                    type="button"
+                    onClick={() => setCustomOutdoorTemp(preset.val)}
+                    className={`px-2 py-1 text-[11px] font-medium rounded border transition-colors whitespace-nowrap ${
+                      customOutdoorTemp === preset.val
+                        ? 'bg-sky-600 text-white border-sky-600'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <span className="text-xs font-mono tabular-nums text-slate-500">
+              Profil météo horaire réel ({calibration.measuredOutdoorAvg.toFixed(1)} °C moy.)
+            </span>
+          )}
+        </div>
+
         {historyError && (
           <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
             Calibration multi-jours partielle ({historyError}) · repli sur les relevés du jour/hier.
@@ -360,7 +581,10 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
               <span className="font-mono tabular-nums text-slate-600">
                 Total {consolidated.totalElecKwh.toFixed(1)} kWh él. ·{' '}
                 {consolidated.totalCostEur.toFixed(2)} € · COP {consolidated.avgCop.toFixed(2)} ·
-                T° ext {calibration.outdoorAvg.toFixed(1)} °C
+                T° ext mesurée {calibration.measuredOutdoorAvg.toFixed(1)} °C
+                {calibration.isOutdoorSimulated
+                  ? ` → simulée ${calibration.outdoorAvg.toFixed(1)} °C`
+                  : ''}
               </span>
             </div>
 
@@ -438,18 +662,18 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
         )}
       </div>
 
-      {/* Baseline Profile + Custom Scenario Controls */}
+      {/* Baseline Profile + Custom Scenario Controls + Live €/jour Verdict */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Left: Baseline & Custom Virtual Sliders */}
+        {/* Left: Baseline & Custom Virtual Sliders + Save Multiple Scenarios */}
         <div className="xl:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <div>
               <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                 <Sliders className="w-4 h-4 text-sky-600" />
-                Consignes de référence &amp; Scénario perso
+                Tester &amp; enregistrer un scénario
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Base actuelle : Z1 {baselineProfile.z1DayTemp.toFixed(1)}°/{baselineProfile.z1NightTemp.toFixed(1)}° ({formatHourHalf(baselineProfile.dayStartHour)}–{formatHourHalf(baselineProfile.nightStartHour)}) · Z2 {baselineProfile.z2DayTemp.toFixed(1)}°/{baselineProfile.z2NightTemp.toFixed(1)}° ({formatHourHalf(baselineProfile.z2DayStartHour ?? baselineProfile.dayStartHour)}–{formatHourHalf(baselineProfile.nightStartHour)})
+                Base actuelle : Z1 {baselineProfile.z1DayTemp.toFixed(1)}°/{baselineProfile.z1NightTemp.toFixed(1)}° · Z2 {baselineProfile.z2DayTemp.toFixed(1)}°/{baselineProfile.z2NightTemp.toFixed(1)}°
               </p>
             </div>
             <button
@@ -516,16 +740,53 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
             </div>
           )}
 
+          {/* Live €/jour Verdict Banner directly above steppers */}
+          <div
+            className={`rounded-xl border p-3.5 space-y-1.5 transition-colors ${
+              liveVerdict.kind === 'saving'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : liveVerdict.kind === 'cost'
+                ? 'bg-amber-50 border-amber-200 text-amber-900'
+                : 'bg-slate-50 border-slate-200 text-slate-900'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold flex items-center gap-1.5">
+                {liveVerdict.kind === 'saving' ? (
+                  <TrendingDown className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : liveVerdict.kind === 'cost' ? (
+                  <TrendingUp className="w-4 h-4 text-amber-600 shrink-0" />
+                ) : (
+                  <Activity className="w-4 h-4 text-slate-500 shrink-0" />
+                )}
+                Calcul en direct (+ / -)
+              </span>
+              <span className="text-[11px] font-mono tabular-nums">
+                T° ext {calibration.outdoorAvg.toFixed(1)} °C
+              </span>
+            </div>
+            <div className="text-sm font-semibold tabular-nums">{liveVerdict.headline}</div>
+            <div className="text-xs opacity-90">{liveVerdict.subline}</div>
+            <div className="pt-1.5 border-t border-black/10 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
+              <span>Référence : {baselineScenario.dailyCostEur.toFixed(2)} €/j</span>
+              <span>→</span>
+              <span className="font-semibold">
+                Ce test : {liveCustomScenario.dailyCostEur.toFixed(2)} €/j ({liveCustomScenario.dailyElecKwh.toFixed(1)} kWh)
+              </span>
+            </div>
+          </div>
+
           {/* Custom Virtual Scenario Editor */}
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-800">
-                Tester un réglage virtuel personnalisé
+                Réglages testés (mise à jour immédiate)
               </span>
               <button
                 type="button"
                 onClick={() => {
                   setCustomProfile(DEFAULT_CUSTOM_PROFILE);
+                  setEditingSavedId(null);
                   setSelectedScenarioId('custom');
                 }}
                 className="text-[11px] font-medium text-slate-500 hover:text-slate-800 inline-flex items-center gap-1"
@@ -539,34 +800,22 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
               <TempStepper
                 label="Zone 1 · Jour"
                 value={customProfile.z1DayTemp}
-                onChange={(v) => {
-                  setCustomProfile((p) => ({ ...p, z1DayTemp: v }));
-                  setSelectedScenarioId('custom');
-                }}
+                onChange={(v) => updateCustomProfile((p) => ({ ...p, z1DayTemp: v }))}
               />
               <TempStepper
                 label="Zone 1 · Nuit"
                 value={customProfile.z1NightTemp}
-                onChange={(v) => {
-                  setCustomProfile((p) => ({ ...p, z1NightTemp: v }));
-                  setSelectedScenarioId('custom');
-                }}
+                onChange={(v) => updateCustomProfile((p) => ({ ...p, z1NightTemp: v }))}
               />
               <TempStepper
                 label="Zone 2 · Jour"
                 value={customProfile.z2DayTemp}
-                onChange={(v) => {
-                  setCustomProfile((p) => ({ ...p, z2DayTemp: v }));
-                  setSelectedScenarioId('custom');
-                }}
+                onChange={(v) => updateCustomProfile((p) => ({ ...p, z2DayTemp: v }))}
               />
               <TempStepper
                 label="Zone 2 · Nuit"
                 value={customProfile.z2NightTemp}
-                onChange={(v) => {
-                  setCustomProfile((p) => ({ ...p, z2NightTemp: v }));
-                  setSelectedScenarioId('custom');
-                }}
+                onChange={(v) => updateCustomProfile((p) => ({ ...p, z2NightTemp: v }))}
               />
               <TempStepper
                 label="Passage Jour Z1"
@@ -575,10 +824,7 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                 max={10}
                 step={0.5}
                 suffix="h"
-                onChange={(v) => {
-                  setCustomProfile((p) => ({ ...p, dayStartHour: v }));
-                  setSelectedScenarioId('custom');
-                }}
+                onChange={(v) => updateCustomProfile((p) => ({ ...p, dayStartHour: v }))}
               />
               <TempStepper
                 label="Passage Jour Z2"
@@ -587,10 +833,7 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                 max={11}
                 step={0.5}
                 suffix="h"
-                onChange={(v) => {
-                  setCustomProfile((p) => ({ ...p, z2DayStartHour: v }));
-                  setSelectedScenarioId('custom');
-                }}
+                onChange={(v) => updateCustomProfile((p) => ({ ...p, z2DayStartHour: v }))}
               />
               <TempStepper
                 label="Passage Nuit"
@@ -599,24 +842,108 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                 max={23}
                 step={0.5}
                 suffix="h"
-                onChange={(v) => {
-                  setCustomProfile((p) => ({ ...p, nightStartHour: v }));
-                  setSelectedScenarioId('custom');
-                }}
+                onChange={(v) => updateCustomProfile((p) => ({ ...p, nightStartHour: v }))}
               />
             </div>
 
-            <button
-              type="button"
-              onClick={() => setSelectedScenarioId('custom')}
-              className={`w-full py-2 px-3 rounded-lg text-xs font-semibold border transition-colors ${
-                selectedScenarioId === 'custom'
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              Afficher « Mon scénario personnalisé » sur le graphique
-            </button>
+            {/* Name + Save Scenario Controls */}
+            <div className="pt-2 border-t border-slate-100 space-y-2">
+              <label className="block text-[11px] font-semibold text-slate-600">
+                Nommer et enregistrer ce scénario personnalisé
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={customName}
+                  onChange={(e) => setCustomName(e.target.value)}
+                  maxLength={40}
+                  placeholder="Ex: Grand froid Z1 19.5° + Z2 21°"
+                  className="flex-1 min-w-[160px] px-3 py-2 text-xs rounded-lg border border-slate-200 bg-white text-slate-900 focus:outline-none focus:border-sky-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleSaveCustomScenario(false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-sky-600 text-white hover:bg-sky-700 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {editingSavedId ? 'Mettre à jour' : 'Enregistrer'}
+                </button>
+                {editingSavedId && (
+                  <button
+                    type="button"
+                    onClick={() => handleSaveCustomScenario(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Nouveau
+                  </button>
+                )}
+              </div>
+              {saveFeedback && (
+                <div className="text-xs text-emerald-700 font-medium">{saveFeedback}</div>
+              )}
+            </div>
+
+            {/* Saved Custom Scenarios List */}
+            {savedScenarios.length > 0 && (
+              <div className="pt-2 border-t border-slate-100 space-y-2">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                  <span>Mes scénarios enregistrés ({savedScenarios.length})</span>
+                  <span className="text-[11px] font-normal text-slate-500">
+                    Cliquer pour charger
+                  </span>
+                </div>
+                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                  {savedScenarios.map((sc) => {
+                    const sim = scenarios.find((s) => s.id === sc.id);
+                    const v = sim ? formatDailyEuroVerdict(sim.deltaCostEur) : null;
+                    const active = selectedScenarioId === sc.id || editingSavedId === sc.id;
+                    return (
+                      <div
+                        key={sc.id}
+                        className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-xs transition-colors ${
+                          active
+                            ? 'bg-sky-50 border-sky-300'
+                            : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleLoadSavedScenario(sc)}
+                          className="flex-1 text-left min-w-0"
+                        >
+                          <div className="font-semibold text-slate-900 truncate">{sc.name}</div>
+                          <div className="text-[11px] font-mono text-slate-500 truncate">
+                            Z1 {sc.profile.z1DayTemp.toFixed(1)}°/{sc.profile.z1NightTemp.toFixed(1)}° · Z2 {sc.profile.z2DayTemp.toFixed(1)}°/{sc.profile.z2NightTemp.toFixed(1)}°
+                          </div>
+                        </button>
+                        {v && (
+                          <span
+                            className={`text-[11px] font-mono font-semibold whitespace-nowrap shrink-0 ${
+                              v.kind === 'saving'
+                                ? 'text-emerald-700'
+                                : v.kind === 'cost'
+                                ? 'text-amber-700'
+                                : 'text-slate-600'
+                            }`}
+                          >
+                            {v.shortLabel}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          aria-label={`Supprimer ${sc.name}`}
+                          onClick={() => handleDeleteSavedScenario(sc.id)}
+                          className="p-1.5 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -633,17 +960,15 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
             <div className="flex items-center gap-2 text-xs font-mono tabular-nums">
               <span
                 className={`px-2.5 py-1 rounded-lg border font-semibold ${
-                  selectedScenario.deltaCostEur <= -0.05
+                  selectedVerdict.kind === 'saving'
                     ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                    : selectedScenario.deltaCostEur >= 0.05
+                    : selectedVerdict.kind === 'cost'
                     ? 'bg-amber-50 text-amber-800 border-amber-200'
                     : 'bg-slate-100 text-slate-700 border-slate-200'
                 }`}
               >
-                {selectedScenario.deltaElecKwh > 0 ? '+' : ''}
-                {selectedScenario.deltaElecKwh.toFixed(1)} kWh/j ·{' '}
-                {selectedScenario.deltaCostEur > 0 ? '+' : ''}
-                {selectedScenario.deltaCostEur.toFixed(2)} €/j
+                {selectedVerdict.shortLabel} · {selectedScenario.deltaElecKwh > 0 ? '+' : ''}
+                {selectedScenario.deltaElecKwh.toFixed(1)} kWh/j
               </span>
             </div>
           </div>
@@ -679,7 +1004,12 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
               }
             }
             const fmtK = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)} kWh`;
-            const fmtC = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)} €`;
+            const fmtEuroAction = (v: number) =>
+              v <= -0.02
+                ? `Gagne ${Math.abs(v).toFixed(2)} €`
+                : v >= 0.02
+                ? `Coûte +${v.toFixed(2)} €`
+                : '0.00 €';
             const mEnd = (dStart + 2) % 24;
 
             return (
@@ -689,7 +1019,7 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                     Nuit ({formatHourHalf(nStart)}–{formatHourHalf(dStart)})
                   </div>
                   <div className="font-semibold text-slate-900 mt-0.5">
-                    {fmtK(nightDelta)} · {fmtC(nightCost)}
+                    {fmtK(nightDelta)} · {fmtEuroAction(nightCost)}
                   </div>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
@@ -697,7 +1027,7 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                     Relance ({formatHourHalf(dStart)}–{formatHourHalf(mEnd)})
                   </div>
                   <div className="font-semibold text-slate-900 mt-0.5">
-                    {fmtK(morningDelta)} · {fmtC(morningCost)}
+                    {fmtK(morningDelta)} · {fmtEuroAction(morningCost)}
                   </div>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
@@ -705,7 +1035,7 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                     Reste journée ({formatHourHalf(mEnd)}–{formatHourHalf(nStart)})
                   </div>
                   <div className="font-semibold text-slate-900 mt-0.5">
-                    {fmtK(dayDelta)} · {fmtC(dayCost)}
+                    {fmtK(dayDelta)} · {fmtEuroAction(dayCost)}
                   </div>
                 </div>
               </div>
@@ -715,15 +1045,16 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
           {inspectedHour && (
             <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
               <span className="font-semibold text-slate-900">
-                Créneau {inspectedHour.label} (T° ext {calibration.hourlyOutdoorTemp[inspectedHour.hour]?.toFixed(1)} °C)
+                Créneau {inspectedHour.label} (T° ext{' '}
+                {calibration.hourlyOutdoorTemp[inspectedHour.hour]?.toFixed(1)} °C)
               </span>
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-slate-600">
-                  Réel : <strong>{inspectedHour.baselineElecKwh.toFixed(2)} kWh</strong> (
+                  Réf. : <strong>{inspectedHour.baselineElecKwh.toFixed(2)} kWh</strong> (
                   {inspectedHour.baselineCostEur.toFixed(2)} €)
                 </span>
                 <span className="text-sky-700">
-                  Virtuel : <strong>{inspectedHour.scenarioElecKwh.toFixed(2)} kWh</strong> (
+                  Scénario : <strong>{inspectedHour.scenarioElecKwh.toFixed(2)} kWh</strong> (
                   {inspectedHour.scenarioCostEur.toFixed(2)} €)
                 </span>
               </div>
@@ -802,7 +1133,7 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                         cx={xc}
                         cy={sy}
                         r={isHover ? 4.5 : 3}
-                        fill={selectedScenario.deltaElecKwh <= 0 ? '#059669' : '#0284C7'}
+                        fill={selectedScenario.deltaCostEur <= 0 ? '#059669' : '#0284C7'}
                         stroke="#FFFFFF"
                         strokeWidth={1.5}
                       />
@@ -822,7 +1153,7 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
 
                 <polyline
                   fill="none"
-                  stroke={selectedScenario.deltaElecKwh <= 0 ? '#059669' : '#0284C7'}
+                  stroke={selectedScenario.deltaCostEur <= 0 ? '#059669' : '#0284C7'}
                   strokeWidth={2.25}
                   points={scenarioPoints}
                 />
@@ -834,12 +1165,12 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
             <div className="flex items-center gap-4">
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-3 h-3 rounded-xs bg-slate-300 inline-block" />
-                Référence mesurée
+                Référence ({calibration.outdoorAvg.toFixed(1)} °C ext)
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span
                   className={`w-3 h-1 inline-block rounded ${
-                    selectedScenario.deltaElecKwh <= 0 ? 'bg-emerald-600' : 'bg-sky-600'
+                    selectedScenario.deltaCostEur <= 0 ? 'bg-emerald-600' : 'bg-sky-600'
                   }`}
                 />
                 Scénario virtuel sélectionné
@@ -858,10 +1189,10 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
           <div>
             <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
               <Activity className="w-4 h-4 text-slate-500" />
-              Comparatif des réglages virtuels (cliquez sur un scénario pour l’inspecter)
+              Comparatif des réglages virtuels (T° ext {calibration.outdoorAvg.toFixed(1)} °C)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Chaque scénario intègre la loi d’eau, le coût de relance matinale, les Heures Creuses et l’impact des cycles courts Zone 2.
+              Inclut les scénarios prédéfinis, vos scénarios enregistrés et votre test en direct. Cliquez sur une ligne pour l’afficher sur le graphique.
             </p>
           </div>
         </div>
@@ -873,19 +1204,18 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                 <th className="text-left font-medium py-2.5 pr-4">Scénario</th>
                 <th className="text-right font-medium py-2.5 px-2.5">Z1 / Z2</th>
                 <th className="text-right font-medium py-2.5 px-2.5">Élec / jour</th>
-                <th className="text-right font-medium py-2.5 px-2.5">Écart vs Actuel</th>
                 <th className="text-right font-medium py-2.5 px-2.5">Coût / jour</th>
+                <th className="text-right font-medium py-2.5 px-2.5">Gain / Surcoût (€/j)</th>
                 <th className="text-right font-medium py-2.5 px-2.5">COP est.</th>
-                <th className="text-right font-medium py-2.5 px-2.5">Cycles courts Z2</th>
-                <th className="text-right font-medium py-2.5 pl-2.5">Impact saison (150j)</th>
+                <th className="text-right font-medium py-2.5 px-2.5">Courts cycles Z2</th>
+                <th className="text-right font-medium py-2.5 pl-2.5">Bilan saison (150j)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {scenarios.map((sc) => {
                 const isSelected = sc.id === selectedScenario.id;
                 const isBaseline = sc.id === 'baseline';
-                const isSaving = sc.deltaCostEur <= -0.04;
-                const isCosting = sc.deltaCostEur >= 0.04;
+                const v = formatDailyEuroVerdict(sc.deltaCostEur);
                 return (
                   <tr
                     key={sc.id}
@@ -900,14 +1230,21 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                           className={`w-2 h-2 rounded-full shrink-0 ${
                             isSelected
                               ? 'bg-sky-600'
-                              : isSaving
+                              : v.kind === 'saving'
                               ? 'bg-emerald-500'
+                              : v.kind === 'cost'
+                              ? 'bg-amber-500'
                               : 'bg-slate-300'
                           }`}
                         />
                         <div>
-                          <div className="font-semibold text-slate-900 whitespace-nowrap">
-                            {sc.name}
+                          <div className="font-semibold text-slate-900 whitespace-nowrap flex items-center gap-2">
+                            <span>{sc.name}</span>
+                            {sc.isCustomSaved && (
+                              <span className="text-[10px] font-medium text-sky-700">
+                                · Enregistré
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-slate-500">{sc.description}</div>
                         </div>
@@ -921,8 +1258,18 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                         Z2 {sc.profile.z2DayTemp.toFixed(1)}°/{sc.profile.z2NightTemp.toFixed(1)}°
                       </div>
                     </td>
+                    <td className="py-3 px-2.5 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                      <div className="font-semibold">{sc.dailyElecKwh.toFixed(1)} kWh</div>
+                      {!isBaseline && (
+                        <div className="text-[11px] text-slate-500">
+                          {sc.deltaElecKwh > 0 ? '+' : ''}
+                          {sc.deltaElecKwh.toFixed(1)} kWh ({sc.deltaPct > 0 ? '+' : ''}
+                          {sc.deltaPct.toFixed(1)}%)
+                        </div>
+                      )}
+                    </td>
                     <td className="py-3 px-2.5 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
-                      {sc.dailyElecKwh.toFixed(1)} kWh
+                      {sc.dailyCostEur.toFixed(2)} €
                     </td>
                     <td className="py-3 px-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                       {isBaseline ? (
@@ -930,26 +1277,21 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                       ) : (
                         <span
                           className={`inline-flex items-center gap-1 font-semibold ${
-                            isSaving
+                            v.kind === 'saving'
                               ? 'text-emerald-700'
-                              : isCosting
+                              : v.kind === 'cost'
                               ? 'text-amber-700'
                               : 'text-slate-600'
                           }`}
                         >
-                          {isSaving ? (
+                          {v.kind === 'saving' ? (
                             <TrendingDown className="w-3.5 h-3.5" />
-                          ) : isCosting ? (
+                          ) : v.kind === 'cost' ? (
                             <TrendingUp className="w-3.5 h-3.5" />
                           ) : null}
-                          {sc.deltaElecKwh > 0 ? '+' : ''}
-                          {sc.deltaElecKwh.toFixed(1)} kWh ({sc.deltaPct > 0 ? '+' : ''}
-                          {sc.deltaPct.toFixed(1)}%)
+                          {v.shortLabel}
                         </span>
                       )}
-                    </td>
-                    <td className="py-3 px-2.5 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
-                      {sc.dailyCostEur.toFixed(2)} €
                     </td>
                     <td className="py-3 px-2.5 text-right font-mono tabular-nums text-emerald-700 font-medium">
                       {sc.avgCop.toFixed(2)}
@@ -976,8 +1318,11 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                               : 'text-slate-600'
                           }
                         >
-                          {sc.heatingSeasonSavingsEur >= 0 ? '+' : ''}
-                          {sc.heatingSeasonSavingsEur.toFixed(0)} €
+                          {sc.heatingSeasonSavingsEur >= 5
+                            ? `Gagne ${sc.heatingSeasonSavingsEur.toFixed(0)} €`
+                            : sc.heatingSeasonSavingsEur <= -5
+                            ? `Coûte +${Math.abs(sc.heatingSeasonSavingsEur).toFixed(0)} €`
+                            : '~0 €'}
                         </span>
                       )}
                     </td>
@@ -1021,7 +1366,7 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                     )}
                     <span>{ins.title}</span>
                   </div>
-                  <span className="text-[11px] font-mono font-semibold text-slate-700 bg-white border border-slate-200 rounded px-2 py-0.5 whitespace-nowrap shrink-0">
+                  <span className="text-[11px] font-mono font-semibold text-slate-700 whitespace-nowrap shrink-0">
                     {ins.impactLabel}
                   </span>
                 </div>

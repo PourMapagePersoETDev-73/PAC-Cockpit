@@ -215,12 +215,23 @@
 
 :root[data-theme="sombre"] .theme-shell .bg-sky-50,
 :root[data-theme="sombre"] .theme-shell .bg-sky-50\/60,
+:root[data-theme="sombre"] .theme-shell .bg-sky-50\/70,
+:root[data-theme="sombre"] .theme-shell .bg-sky-50\/80,
 :root[data-theme="sombre"] .theme-shell .bg-sky-100 {
   background-color: rgba(14, 165, 233, 0.18);
 }
 
-:root[data-theme="sombre"] .theme-shell .border-sky-200 {
-  border-color: rgba(56, 189, 248, 0.35);
+:root[data-theme="sombre"] .theme-shell .border-sky-200,
+:root[data-theme="sombre"] .theme-shell .border-sky-300 {
+  border-color: rgba(56, 189, 248, 0.38);
+}
+
+:root[data-theme="sombre"] .theme-shell .bg-slate-200 {
+  background-color: #1e293b;
+}
+
+:root[data-theme="sombre"] .theme-shell .border-black\/10 {
+  border-color: rgba(255, 255, 255, 0.12);
 }
 
 :root[data-theme="sombre"] .theme-shell input,

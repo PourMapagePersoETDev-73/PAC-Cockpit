@@ -391,5 +391,15 @@ export interface VirtualScenarioResult {
   estimatedShortCyclesReductionPct: number;
   hourlyComparison: VirtualScenarioHourlyPoint[];
   advice: string;
+  isCustomSaved?: boolean;
 }
+
+export interface SavedCustomScenario {
+  id: string;
+  name: string;
+  profile: SetpointProfile;
+  createdAt: string;
+  updatedAt: string;
+}
+
 

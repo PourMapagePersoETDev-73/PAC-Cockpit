@@ -2,6 +2,7 @@ import type {
   DayZoneArchive,
   EcodanState,
   EnergyHistoryPoint,
+  SavedCustomScenario,
   SetpointProfile,
   TariffConfig,
   VirtualScenarioHourlyPoint,
@@ -42,6 +43,8 @@ export interface OptimizerCalibration {
   calibrationHours: number;
   sourceLabel: string;
   outdoorAvg: number;
+  measuredOutdoorAvg: number;
+  isOutdoorSimulated: boolean;
   measuredCop: number;
   z1WeightShare: number;
   z2WeightShare: number;
@@ -387,8 +390,9 @@ export function buildOptimizerCalibration(params: {
   state: EcodanState;
   weekHistory?: DayZoneArchive[] | null;
   baseMode: OptimizerBaseMode;
+  simulatedOutdoorAvg?: number | null;
 }): OptimizerCalibration {
-  const { state, weekHistory, baseMode } = params;
+  const { state, weekHistory, baseMode, simulatedOutdoorAvg } = params;
   const validWeek = (weekHistory ?? []).filter(
     (d) =>
       d.zoneStats &&
@@ -440,15 +444,51 @@ export function buildOptimizerCalibration(params: {
     state.telemetry.outdoorTemp
   );
 
-  const avgOut =
+  const rawAvgOut =
     vectors.hourlyOutdoorTemp.reduce((a, b) => a + b, 0) / vectors.hourlyOutdoorTemp.length;
-  const measuredCop = clamp(
+  const rawMeasuredCop = clamp(
     baseSummary?.avgCop && baseSummary.avgCop > 1.2
       ? baseSummary.avgCop
       : state.telemetry.seasonalCop || 3.4,
     1.8,
     5.2
   );
+
+  // Apply outdoor temperature weather scenario shift if requested
+  const isOutdoorSimulated =
+    typeof simulatedOutdoorAvg === 'number' &&
+    Number.isFinite(simulatedOutdoorAvg) &&
+    Math.abs(simulatedOutdoorAvg - rawAvgOut) >= 0.05;
+  const outdoorShift = isOutdoorSimulated ? simulatedOutdoorAvg - rawAvgOut : 0;
+
+  let effectiveAvgOut = rawAvgOut;
+  let effectiveCop = rawMeasuredCop;
+  if (isOutdoorSimulated) {
+    const avgIndoorRef = 20.0;
+    let copAcc = 0;
+    for (let h = 0; h < 24; h++) {
+      const tMeas = vectors.hourlyOutdoorTemp[h];
+      const tSim = clamp(round1(tMeas + outdoorShift), -15, 22);
+      vectors.hourlyOutdoorTemp[h] = tSim;
+
+      const dhwH = Math.min(vectors.hourlyObservedElec[h], vectors.hourlyDhwElec[h]);
+      const spaceH = Math.max(0, vectors.hourlyObservedElec[h] - dhwH);
+      const dtMeas = Math.max(3.0, avgIndoorRef - tMeas);
+      const dtSim = Math.max(1.2, avgIndoorRef - tSim);
+      const loadRatio = tSim >= avgIndoorRef - 1.0 ? 0.15 : clamp(dtSim / dtMeas, 0.2, 2.5);
+      // Zubadan COP drops ~2.2%/°C colder outdoor temp and gains ~2.0%/°C warmer outdoor temp
+      const copFactor = clamp(1 + (tSim - tMeas) * 0.022, 0.62, 1.32);
+      const simSpaceElec = spaceH * (loadRatio / copFactor);
+      const simDhwElec = dhwH / clamp(1 + (tSim - tMeas) * 0.014, 0.72, 1.22);
+
+      vectors.hourlyDhwElec[h] = round2(simDhwElec);
+      vectors.hourlyObservedElec[h] = round2(simSpaceElec + simDhwElec);
+      copAcc += clamp(rawMeasuredCop * copFactor, 1.6, 5.4);
+    }
+    effectiveAvgOut =
+      vectors.hourlyOutdoorTemp.reduce((a, b) => a + b, 0) / vectors.hourlyOutdoorTemp.length;
+    effectiveCop = copAcc / 24;
+  }
 
   // Measure real Z1 vs Z2 hydraulic balance from active zones
   const z1ElecRef =
@@ -493,8 +533,10 @@ export function buildOptimizerCalibration(params: {
     calibrationDays: calDays,
     calibrationHours: calHours,
     sourceLabel,
-    outdoorAvg: round1(avgOut),
-    measuredCop: round2(measuredCop),
+    outdoorAvg: round1(effectiveAvgOut),
+    measuredOutdoorAvg: round1(rawAvgOut),
+    isOutdoorSimulated,
+    measuredCop: round2(effectiveCop),
     z1WeightShare: round2(z1WeightShare),
     z2WeightShare,
     z2SoloShare: round2(z2SoloShare),
@@ -837,10 +879,12 @@ export function simulateVirtualScenario(params: {
 export function buildPresetScenarios(params: {
   baselineProfile: SetpointProfile;
   customProfile: SetpointProfile;
+  customName?: string;
+  savedScenarios?: SavedCustomScenario[];
   calibration: OptimizerCalibration;
   tariff: TariffConfig;
 }): VirtualScenarioResult[] {
-  const { baselineProfile, customProfile, calibration, tariff } = params;
+  const { baselineProfile, customProfile, customName, savedScenarios, calibration, tariff } = params;
 
   const baseline = simulateVirtualScenario({
     id: 'baseline',
@@ -857,6 +901,7 @@ export function buildPresetScenarios(params: {
     name: string;
     description: string;
     profile: SetpointProfile;
+    isCustomSaved?: boolean;
   }> = [
     {
       id: 'z2_always_22',
@@ -901,9 +946,16 @@ export function buildPresetScenarios(params: {
         z2NightTemp: 19.0,
       },
     },
+    ...(savedScenarios ?? []).map((sc) => ({
+      id: sc.id,
+      name: sc.name,
+      description: `Perso enregistré · Z1 ${sc.profile.z1DayTemp.toFixed(1)}°/${sc.profile.z1NightTemp.toFixed(1)}° · Z2 ${sc.profile.z2DayTemp.toFixed(1)}°/${sc.profile.z2NightTemp.toFixed(1)}°`,
+      profile: sc.profile,
+      isCustomSaved: true,
+    })),
     {
       id: 'custom',
-      name: 'Mon scénario personnalisé',
+      name: customName?.trim() ? `Test en direct : ${customName.trim()}` : 'Mon test en direct',
       description: `Z1 ${customProfile.z1DayTemp.toFixed(1)}°/${customProfile.z1NightTemp.toFixed(1)}° · Z2 ${customProfile.z2DayTemp.toFixed(1)}°/${customProfile.z2NightTemp.toFixed(1)}°`,
       profile: customProfile,
     },
@@ -911,15 +963,19 @@ export function buildPresetScenarios(params: {
 
   return [
     baseline,
-    ...defs.map((d) =>
-      simulateVirtualScenario({
-        ...d,
+    ...defs.map((d) => ({
+      ...simulateVirtualScenario({
+        id: d.id,
+        name: d.name,
+        description: d.description,
+        profile: d.profile,
         baselineProfile,
         calibration,
         tariff,
         baselineResult: baseline,
-      })
-    ),
+      }),
+      isCustomSaved: d.isCustomSaved,
+    })),
   ];
 }
 

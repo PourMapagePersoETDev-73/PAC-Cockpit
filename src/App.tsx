@@ -5,6 +5,7 @@ import {
   ArrowDownCircle,
   BarChart3,
   Compass,
+  Home,
   LayoutGrid,
   LineChart,
   Link2,
@@ -54,8 +55,10 @@ import { ThemeSelectorView } from './components/ThemeSelectorView.tsx';
 import { UpdateModal } from './components/UpdateModal.tsx';
 import { ZoneStatsView } from './components/ZoneStatsView.tsx';
 import { SetpointSimulatorView } from './components/SetpointSimulatorView.tsx';
+import { DashboardView } from './components/DashboardView.tsx';
 
 type NavTab =
+  | 'dashboard'
   | 'realtime'
   | 'zone_stats'
   | 'optimizer'
@@ -75,6 +78,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     heading: 'Cockpit Ecodan',
     items: [
+      { id: 'dashboard', label: 'Tableau de bord', icon: Home },
       { id: 'realtime', label: 'Temps réel', icon: Activity },
       { id: 'zone_stats', label: 'Stats par zone', icon: PieChart },
       { id: 'optimizer', label: 'Scénarios & Réglages', icon: Compass },
@@ -107,12 +111,120 @@ const SESSION_STORAGE_KEY = 'ecodan_session_token';
 const THEME_STORAGE_KEY = 'ecodan_theme';
 const VALID_THEMES: ThemeId[] = ['clair', 'sombre', 'bleu', 'vert'];
 
+const VERSION_DATE = '11 déc. 2026';
+
 function isMirrorTab(tab: NavTab): tab is MirrorSectionTab {
   return tab.startsWith('mirror_');
 }
 
+function BrandHeatLogo() {
+  return (
+    <svg
+      viewBox="0 0 36 36"
+      className="w-9 h-9 rounded-lg shrink-0"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="ecodanBrandGrad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#0284C7" />
+          <stop offset="100%" stopColor="#0D9488" />
+        </linearGradient>
+      </defs>
+      <rect width="36" height="36" rx="9" fill="url(#ecodanBrandGrad)" />
+      <rect
+        x="1"
+        y="1"
+        width="34"
+        height="34"
+        rx="8"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeOpacity="0.22"
+      />
+      <path
+        d="M11 23c1.6-2.8-1.6-5.2 0-8M18 23c1.6-2.8-1.6-5.2 0-8M25 23c1.6-2.8-1.6-5.2 0-8"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function ConnectionChainBadge({ connected }: { connected: boolean }) {
+  if (connected) {
+    return (
+      <div
+        title="Connecté à MELCloud Home"
+        className="inline-flex flex-col items-center justify-center px-2 py-0.5 shrink-0"
+      >
+        <svg viewBox="0 0 48 22" className="w-10 h-4" aria-hidden="true">
+          <rect
+            x="3"
+            y="4"
+            width="20"
+            height="14"
+            rx="7"
+            fill="none"
+            stroke="#16A34A"
+            strokeWidth="3.2"
+          />
+          <rect
+            x="25"
+            y="4"
+            width="20"
+            height="14"
+            rx="7"
+            fill="none"
+            stroke="#16A34A"
+            strokeWidth="3.2"
+          />
+          <line
+            x1="16"
+            y1="11"
+            x2="32"
+            y2="11"
+            stroke="#16A34A"
+            strokeWidth="3.2"
+            strokeLinecap="round"
+          />
+        </svg>
+        <span className="text-[9px] font-bold tracking-wider text-emerald-600 leading-none mt-0.5">
+          CONNECTÉ
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div
+      title="MELCloud non connecté (mode simulation)"
+      className="inline-flex flex-col items-center justify-center px-2 py-0.5 shrink-0"
+    >
+      <svg viewBox="0 0 48 28" className="w-10 h-5" aria-hidden="true">
+        <path
+          d="M17 9H11a5 5 0 0 0 0 10h6M31 9h6a5 5 0 0 1 0 10h-6"
+          fill="none"
+          stroke="#DC2626"
+          strokeWidth="3"
+          strokeLinecap="round"
+        />
+        <line x1="24" y1="2" x2="24" y2="6" stroke="#DC2626" strokeWidth="2.2" strokeLinecap="round" />
+        <line x1="24" y1="22" x2="24" y2="26" stroke="#DC2626" strokeWidth="2.2" strokeLinecap="round" />
+        <line x1="18" y1="4" x2="20.5" y2="7" stroke="#DC2626" strokeWidth="2" strokeLinecap="round" />
+        <line x1="30" y1="4" x2="27.5" y2="7" stroke="#DC2626" strokeWidth="2" strokeLinecap="round" />
+        <line x1="18" y1="24" x2="20.5" y2="21" stroke="#DC2626" strokeWidth="2" strokeLinecap="round" />
+        <line x1="30" y1="24" x2="27.5" y2="21" stroke="#DC2626" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+      <span className="text-[9px] font-bold tracking-wider text-red-600 leading-none">
+        DÉCONNECTÉ
+      </span>
+    </div>
+  );
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>('realtime');
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [appVersion, setAppVersion] = useState('V1.2');
@@ -486,7 +598,7 @@ export default function App() {
   );
 
   const activeNavTitle =
-    ALL_NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? 'Temps réel';
+    ALL_NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? 'Tableau de bord';
 
   const nowRef = state?.connection.lastSyncAt ? new Date(state.connection.lastSyncAt) : new Date();
   const parisFullDate = new Intl.DateTimeFormat('fr-FR', {
@@ -519,20 +631,30 @@ export default function App() {
     <div className="min-h-screen bg-[#F4F6F9] text-slate-900 flex theme-shell">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200">
-        <div className="h-16 px-6 flex items-center justify-between gap-2 border-b border-slate-200">
+        <div className="px-4 py-3 flex items-center justify-between gap-2.5 border-b border-slate-200">
           <a
             href="#top"
             onClick={(e) => {
               e.preventDefault();
-              setActiveTab('realtime');
+              setActiveTab('dashboard');
             }}
-            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="flex items-center gap-2.5 min-w-0"
           >
-            Ecodan Cockpit
+            <BrandHeatLogo />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm font-bold tracking-tight text-slate-900 whitespace-nowrap">
+                  Ecodan Cockpit
+                </span>
+                <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded bg-slate-100 text-slate-700 shrink-0">
+                  {appVersion}
+                </span>
+              </div>
+              <div className="text-[11px] font-mono text-slate-500 leading-tight mt-0.5">
+                {VERSION_DATE}
+              </div>
+            </div>
           </a>
-          <span className="px-2 py-0.5 text-[11px] font-mono font-semibold rounded bg-slate-100 text-slate-700 shrink-0">
-            {appVersion}
-          </span>
         </div>
 
         <nav
@@ -603,14 +725,22 @@ export default function App() {
             onClick={() => setMobileNavOpen(false)}
           />
           <aside className="relative w-64 max-w-[80vw] bg-white border-r border-slate-200 flex flex-col z-10">
-            <div className="h-16 px-5 flex items-center justify-between border-b border-slate-200">
-              <div className="flex items-center gap-2">
-                <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
-                  Ecodan Cockpit
-                </span>
-                <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded bg-slate-100 text-slate-700">
-                  {appVersion}
-                </span>
+            <div className="px-4 py-3 flex items-center justify-between border-b border-slate-200">
+              <div className="flex items-center gap-2.5">
+                <BrandHeatLogo />
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-bold tracking-tight text-slate-900 whitespace-nowrap">
+                      Ecodan Cockpit
+                    </span>
+                    <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded bg-slate-100 text-slate-700">
+                      {appVersion}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 leading-tight mt-0.5">
+                    {VERSION_DATE}
+                  </div>
+                </div>
               </div>
               <button
                 type="button"
@@ -684,6 +814,22 @@ export default function App() {
 
           {state && (
             <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+              <ConnectionChainBadge
+                connected={state.connection.connected && state.connection.source !== 'simulation'}
+              />
+              <button
+                type="button"
+                onClick={() => setActiveTab('connection')}
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                  activeTab === 'connection'
+                    ? 'bg-sky-700 text-white'
+                    : 'bg-sky-600 text-white hover:bg-sky-700'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden md:inline">Connexion MELCloud</span>
+                <span className="md:hidden sr-only">Connexion MELCloud</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setUpdateModalOpen(true)}
@@ -699,11 +845,11 @@ export default function App() {
                 aria-label="Actualiser les données"
                 onClick={() => void fetchState(true)}
                 disabled={syncing}
-                className="inline-flex items-center justify-center gap-2 w-11 h-11 sm:w-auto sm:h-10 sm:px-3.5 text-xs font-semibold text-sky-800 bg-sky-50 border border-sky-300 hover:bg-sky-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-2 w-10 h-10 sm:w-auto sm:h-10 sm:px-3.5 text-xs font-semibold text-sky-800 bg-sky-50 border border-sky-300 hover:bg-sky-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
                 <RefreshCw
                   strokeWidth={2.25}
-                  className={`w-5 h-5 sm:w-4 sm:h-4 ${syncing ? 'animate-spin' : ''}`}
+                  className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`}
                 />
                 <span className="hidden sm:inline">Actualiser</span>
               </button>
@@ -712,7 +858,7 @@ export default function App() {
                 disabled={state.readOnlyMode || saving}
                 title={state.readOnlyMode ? 'Désactivé en mode lecture seule' : undefined}
                 onClick={() => void sendControl({ power: !state.power })}
-                className={`inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2.5 sm:py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                   state.readOnlyMode
                     ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
                     : state.power
@@ -757,6 +903,13 @@ export default function App() {
                 Connecter mon MELCloud Home
               </button>
             </div>
+          )}
+
+          {state && activeTab === 'dashboard' && (
+            <DashboardView
+              state={state}
+              onNavigate={(tab) => setActiveTab(tab)}
+            />
           )}
 
           {state && activeTab === 'realtime' && (
