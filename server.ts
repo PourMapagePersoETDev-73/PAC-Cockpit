@@ -44,9 +44,9 @@ function readAppPackageVersion(): string {
   try {
     const pkgPath = path.resolve(process.cwd(), 'package.json');
     const raw = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
-    return raw.version ?? '1.2.0';
+    return raw.version ?? '1.0.0';
   } catch {
-    return '1.2.0';
+    return '1.0.0';
   }
 }
 
@@ -97,12 +97,15 @@ interface WorkspaceSession {
   state: EcodanState;
   melcloudAuth: MelcloudSessionAuth | null;
   lastAccessMs: number;
+  shareKey?: string;
 }
 
 const sessions = new Map<string, WorkspaceSession>();
+const activeShares = new Map<string, string>(); // shareKey -> sessionId
 const DEFAULT_SESSION_ID = 'default-workspace';
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const SESSION_TOKEN_REGEX = /^[a-f0-9]{64}$/;
+const SHARE_KEY_REGEX = /^[a-f0-9]{32}$/;
 
 // In-memory rate limiter for /api/melcloud/connect
 const connectAttempts = new Map<string, { count: number; resetAtMs: number }>();
@@ -113,6 +116,9 @@ function cleanupExpiredSessions(): void {
   const now = Date.now();
   for (const [id, session] of sessions.entries()) {
     if (id !== DEFAULT_SESSION_ID && now - session.lastAccessMs > SESSION_TTL_MS) {
+      if (session.shareKey) {
+        activeShares.delete(session.shareKey);
+      }
       sessions.delete(id);
     }
   }
@@ -121,6 +127,18 @@ function cleanupExpiredSessions(): void {
       connectAttempts.delete(ip);
     }
   }
+}
+
+function extractShareKey(req: Request): string | null {
+  const headerVal = req.headers['x-share-key'];
+  if (typeof headerVal === 'string' && headerVal.trim().length > 0) {
+    return headerVal.trim();
+  }
+  const queryVal = req.query.shareKey;
+  if (typeof queryVal === 'string' && queryVal.trim().length > 0) {
+    return queryVal.trim();
+  }
+  return null;
 }
 
 function getOrCreateSession(req: Request): WorkspaceSession {
@@ -147,6 +165,40 @@ function getOrCreateSession(req: Request): WorkspaceSession {
   }
   session.lastAccessMs = Date.now();
   return session;
+}
+
+function resolveReadSession(
+  req: Request
+): { session: WorkspaceSession; isShared: boolean } | { errorStatus: 403; errorMessage: string } {
+  cleanupExpiredSessions();
+  const rawShareKey = extractShareKey(req);
+  if (rawShareKey !== null) {
+    if (!SHARE_KEY_REGEX.test(rawShareKey)) {
+      return { errorStatus: 403, errorMessage: 'Lien de partage invalide.' };
+    }
+    const targetSessionId = activeShares.get(rawShareKey);
+    const targetSession = targetSessionId ? sessions.get(targetSessionId) : undefined;
+    if (!targetSession || targetSession.shareKey !== rawShareKey) {
+      return { errorStatus: 403, errorMessage: 'Lien de partage expiré ou révoqué.' };
+    }
+    targetSession.lastAccessMs = Date.now();
+    return { session: targetSession, isShared: true };
+  }
+  return { session: getOrCreateSession(req), isShared: false };
+}
+
+function redactStateForShare(state: EcodanState): EcodanState {
+  return {
+    ...state,
+    readOnlyMode: true,
+    connection: {
+      ...state.connection,
+      accountLabel:
+        state.connection.source === 'simulation'
+          ? 'Aperçu partagé (Simulation)'
+          : 'Accès partagé lecture seule (MELCloud)',
+    },
+  };
 }
 
 function checkConnectRateLimit(req: Request): boolean {
@@ -399,7 +451,12 @@ async function startServer() {
 
   // Fetch live Ecodan state (strictly read-only: advances simulator or polls MELCloud GET /context)
   app.get('/api/ecodan/state', async (req: Request, res: Response) => {
-    const session = getOrCreateSession(req);
+    const resolved = resolveReadSession(req);
+    if ('errorStatus' in resolved) {
+      res.status(resolved.errorStatus).json({ error: resolved.errorMessage });
+      return;
+    }
+    const { session, isShared } = resolved;
     if (session.melcloudAuth) {
       try {
         const { snapshot, unitMeta } = await refreshMelcloudState(
@@ -417,7 +474,7 @@ async function startServer() {
       session.state.zoneStats = buildSimulationZoneStats(session.state, 'today');
       session.state.yesterdayZoneStats = buildSimulationZoneStats(session.state, 'yesterday');
     }
-    res.json(session.state);
+    res.json(isShared ? redactStateForShare(session.state) : session.state);
   });
 
   const getParisTodayYmd = (): string =>
@@ -448,7 +505,12 @@ async function startServer() {
 
   // Historical single calendar day (00h00 -> 00h00 Paris) hourly & zone breakdown
   app.get('/api/ecodan/day', async (req: Request, res: Response) => {
-    const session = getOrCreateSession(req);
+    const resolved = resolveReadSession(req);
+    if ('errorStatus' in resolved) {
+      res.status(resolved.errorStatus).json({ error: resolved.errorMessage });
+      return;
+    }
+    const { session } = resolved;
     const todayYmd = getParisTodayYmd();
     const yesterdayYmd = shiftYmdStr(todayYmd, -1);
     const minYmd = shiftYmdStr(todayYmd, -31);
@@ -511,7 +573,12 @@ async function startServer() {
 
   // Multi-day zone comparison (2 to 14 days, default 7 days)
   app.get('/api/ecodan/zone-stats/history', async (req: Request, res: Response) => {
-    const session = getOrCreateSession(req);
+    const resolved = resolveReadSession(req);
+    if ('errorStatus' in resolved) {
+      res.status(resolved.errorStatus).json({ error: resolved.errorMessage });
+      return;
+    }
+    const { session } = resolved;
     const rawDays = Number(req.query.days ?? 7);
     const days = Number.isFinite(rawDays) ? Math.max(2, Math.min(14, Math.round(rawDays))) : 7;
 
@@ -562,6 +629,10 @@ async function startServer() {
 
   // Control commands are strictly blocked in Read-Only Analysis mode
   app.post('/api/ecodan/control', (req: Request, res: Response) => {
+    if (extractShareKey(req) !== null) {
+      res.status(403).json({ error: 'Accès partagé en lecture seule : action interdite.' });
+      return;
+    }
     const session = getOrCreateSession(req);
     if (session.state.readOnlyMode) {
       res.status(403).json({
@@ -574,6 +645,10 @@ async function startServer() {
 
   // Heating curve modification is blocked in Read-Only Analysis mode
   app.put('/api/ecodan/curve', (req: Request, res: Response) => {
+    if (extractShareKey(req) !== null) {
+      res.status(403).json({ error: 'Accès partagé en lecture seule : action interdite.' });
+      return;
+    }
     const session = getOrCreateSession(req);
     if (session.state.readOnlyMode) {
       res.status(403).json({
@@ -592,6 +667,10 @@ async function startServer() {
 
   // Local tariff calculation parameters (analysis only, never sent to PAC)
   app.put('/api/ecodan/tariff', (req: Request, res: Response) => {
+    if (extractShareKey(req) !== null) {
+      res.status(403).json({ error: 'Accès partagé en lecture seule : modification tarifaire interdite.' });
+      return;
+    }
     const session = getOrCreateSession(req);
     const incoming = req.body as Partial<TariffConfig>;
     if (typeof incoming !== 'object' || incoming === null) {
@@ -634,6 +713,10 @@ async function startServer() {
 
   // Automation rule toggling is blocked in Read-Only Analysis mode
   app.put('/api/ecodan/rules/:id', (req: Request, res: Response) => {
+    if (extractShareKey(req) !== null) {
+      res.status(403).json({ error: 'Accès partagé en lecture seule : action interdite.' });
+      return;
+    }
     const session = getOrCreateSession(req);
     if (session.state.readOnlyMode) {
       res.status(403).json({
@@ -644,8 +727,58 @@ async function startServer() {
     res.status(403).json({ error: 'Pilotage verrouillé.' });
   });
 
+  // Opt-in live read-only sharing endpoints (QR code for spouse / family)
+  app.get('/api/share/status', (req: Request, res: Response) => {
+    if (extractShareKey(req) !== null) {
+      res.status(403).json({ error: 'Accès partagé en lecture seule : action interdite.' });
+      return;
+    }
+    const session = getOrCreateSession(req);
+    res.json({
+      enabled: Boolean(session.shareKey),
+      shareKey: session.shareKey ?? null,
+    });
+  });
+
+  app.post('/api/share/enable', (req: Request, res: Response) => {
+    if (extractShareKey(req) !== null) {
+      res.status(403).json({ error: 'Accès partagé en lecture seule : action interdite.' });
+      return;
+    }
+    const session = getOrCreateSession(req);
+    if (!session.shareKey) {
+      const key = crypto.randomBytes(16).toString('hex');
+      session.shareKey = key;
+      activeShares.set(key, session.id);
+    }
+    res.json({
+      enabled: true,
+      shareKey: session.shareKey,
+    });
+  });
+
+  app.post('/api/share/revoke', (req: Request, res: Response) => {
+    if (extractShareKey(req) !== null) {
+      res.status(403).json({ error: 'Accès partagé en lecture seule : action interdite.' });
+      return;
+    }
+    const session = getOrCreateSession(req);
+    if (session.shareKey) {
+      activeShares.delete(session.shareKey);
+      session.shareKey = undefined;
+    }
+    res.json({
+      enabled: false,
+      shareKey: null,
+    });
+  });
+
   // Connect real MELCloud Home or Classic account in Read-Only Analysis mode
   app.post('/api/melcloud/connect', async (req: Request, res: Response) => {
+    if (extractShareKey(req) !== null) {
+      res.status(403).json({ error: 'Accès partagé en lecture seule : action interdite.' });
+      return;
+    }
     if (!checkConnectRateLimit(req)) {
       res.status(429).json({
         error: 'Trop de tentatives de connexion. Patientez quelques minutes avant de réessayer.',
@@ -719,12 +852,20 @@ async function startServer() {
 
   // Disconnect MELCloud session and purge session token from server RAM
   app.post('/api/melcloud/disconnect', (req: Request, res: Response) => {
+    if (extractShareKey(req) !== null) {
+      res.status(403).json({ error: 'Accès partagé en lecture seule : action interdite.' });
+      return;
+    }
     const authHeader = req.headers.authorization;
     const bearerToken =
       typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
         ? authHeader.slice(7).trim()
         : '';
     if (SESSION_TOKEN_REGEX.test(bearerToken)) {
+      const existing = sessions.get(bearerToken);
+      if (existing?.shareKey) {
+        activeShares.delete(existing.shareKey);
+      }
       sessions.delete(bearerToken);
     }
     res.json(createInitialEcodanState());
@@ -880,7 +1021,7 @@ async function startServer() {
         status: isNewer ? 'update_available' : 'up_to_date',
         message: isNewer
           ? `Nouvelle version ${remoteDisplay} disponible sur GitHub (installée : ${displayVersion}).`
-          : `Ecodan Cockpit ${displayVersion} est déjà à jour sur github.com/${validSlug}.`,
+          : `PAC Cockpit ${displayVersion} est déjà à jour sur github.com/${validSlug}.`,
         releaseUrl,
         repoSlug: validSlug,
         checkedAt: new Date().toISOString(),

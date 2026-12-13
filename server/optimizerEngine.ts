@@ -61,7 +61,7 @@ export interface OptimizerCalibration {
 
 export interface AnticipationInsight {
   id: string;
-  category: 'z2_solo' | 'night_setback' | 'tariff_hc' | 'ecs_timing';
+  category: 'z2_solo' | 'night_setback' | 'tariff_hc' | 'curve_tuning' | 'ecs_timing';
   title: string;
   summary: string;
   impactLabel: string;
@@ -835,20 +835,28 @@ export function simulateVirtualScenario(params: {
   const z2SpreadReduced = candSpreadDay < baseSpreadDay - 0.2 || candSpreadNight < baseSpreadNight - 0.2;
   const z1NightRaised = profile.z1NightTemp > baselineProfile.z1NightTemp + 0.1;
 
+  const isBaseTariff = tariff.plan === 'base';
+  const baseUnitPrice = tariff.basePriceEur || tariff.currentPriceEurPerKwh || 0.2516;
+  const seasonEur = Math.round(Math.abs(deltaCostEur) * 150);
+
   let advice = 'Réglage de référence actuellement actif sur votre pompe à chaleur.';
   if (id !== 'baseline') {
-    if (deltaElecKwh <= -0.35) {
+    if (deltaCostEur <= -0.04) {
       advice = z2SpreadReduced
-        ? `Économie estimée de ${Math.abs(deltaElecKwh).toFixed(1)} kWh/j (${Math.abs(deltaCostEur).toFixed(2)} €/j) grâce à la baisse de consigne et à moins de cycles isolés en Zone 2.`
-        : `Économie estimée de ${Math.abs(deltaElecKwh).toFixed(1)} kWh/j (${Math.abs(deltaCostEur).toFixed(2)} €/j) grâce à une consigne moyenne plus basse et un meilleur COP.`;
-    } else if (deltaElecKwh >= 0.35) {
+        ? `Économie estimée de ${Math.abs(deltaCostEur).toFixed(2)} €/j (${Math.abs(deltaElecKwh).toFixed(1)} kWh/j · ~${seasonEur} €/saison) grâce à moins de cycles isolés en Zone 2.`
+        : `Économie estimée de ${Math.abs(deltaCostEur).toFixed(2)} €/j (${Math.abs(deltaElecKwh).toFixed(1)} kWh/j · ~${seasonEur} €/saison) grâce à une consigne moyenne plus basse et un meilleur COP.`;
+    } else if (deltaCostEur >= 0.04) {
       advice = z1NightRaised && !z2SpreadReduced
-        ? `Hausse nette de +${deltaElecKwh.toFixed(1)} kWh/j (+${deltaCostEur.toFixed(2)} €/j) : le maintien nocturne plus chaud (HC) compense une partie du pic de relance à 06h, mais augmente la déperdition sur 8h de nuit.`
-        : `Surconsommation estimée de +${deltaElecKwh.toFixed(1)} kWh/j (+${deltaCostEur.toFixed(2)} €/j) liée à une température moyenne intérieure plus élevée.`;
+        ? isBaseTariff
+          ? `Surcoût de +${deltaCostEur.toFixed(2)} €/j (+${deltaElecKwh.toFixed(1)} kWh/j · ~+${seasonEur} €/saison) : en Tarif Base (${baseUnitPrice.toFixed(4)} €/kWh 24h/24), le maintien plus chaud la nuit augmente les déperditions.`
+          : `Surcoût de +${deltaCostEur.toFixed(2)} €/j (+${deltaElecKwh.toFixed(1)} kWh/j) : le maintien nocturne plus chaud (HC) compense une partie du pic à 06h, mais augmente la déperdition sur 8h.`
+        : `Surcoût estimé de +${deltaCostEur.toFixed(2)} €/j (+${deltaElecKwh.toFixed(1)} kWh/j · ~+${seasonEur} €/saison) lié à une température moyenne intérieure plus élevée.`;
     } else {
       advice = z1NightRaised
-        ? `Bilan quasi neutre (${deltaElecKwh >= 0 ? '+' : ''}${deltaElecKwh.toFixed(1)} kWh/j) : l’énergie ajoutée la nuit en Heures Creuses réduit la pointe de relance matinale.`
-        : `Consommation quasi neutre (${deltaElecKwh >= 0 ? '+' : ''}${deltaElecKwh.toFixed(1)} kWh/j), avec plus de stabilité hydraulique.`;
+        ? isBaseTariff
+          ? `Bilan quasi neutre (${deltaCostEur >= 0 ? '+' : ''}${deltaCostEur.toFixed(2)} €/j) : en Tarif Base 24h/24, la baisse de relance matinale compense la chauffe nocturne.`
+          : `Bilan quasi neutre (${deltaCostEur >= 0 ? '+' : ''}${deltaCostEur.toFixed(2)} €/j) : l’énergie ajoutée la nuit en Heures Creuses réduit la pointe de relance matinale.`
+        : `Impact quasi neutre (${deltaCostEur >= 0 ? '+' : ''}${deltaCostEur.toFixed(2)} €/j), avec plus de stabilité hydraulique.`;
     }
   }
 
@@ -989,23 +997,75 @@ export function buildAnticipationInsights(params: {
   const { calibration, scenarios, baselineProfile, tariff, summary } = params;
   const insights: AnticipationInsight[] = [];
 
+  const isBaseTariff = tariff.plan === 'base';
+  const unitPrice =
+    (isBaseTariff ? tariff.basePriceEur : tariff.currentPriceEurPerKwh) || 0.2516;
+
+  const baseline = scenarios[0];
   const z2Min = summary?.z2Min ?? 0;
   const z2Hours = z2Min / 60;
   const z2_21 = scenarios.find((s) => s.id === 'z2_always_21');
-  const z1_19 = scenarios.find((s) => s.id === 'z1_night_19_z2_21');
   const eq = scenarios.find((s) => s.id === 'equalized_20_19');
 
-  if (z2Hours >= 1.5 || calibration.z2SoloShare >= 0.12) {
+  // Simulate pure Z1 night = 19.0°C (without altering Z2) and global -0.5°C setpoint shift
+  const simZ1Night19 = simulateVirtualScenario({
+    id: '_insight_z1_19',
+    name: 'Z1 19 °C nuit',
+    description: '',
+    profile: { ...baselineProfile, z1NightTemp: 19.0 },
+    baselineProfile,
+    calibration,
+    tariff,
+    baselineResult: baseline,
+  });
+
+  const simMinusHalf = simulateVirtualScenario({
+    id: '_insight_minus_half',
+    name: '-0.5 °C global',
+    description: '',
+    profile: {
+      ...baselineProfile,
+      z1DayTemp: round1(baselineProfile.z1DayTemp - 0.5),
+      z1NightTemp: round1(baselineProfile.z1NightTemp - 0.5),
+      z2DayTemp: round1(baselineProfile.z2DayTemp - 0.5),
+      z2NightTemp: round1(baselineProfile.z2NightTemp - 0.5),
+    },
+    baselineProfile,
+    calibration,
+    tariff,
+    baselineResult: baseline,
+  });
+
+  const fmtGainBadge = (deltaCostEur: number, deltaKwh: number) => {
+    const season = Math.round(Math.abs(deltaCostEur) * 150);
+    if (deltaCostEur <= -0.02) {
+      return `Gagne ${Math.abs(deltaCostEur).toFixed(2)} €/j (~${season} €/saison · ${deltaKwh.toFixed(1)} kWh/j)`;
+    }
+    if (deltaCostEur >= 0.02) {
+      return `Coûte +${deltaCostEur.toFixed(2)} €/j (~+${season} €/saison · +${deltaKwh.toFixed(1)} kWh/j)`;
+    }
+    return `Neutre (~0.00 €/j)`;
+  };
+
+  // 1. Zone 2 isolated 1-radiator runs
+  const z2Best =
+    eq && z2_21
+      ? eq.deltaCostEur < z2_21.deltaCostEur
+        ? eq
+        : z2_21
+      : eq ?? z2_21;
+
+  if (z2Hours >= 1.2 || calibration.z2SoloShare >= 0.1) {
+    const z2Kwh = summary?.z2ElecKwh ?? 0;
+    const z2Cost = summary?.z2CostEur ?? z2Kwh * unitPrice;
+    const gainEq = eq ? Math.abs(Math.min(0, eq.deltaCostEur)) : 0;
+    const gainZ2_21 = z2_21 ? Math.abs(Math.min(0, z2_21.deltaCostEur)) : 0;
     insights.push({
       id: 'z2-solo',
       category: 'z2_solo',
-      title: 'Zone 2 seule sollicite la Zubadan 14 kW sur 1 seul radiateur',
-      summary: `Sur la période analysée, Salon Suz a tourné seul ${z2Hours.toFixed(1)} h (${(
-        calibration.z2SoloShare * 100
-      ).toFixed(0)}% de l’électricité). Baisser Zone 2 à 21 °C ou l’aligner sur Zone 1 réduit les cycles courts.`,
-      impactLabel: eq
-        ? `${eq.deltaCostEur <= 0 ? '' : '+'}${eq.deltaCostEur.toFixed(2)} €/j (${eq.estimatedShortCyclesReductionPct >= 0 ? '-' : '+'}${Math.abs(eq.estimatedShortCyclesReductionPct)}% courts cycles)`
-        : 'Réduction des courts cycles',
+      title: 'Zone 2 seule (1 radiateur) face à la Zubadan 14 kW',
+      summary: `Salon Suz a fonctionné seul ${z2Hours.toFixed(1)} h (${z2Kwh.toFixed(1)} kWh · ${z2Cost.toFixed(2)} €/j, soit ${(calibration.z2SoloShare * 100).toFixed(0)}% de l’élec). Passer Z2 à 21 °C économise ${gainZ2_21.toFixed(2)} €/j (~${Math.round(gainZ2_21 * 150)} €/saison) et l’aligner sur Z1 économise ${gainEq.toFixed(2)} €/j (~${Math.round(gainEq * 150)} €/saison).`,
+      impactLabel: z2Best ? fmtGainBadge(z2Best.deltaCostEur, z2Best.deltaElecKwh) : 'Cycles Z2',
       tone: 'warning',
     });
   } else {
@@ -1013,39 +1073,46 @@ export function buildAnticipationInsights(params: {
       id: 'z2-solo',
       category: 'z2_solo',
       title: 'Équilibre hydraulique Zone 1 / Zone 2 maîtrisé',
-      summary: `La part de Zone 2 seule reste contenue (${z2Hours.toFixed(
-        1
-      )} h). Les 16 radiateurs de Zone 1 absorbent l’essentiel de la puissance de la PAC.`,
-      impactLabel: z2_21 ? `Option Z2 21 °C : ${z2_21.deltaElecKwh.toFixed(1)} kWh/j` : 'Stable',
+      summary: `La part de Zone 2 seule reste faible (${z2Hours.toFixed(1)} h). Les 16 radiateurs de Zone 1 absorbent l’essentiel de la puissance, évitant les cycles courts coûteux.`,
+      impactLabel: z2_21 ? fmtGainBadge(z2_21.deltaCostEur, z2_21.deltaElecKwh) : 'Équilibré',
       tone: 'positive',
     });
   }
 
+  // 2. Night setback & morning cold-hour surge (100% Base-tariff aware!)
   const setback = baselineProfile.z1DayTemp - baselineProfile.z1NightTemp;
+  const morningColdOut = Math.min(...calibration.hourlyOutdoorTemp.slice(4, 9));
+  const afternoonMaxOut = Math.max(...calibration.hourlyOutdoorTemp.slice(12, 17));
   insights.push({
     id: 'night-setback',
     category: 'night_setback',
-    title: `Abaissement nocturne Zone 1 (${baselineProfile.z1DayTemp.toFixed(
-      1
-    )} °C → ${baselineProfile.z1NightTemp.toFixed(1)} °C) & relance ${formatHourHalf(
-      baselineProfile.dayStartHour
-    )}`,
-    summary:
-      calibration.morningSurgeFactor >= 1.35 && setback >= 1.2
-        ? `La relance de ${formatHourHalf(baselineProfile.dayStartHour)}–09h génère un pic ×${calibration.morningSurgeFactor.toFixed(
-            2
-          )} par rapport à la nuit, en Pleines Heures. Tester 19.0 °C la nuit sur Z1 lisse le départ d’eau matinal.`
-        : `La relance matinale reste modérée (×${calibration.morningSurgeFactor.toFixed(
-            2
-          )}). Votre abaissement actuel de ${setback.toFixed(1)} °C reste pertinent.`,
-    impactLabel: z1_19
-      ? `Z1 19 °C nuit : ${z1_19.deltaElecKwh >= 0 ? '+' : ''}${z1_19.deltaElecKwh.toFixed(1)} kWh/j`
-      : 'Analyse relance',
-    tone: calibration.morningSurgeFactor >= 1.35 ? 'warning' : 'neutral',
+    title: `Relance matinale à ${formatHourHalf(baselineProfile.dayStartHour)} (air ext. ${morningColdOut.toFixed(1)} °C)`,
+    summary: isBaseTariff
+      ? `En Tarif Base (${unitPrice.toFixed(4)} €/kWh 24h/24), décaler vers la nuit n’apporte pas de gain tarifaire. ${
+          calibration.morningSurgeFactor > 1.05
+            ? `Mais la relance à ${formatHourHalf(baselineProfile.dayStartHour)} génère un pic ×${calibration.morningSurgeFactor.toFixed(2)} au moment le plus froid (${morningColdOut.toFixed(1)} °C).`
+            : `La relance de ${formatHourHalf(baselineProfile.dayStartHour)} intervient au moment le plus froid (${morningColdOut.toFixed(1)} °C ext).`
+        } Passer Z1 à 19.0 °C la nuit (${simZ1Night19.deltaCostEur <= 0 ? 'économie' : 'surcoût'} ${Math.abs(simZ1Night19.deltaCostEur).toFixed(2)} €/j) lisse la température d’eau.`
+      : `La relance de ${formatHourHalf(baselineProfile.dayStartHour)}–09h génère un pic ×${calibration.morningSurgeFactor.toFixed(2)} en Heures Pleines. Tester 19.0 °C la nuit ou anticiper de 30 min en Heures Creuses réduit l’appel HP.`,
+    impactLabel: `Z1 19 °C nuit : ${fmtGainBadge(simZ1Night19.deltaCostEur, simZ1Night19.deltaElecKwh)}`,
+    tone: calibration.morningSurgeFactor >= 1.35 && setback >= 1.2 ? 'warning' : 'neutral',
   });
 
-  if (tariff.plan !== 'base') {
+  // 3. Primary lever in Tarif Base vs HP/HC
+  if (isBaseTariff) {
+    const halfGain = Math.max(0, -simMinusHalf.deltaCostEur);
+    const halfKwh = Math.max(0, -simMinusHalf.deltaElecKwh);
+    insights.push({
+      id: 'curve-tuning',
+      category: 'curve_tuning',
+      title: 'Piste n°1 en Tarif Base : -0.5 °C global (ou -1.5 °C sur loi d’eau)',
+      summary: `Votre kWh coûtant ${unitPrice.toFixed(4)} € à toute heure, seul le volume de kWh consommés compte. Baisser les consignes de 0.5 °C (ou adoucir la loi d’eau de 1.5 °C) réduit les déperditions et améliore le COP de +1.1%, économisant ${halfKwh.toFixed(1)} kWh/j.`,
+      impactLabel: `Gagne ${halfGain.toFixed(2)} €/j (~${Math.round(halfGain * 150)} €/saison)`,
+      tone: 'positive',
+    });
+  } else {
     const preheatStart = (tariff.hcEndHour + 23) % 24;
+    const hcRatioPct = Math.round((1 - tariff.hcPriceEur / Math.max(0.01, tariff.hpPriceEur)) * 100);
     insights.push({
       id: 'tariff-hc',
       category: 'tariff_hc',
@@ -1059,29 +1126,33 @@ export function buildAnticipationInsights(params: {
         2,
         '0'
       )}h00 en HC réduit la facture du pic HP matinal.`,
-      impactLabel: `Écart HP/HC ${((1 - tariff.hcPriceEur / Math.max(0.01, tariff.hpPriceEur)) * 100).toFixed(0)}%`,
+      impactLabel: `Écart HP/HC ${hcRatioPct}%`,
       tone: 'positive',
     });
   }
 
+  // 4. ECS timing: warm afternoon COP vs cold morning air (quantified!)
   const dhwKwh = summary?.dhwElecKwh ?? 0;
+  const refDhwKwh = dhwKwh > 0.2 ? dhwKwh : 2.4;
+  const dtWarm = Math.max(2.0, afternoonMaxOut - morningColdOut);
+  const ecsCopGainFrac = clamp(dtWarm * 0.022, 0.05, 0.14);
+  const ecsSavedKwh = round2(refDhwKwh * ecsCopGainFrac);
+  const ecsSavedEur = round2(ecsSavedKwh * unitPrice);
+  const ecsSeasonEur = Math.round(ecsSavedEur * 150);
+
   insights.push({
     id: 'ecs-timing',
     category: 'ecs_timing',
-    title: 'Créneau ECS & récupération par T° extérieure',
-    summary:
-      dhwKwh > 0.2
-        ? `L’ECS consomme en moyenne ${dhwKwh.toFixed(
-            2
-          )} kWh/j (${Math.round(summary?.dhwMin ?? 0)} min). Programmer la charge en fin de nuit HC (${String(
-            (tariff.hcEndHour + 22) % 24
-          ).padStart(2, '0')}h–${String(tariff.hcEndHour).padStart(
-            2,
-            '0'
-          )}h) ou l’après-midi le plus doux maximise le COP ballon.`
-        : 'Aucune charge ECS détectée sur le créneau analysé (ou ballon déjà à consigne).',
-    impactLabel: `${dhwKwh.toFixed(2)} kWh/j ECS`,
-    tone: 'neutral',
+    title: isBaseTariff
+      ? 'Chauffer l’ECS l’après-midi (13h30–16h) plutôt qu’à l’aube'
+      : 'Créneau ECS & récupération par T° extérieure',
+    summary: isBaseTariff
+      ? `En Tarif Base (prix unique 24h/24), évitez la charge ballon au petit matin (${morningColdOut.toFixed(1)} °C). Programmer l’ECS vers 14h–16h (${afternoonMaxOut.toFixed(1)} °C ext, +${dtWarm.toFixed(1)} °C) augmente le COP d’environ ${Math.round(ecsCopGainFrac * 100)}%${dhwKwh > 0.2 ? ` sur vos ${dhwKwh.toFixed(1)} kWh/j d’ECS` : ' (estimé sur 2.4 kWh/j)'}.`
+      : `L’ECS consomme en moyenne ${dhwKwh.toFixed(2)} kWh/j (${Math.round(summary?.dhwMin ?? 0)} min). Programmer la charge en fin de nuit HC (${String(
+          (tariff.hcEndHour + 22) % 24
+        ).padStart(2, '0')}h–${String(tariff.hcEndHour).padStart(2, '0')}h) ou l’après-midi doux maximise le COP ballon.`,
+    impactLabel: `Gagne ${ecsSavedEur.toFixed(2)} €/j (~${ecsSeasonEur} €/saison · -${ecsSavedKwh.toFixed(2)} kWh/j)`,
+    tone: 'positive',
   });
 
   return insights;

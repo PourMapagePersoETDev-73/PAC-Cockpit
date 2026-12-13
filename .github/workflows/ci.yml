@@ -1,4 +1,4 @@
-name: Ecodan Cockpit CI & Pages
+name: PAC Cockpit CI & Pages
 
 on:
   push:
@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   build-and-lint:
-    name: Vérification TypeScript & Build Vite
+    name: Vérification TypeScript, Règles & Build Vite
     runs-on: ubuntu-latest
 
     steps:
@@ -40,6 +40,9 @@ jobs:
 
       - name: Vérification TypeScript (lint)
         run: npm run lint
+
+      - name: Vérification des règles Firestore
+        run: npx eslint firestore.rules
 
       - name: Build de production (Vite pour GitHub Pages)
         run: |

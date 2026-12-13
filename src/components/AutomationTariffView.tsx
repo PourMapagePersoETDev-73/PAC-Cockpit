@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { DerivedTtcTariffInfo } from '../types/pac.ts';
 import type { EcodanState, TariffConfig, TariffPlanType, TempoDayColor } from '../shared/types.ts';
 
 interface AutomationTariffViewProps {
@@ -7,6 +8,8 @@ interface AutomationTariffViewProps {
   onToggleRule: (ruleId: string, enabled: boolean) => Promise<void>;
   saving: boolean;
   readOnly: boolean;
+  derivedTtc?: DerivedTtcTariffInfo | null;
+  onApplyDerivedTtc?: (rateTtc: number) => Promise<void>;
 }
 
 export function AutomationTariffView({
@@ -15,6 +18,8 @@ export function AutomationTariffView({
   onToggleRule,
   saving,
   readOnly,
+  derivedTtc,
+  onApplyDerivedTtc,
 }: AutomationTariffViewProps) {
   const { tariff, rules } = state;
   const [plan, setPlan] = useState<TariffPlanType>(tariff.plan);
@@ -24,6 +29,10 @@ export function AutomationTariffView({
   const [basePrice, setBasePrice] = useState(String(tariff.basePriceEur));
   const [hcStart, setHcStart] = useState(String(tariff.hcStartHour));
   const [hcEnd, setHcEnd] = useState(String(tariff.hcEndHour));
+
+  useEffect(() => {
+    setBasePrice(String(tariff.basePriceEur));
+  }, [tariff.basePriceEur]);
 
   const handleTariffSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,10 +70,43 @@ export function AutomationTariffView({
                 : 'Heures Pleines'}{' '}
               ·{' '}
               <span className="font-mono tabular-nums font-semibold text-slate-800">
-                {tariff.currentPriceEurPerKwh.toFixed(4)} €/kWh
+                {tariff.currentPriceEurPerKwh.toFixed(4)} €/kWh TTC
               </span>
             </p>
           </div>
+
+          {derivedTtc && derivedTtc.sampleCount > 0 && (
+            <div className="rounded-lg border border-teal-200 bg-teal-50/70 p-3.5 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-teal-900">
+                  Tarif Base TTC réel constaté (EDF)
+                </span>
+                <span className="font-mono font-bold text-teal-800">
+                  {derivedTtc.kwhPriceTtc.toFixed(4)} €/kWh TTC
+                </span>
+              </div>
+              <p className="text-[11px] text-teal-800/90 leading-relaxed">
+                Calculé sur vos {derivedTtc.sampleCount} journées EDF réelles après déduction de l’abonnement fixe de{' '}
+                <span className="font-mono font-semibold">{derivedTtc.aboDailyTtc.toFixed(2)} €/j</span> TTC
+                (fourchette {(derivedTtc.minKwhPriceTtc ?? derivedTtc.kwhPriceTtc).toFixed(4)} →{' '}
+                {(derivedTtc.maxKwhPriceTtc ?? derivedTtc.kwhPriceTtc).toFixed(4)} €/kWh).
+              </p>
+              {onApplyDerivedTtc && Math.abs(tariff.basePriceEur - derivedTtc.kwhPriceTtc) > 0.0002 && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    setPlan('base');
+                    setBasePrice(String(derivedTtc.kwhPriceTtc));
+                    void onApplyDerivedTtc(derivedTtc.kwhPriceTtc);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-teal-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-teal-800 disabled:opacity-50 transition-colors"
+                >
+                  Appliquer {derivedTtc.kwhPriceTtc.toFixed(4)} €/kWh TTC aux 2 modules
+                </button>
+              )}
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-2">Option tarifaire EDF / Fournisseur</label>

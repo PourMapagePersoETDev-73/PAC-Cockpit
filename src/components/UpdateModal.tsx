@@ -245,7 +245,7 @@ export function UpdateModal({
                 id="update-modal-title"
                 className="text-base font-semibold text-slate-900"
               >
-                Mise à jour · Ecodan Cockpit {appVersion}
+                Mise à jour · PAC Cockpit {appVersion}
               </h2>
               <p className="text-xs text-slate-500">
                 Synchronisation et suivi de version GitHub
@@ -274,7 +274,7 @@ export function UpdateModal({
               </span>
             </div>
             <p className="text-slate-600 leading-relaxed">
-              Inclut le Miroir MELCloud Home, la dissociation hydraulique Zone 1 / Zone 2 (circulateur &amp; ΔT), les graphiques zoomables et les 4 thèmes (Clair, Foncé, Bleu, Vert).
+              Réunit le Cockpit Ecodan, le Suivi PAC &amp; Économies N-1 (Tarif Base calibré et Excel local), le Miroir MELCloud Home et le partage QR Code (Light &amp; Complet).
             </p>
           </div>
 

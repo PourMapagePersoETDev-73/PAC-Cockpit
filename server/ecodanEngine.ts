@@ -976,7 +976,7 @@ export function dissociateZones(params: {
 export function createInitialEcodanState(): EcodanState {
   const tariff: TariffConfig = {
     plan: 'base',
-    basePriceEur: 0.2516,
+    basePriceEur: 0.1846,
     hpPriceEur: 0.27,
     hcPriceEur: 0.2068,
     hcStartHour: 22,
@@ -989,7 +989,7 @@ export function createInitialEcodanState(): EcodanState {
     tempoRougeHpEur: 0.7562,
     tempoRougeHcEur: 0.1568,
     currentIsOffPeak: false,
-    currentPriceEurPerKwh: 0.2516,
+    currentPriceEurPerKwh: 0.1846,
   };
 
   const nowHour = new Date().getHours();

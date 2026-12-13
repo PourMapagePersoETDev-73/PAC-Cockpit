@@ -1341,7 +1341,11 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
             <Flame className="w-4 h-4 text-amber-600" />
             Pistes d’anticipation &amp; d’optimisation (mises à jour avec vos relevés)
           </h3>
-          <span className="text-xs text-slate-500">
+          <span className="text-xs text-slate-500 font-mono tabular-nums">
+            {state.tariff.plan === 'base'
+              ? `Tarif Base (${state.tariff.basePriceEur.toFixed(4)} €/kWh 24h/24)`
+              : `HP ${state.tariff.hpPriceEur.toFixed(3)} € / HC ${state.tariff.hcPriceEur.toFixed(3)} €`}
+            {' · '}
             Part Z1 {Math.round(calibration.z1WeightShare * 100)}% / Z2{' '}
             {Math.round(calibration.z2WeightShare * 100)}%
           </span>
@@ -1355,20 +1359,28 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                 : ins.tone === 'warning'
                 ? 'border-amber-200 bg-amber-50/50'
                 : 'border-slate-200 bg-slate-50/60';
+            const impactCls =
+              ins.tone === 'positive'
+                ? 'text-emerald-700'
+                : ins.tone === 'warning'
+                ? 'text-amber-700'
+                : 'text-sky-700';
             return (
               <div key={ins.id} className={`border rounded-xl p-4 space-y-2 ${borderCls}`}>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-start gap-2 text-xs font-semibold text-slate-900">
                     {ins.tone === 'positive' ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    ) : ins.tone === 'warning' ? (
+                      <TrendingDown className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                     ) : (
-                      <Info className="w-4 h-4 text-sky-600 shrink-0" />
+                      <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
                     )}
-                    <span>{ins.title}</span>
+                    <span className="leading-snug">{ins.title}</span>
                   </div>
-                  <span className="text-[11px] font-mono font-semibold text-slate-700 whitespace-nowrap shrink-0">
+                  <div className={`pl-6 text-[11px] font-mono font-semibold tabular-nums ${impactCls}`}>
                     {ins.impactLabel}
-                  </span>
+                  </div>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">{ins.summary}</p>
               </div>

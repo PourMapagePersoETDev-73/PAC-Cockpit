@@ -1,17 +1,26 @@
 import { useMemo } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowRight,
+  BarChart3,
+  CheckCircle2,
+  Cloud,
   Compass,
   Droplets,
   Flame,
   Gauge,
+  LayoutGrid,
+  Loader2,
   PieChart,
   Thermometer,
   TrendingDown,
+  Wifi,
   Zap,
 } from 'lucide-react';
 import type { EcodanState, ZoneStatRegime } from '../shared/types.ts';
+import type { PacModel } from '../types/pac.ts';
+import { fmtDateFr, frNum } from '../lib/pacEngine.ts';
 import {
   DEFAULT_BASELINE_PROFILE,
   DEFAULT_CUSTOM_PROFILE,
@@ -26,10 +35,26 @@ export type DashboardTargetTab =
   | 'optimizer'
   | 'curve'
   | 'history'
-  | 'connection';
+  | 'connection'
+  | 'suivi_entry'
+  | 'suivi_dashboard'
+  | 'suivi_journal'
+  | 'mirror_overview'
+  | 'mirror_wifi'
+  | 'mirror_errors';
 
 interface DashboardViewProps {
   state: EcodanState;
+  suiviModel: PacModel;
+  hasN1Ref: boolean;
+  entriesCount: number;
+  latestEntryDate?: string | null;
+  cloudConfigured?: boolean;
+  cloudConnected?: boolean;
+  cloudUserEmail?: string | null;
+  cloudSyncing?: boolean;
+  cloudError?: string | null;
+  onConnectCloud?: () => Promise<void>;
   onNavigate: (tab: DashboardTargetTab) => void;
 }
 
@@ -80,7 +105,20 @@ function buildSparklinePaths(values: number[], w: number, h: number): { line: st
   return { line, area };
 }
 
-export function DashboardView({ state, onNavigate }: DashboardViewProps) {
+export function DashboardView({
+  state,
+  suiviModel,
+  hasN1Ref,
+  entriesCount,
+  latestEntryDate = null,
+  cloudConfigured = false,
+  cloudConnected = false,
+  cloudUserEmail = null,
+  cloudSyncing = false,
+  cloudError = null,
+  onConnectCloud,
+  onNavigate,
+}: DashboardViewProps) {
   const dailyCop =
     state.telemetry.dailyElecKwh > 0.1
       ? state.telemetry.dailyThermalKwh / state.telemetry.dailyElecKwh
@@ -803,6 +841,332 @@ export function DashboardView({ state, onNavigate }: DashboardViewProps) {
             </div>
           )}
         </div>
+      </div>
+
+      {/* Row 3: Synthèse des 2 autres modules (Suivi PAC & Économies N-1 + Miroir MELCloud Home) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
+        {/* Synthèse Suivi PAC & Économies N-1 */}
+        {(() => {
+          const { kpi, last } = suiviModel;
+          const totalPacKwh = suiviModel.days.reduce(
+            (acc, d) => acc + (d.entry.pac_conso ?? 0),
+            0
+          );
+          const totalEdfEur = suiviModel.days.reduce(
+            (acc, d) => acc + (d.depense ?? 0),
+            0
+          );
+          const ecoPositive = (kpi.eco_cumul ?? 0) >= 0;
+          const mois = kpi.mois;
+
+          return (
+            <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
+                    <div>
+                      <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                        <BarChart3 className="w-4 h-4 text-emerald-600" />
+                        Suivi PAC &amp; Économies N-1
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        {entriesCount} journée(s) suivie(s) · Tarif Base{' '}
+                        {suiviModel.params.pe.toFixed(4)} €/kWh
+                        {cloudConnected && cloudUserEmail ? ` · Cloud ${cloudUserEmail}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('suivi_entry')}
+                      className="text-xs font-semibold text-emerald-700 hover:underline whitespace-nowrap"
+                    >
+                      Saisie J-1
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('suivi_dashboard')}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline whitespace-nowrap"
+                    >
+                      Ouvrir Suivi N-1
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {cloudConfigured &&
+                  !cloudConnected &&
+                  onConnectCloud &&
+                  (!hasN1Ref || (latestEntryDate && latestEntryDate <= '2026-11-18')) && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+                      <span className="leading-snug">
+                        Données locales au <strong>{latestEntryDate ? fmtDateFr(latestEntryDate) : '18/11/2026'}</strong> · récupérez vos relevés à jour via Google Firebase.
+                      </span>
+                      <button
+                        type="button"
+                        disabled={cloudSyncing}
+                        onClick={() => void onConnectCloud()}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-teal-700 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-teal-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        {cloudSyncing ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Cloud className="w-3.5 h-3.5" />
+                        )}
+                        Synchroniser Google
+                      </button>
+                    </div>
+                  )}
+
+                {cloudError && (
+                  <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700">
+                    {cloudError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {/* KPI 1: Économie cumulée vs N-1 ou Total PAC */}
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1">
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      {hasN1Ref ? 'Économie cumulée N-1' : 'Dépense PAC cumulée'}
+                    </div>
+                    <div
+                      className={`text-xl font-mono font-semibold tabular-nums ${
+                        hasN1Ref
+                          ? ecoPositive
+                            ? 'text-emerald-600'
+                            : 'text-rose-700'
+                          : 'text-slate-900'
+                      }`}
+                    >
+                      {hasN1Ref
+                        ? `${frNum(kpi.eco_cumul, 0, true)} €`
+                        : `${frNum(totalEdfEur, 0)} €`}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500">
+                      {hasN1Ref
+                        ? kpi.benef_cumul !== null
+                          ? `${frNum(kpi.benef_cumul * 100, 1, true)} % vs N-1`
+                          : 'En attente de relevés'
+                        : `${frNum(totalPacKwh, 0)} kWh PAC`}
+                    </div>
+                  </div>
+
+                  {/* KPI 2: COP moyen réel saison */}
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1">
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      COP moyen réel
+                    </div>
+                    <div className="text-xl font-mono font-semibold tabular-nums text-sky-600">
+                      {kpi.cop_moyen !== null ? frNum(kpi.cop_moyen, 2) : '—'}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500">
+                      Cible {kpi.cop_cible.toFixed(1)} · Seuil {kpi.cop_rentab.toFixed(2)}
+                    </div>
+                  </div>
+
+                  {/* KPI 3: Mois en cours */}
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1">
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      {mois ? `Mois ${mois.label}` : 'Dernier mois'}
+                    </div>
+                    <div className="text-xl font-mono font-semibold tabular-nums text-slate-900">
+                      {mois ? `${frNum(mois.reel, 0)} €` : '—'}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500">
+                      {mois
+                        ? hasN1Ref && mois.eco !== null
+                          ? `${frNum(mois.eco, 0, true)} € (${mois.jours} j)`
+                          : `${mois.jours}/${mois.jours_mois} j saisis`
+                        : 'Aucune saisie'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                {last ? (
+                  <div className="flex flex-wrap items-center gap-2 text-slate-600 font-mono tabular-nums">
+                    <span className="font-sans font-semibold text-slate-800">
+                      Dernier relevé ({fmtDateFr(last.date)}) :
+                    </span>
+                    <span>
+                      {last.entry.temp !== null ? `${frNum(last.entry.temp, 1)} °C` : '—'} ·{' '}
+                      {last.depense !== null ? `${frNum(last.depense, 2)} €` : '—'}
+                    </span>
+                    {last.verdict && (
+                      <span
+                        className={`font-sans text-[11px] font-semibold px-2 py-0.5 rounded-md ${
+                          last.verdict === "Moins cher que d'habitude"
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : last.verdict === "Plus cher que d'habitude"
+                            ? 'bg-amber-100 text-amber-900'
+                            : 'bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        {last.verdict}
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <span className="text-slate-500">
+                    Aucune journée saisie dans le journal pour l’instant.
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onNavigate('suivi_journal')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline whitespace-nowrap shrink-0"
+                >
+                  Journal complet
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Synthèse Miroir MELCloud Home */}
+        {(() => {
+          const wifi = state.wifi;
+          const errors = state.errorLog ?? [];
+          const alertEvents = errors.filter(
+            (e) => e.severity === 'error' || e.severity === 'warning'
+          );
+          const latestEvent = errors[0] ?? null;
+          const syncLabel = state.connection.lastSyncAt
+            ? new Date(state.connection.lastSyncAt).toLocaleTimeString('fr-FR', {
+                hour: '2-digit',
+                minute: '2-digit',
+              })
+            : '—';
+
+          return (
+            <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-indigo-500 shrink-0" />
+                    <div>
+                      <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                        <LayoutGrid className="w-4 h-4 text-sky-600" />
+                        Miroir MELCloud Home
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        {state.connection.unitModel} · Synchro {syncLabel}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('mirror_wifi')}
+                      className="text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap"
+                    >
+                      Signal Wi-Fi
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('mirror_overview')}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap"
+                    >
+                      Ouvrir Miroir
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {/* KPI 1: Liaison Wi-Fi */}
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1">
+                    <div className="text-[11px] font-semibold text-slate-500 flex items-center justify-between gap-1">
+                      <span>Liaison Wi-Fi</span>
+                      <Wifi className="w-3.5 h-3.5 text-sky-600" />
+                    </div>
+                    <div className="text-xl font-mono font-semibold tabular-nums text-slate-900">
+                      {wifi ? `${wifi.rssiDbm} dBm` : '—'}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 truncate">
+                      {wifi
+                        ? `${wifi.qualityLabel} (${wifi.qualityPct}%)`
+                        : state.connection.wifiAdapter}
+                    </div>
+                  </div>
+
+                  {/* KPI 2: Santé & Erreurs */}
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1">
+                    <div className="text-[11px] font-semibold text-slate-500 flex items-center justify-between gap-1">
+                      <span>Santé PAC</span>
+                      {alertEvents.length > 0 ? (
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      )}
+                    </div>
+                    <div
+                      className={`text-xl font-mono font-semibold tabular-nums ${
+                        alertEvents.length > 0 ? 'text-amber-600' : 'text-emerald-600'
+                      }`}
+                    >
+                      {alertEvents.length === 0
+                        ? '0 défaut'
+                        : `${alertEvents.length} alerte${alertEvents.length > 1 ? 's' : ''}`}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 truncate">
+                      {latestEvent ? `Code ${latestEvent.code}` : 'Journal sain'}
+                    </div>
+                  </div>
+
+                  {/* KPI 3: Régulation & Hydraulique */}
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1">
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      Régulation &amp; ΔT
+                    </div>
+                    <div className="text-xl font-mono font-semibold tabular-nums text-sky-600">
+                      ΔT {state.telemetry.deltaTK.toFixed(1)} K
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 truncate">
+                      Z1{' '}
+                      {state.zone1.controlMode === 'compensation_curve'
+                        ? 'Loi d’eau'
+                        : 'Ambiance'}{' '}
+                      ·{' '}
+                      {state.telemetry.waterPressureBar
+                        ? `${state.telemetry.waterPressureBar.toFixed(1)} bar`
+                        : `${state.telemetry.primaryFlowLpm.toFixed(0)} L/m`}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="text-slate-600 truncate max-w-full sm:max-w-[75%]">
+                  {latestEvent ? (
+                    <>
+                      <span className="font-semibold text-slate-800">Dernier événement : </span>
+                      <span className="font-mono text-[11px] text-slate-500">
+                        [{latestEvent.code}]
+                      </span>{' '}
+                      {latestEvent.message}
+                    </>
+                  ) : (
+                    <span>Aucune alerte remontée par MELCloud Home.</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('mirror_errors')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap shrink-0"
+                >
+                  Journal d’erreurs
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );
