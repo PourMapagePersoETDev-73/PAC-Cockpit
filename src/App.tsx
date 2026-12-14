@@ -2362,18 +2362,16 @@ export default function App() {
                     className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-75 ${
                       state.connection.connected && state.connection.source !== 'simulation'
                         ? activeTab === 'connection'
-                          ? 'bg-slate-900 text-white'
-                          : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          ? 'bg-sky-700 text-white'
+                          : 'bg-sky-600 text-white hover:bg-sky-700'
                         : activeTab === 'connection'
-                        ? 'bg-sky-700 text-white'
-                        : 'bg-sky-600 text-white hover:bg-sky-700'
+                        ? 'bg-orange-700 text-white'
+                        : 'bg-orange-600 text-white hover:bg-orange-700'
                     }`}
                   >
-                    {quickConnecting || melcloudConnecting ? (
-                      <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
-                    ) : !(
-                        state.connection.connected && state.connection.source !== 'simulation'
-                      ) && hasQuickMelcloud ? (
+                    {!(
+                      state.connection.connected && state.connection.source !== 'simulation'
+                    ) && hasQuickMelcloud ? (
                       <Zap className="w-3.5 h-3.5 shrink-0" />
                     ) : (
                       <Link2 className="w-3.5 h-3.5 shrink-0" />
