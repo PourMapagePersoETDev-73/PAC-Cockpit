@@ -170,9 +170,20 @@ export function ThermodynamicFlowCard({ state }: ThermodynamicFlowCardProps) {
                   : 'Désactivée'}
               </span>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-slate-300">Ballon Eau Chaude</span>
-              <span className="font-mono tabular-nums text-amber-300 font-medium">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-slate-300 truncate">Ballon Eau Chaude</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
+                    operationMode === 'dhw' || dhw.forcedBoost
+                      ? 'bg-amber-500/20 text-amber-300'
+                      : 'bg-slate-800 text-slate-400'
+                  }`}
+                >
+                  {operationMode === 'dhw' || dhw.forcedBoost ? 'Actif' : 'Arrêt'}
+                </span>
+              </div>
+              <span className="font-mono tabular-nums text-slate-200 font-medium shrink-0">
                 {dhw.tankTemp.toFixed(1)} °C / {dhw.targetTankTemp.toFixed(0)} °C
               </span>
             </div>
