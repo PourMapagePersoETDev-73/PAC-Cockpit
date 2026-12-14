@@ -245,8 +245,43 @@ export function DashboardView({
     return slots;
   }, [yestHourly]);
 
+  const fillOutdoorGaps = (raw: Array<number | null>, maxIdx: number): Array<number | null> => {
+    const out = raw.slice();
+    const limit = Math.min(23, Math.max(0, maxIdx));
+    const hasAny = out.slice(0, limit + 1).some((v) => v !== null);
+    if (!hasAny) return out;
+
+    for (let h = 0; h <= limit; h++) {
+      if (out[h] !== null) continue;
+      let prevH: number | null = null;
+      for (let p = h - 1; p >= 0; p--) {
+        if (out[p] !== null) {
+          prevH = p;
+          break;
+        }
+      }
+      let nextH: number | null = null;
+      for (let n = h + 1; n <= limit; n++) {
+        if (out[n] !== null) {
+          nextH = n;
+          break;
+        }
+      }
+      if (prevH !== null && nextH !== null) {
+        const prevV = out[prevH]!;
+        const nextV = out[nextH]!;
+        out[h] = Math.round((prevV + ((h - prevH) / (nextH - prevH)) * (nextV - prevV)) * 10) / 10;
+      } else if (prevH !== null && h - prevH <= 2) {
+        out[h] = out[prevH];
+      } else if (nextH !== null && nextH - h <= 2) {
+        out[h] = out[nextH];
+      }
+    }
+    return out;
+  };
+
   const todayOut24 = useMemo(() => {
-    return hourlySlots24.map((pt, h) => {
+    const raw = hourlySlots24.map((pt, h) => {
       if (h > currentParisHour) return null;
       if (pt && typeof pt.avgOutdoorTemp === 'number' && Number.isFinite(pt.avgOutdoorTemp)) {
         return pt.avgOutdoorTemp;
@@ -254,14 +289,16 @@ export function DashboardView({
       if (h === currentParisHour) return state.telemetry.outdoorTemp;
       return null;
     });
+    return fillOutdoorGaps(raw, currentParisHour);
   }, [hourlySlots24, currentParisHour, state.telemetry.outdoorTemp]);
 
   const yestOut24 = useMemo(() => {
-    return yesterdaySlots24.map((pt) =>
+    const raw = yesterdaySlots24.map((pt) =>
       pt && typeof pt.avgOutdoorTemp === 'number' && Number.isFinite(pt.avgOutdoorTemp)
         ? pt.avgOutdoorTemp
         : null
     );
+    return fillOutdoorGaps(raw, 23);
   }, [yesterdaySlots24]);
 
   // Today's pie breakdown from zoneStats
