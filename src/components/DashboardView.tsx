@@ -467,9 +467,6 @@ export function DashboardView({
                   </span>
                   <span className="text-sm font-mono font-medium text-amber-600 ml-1">kWh</span>
                 </div>
-                <span className="text-base font-mono font-semibold tabular-nums text-slate-900">
-                  {(state.telemetry.thermalPowerW / 1000).toFixed(2)} kW
-                </span>
               </div>
               <div className="text-[11px] font-mono text-amber-700 font-medium">
                 Chaleur gratuite air : {state.telemetry.dailyFreeAirKwh.toFixed(1)} kWh ({freeAirPct}%)
