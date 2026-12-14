@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, Link2, Lock, ShieldCheck, Unplug } from 'lucide-react';
+import { Check, Copy, Link2, Loader2, Lock, ShieldCheck, Trash2, Unplug, Zap } from 'lucide-react';
 import type { EcodanState } from '../shared/types.ts';
 
 interface MelcloudConnectViewProps {
@@ -10,8 +10,11 @@ interface MelcloudConnectViewProps {
     username?: string;
     password?: string;
     homeSessionToken?: string;
+    rememberQuickConnect?: boolean;
   }) => Promise<void>;
   onDisconnect: () => Promise<void>;
+  hasQuickVault?: boolean;
+  onClearQuickVault?: () => Promise<void>;
   connecting: boolean;
   errorMessage: string | null;
 }
@@ -36,6 +39,8 @@ export function MelcloudConnectView({
   staticMode = false,
   onConnect,
   onDisconnect,
+  hasQuickVault = false,
+  onClearQuickVault,
   connecting,
   errorMessage,
 }: MelcloudConnectViewProps) {
@@ -45,6 +50,7 @@ export function MelcloudConnectView({
   const [homeToken, setHomeToken] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberQuick, setRememberQuick] = useState(true);
   const [copiedYaml, setCopiedYaml] = useState(false);
 
   const isLiveCloud = state.connection.source !== 'simulation';
@@ -55,6 +61,7 @@ export function MelcloudConnectView({
       platform: 'melcloud_home',
       username: homeEmail,
       password: homePassword,
+      rememberQuickConnect: rememberQuick,
     });
   };
 
@@ -68,7 +75,12 @@ export function MelcloudConnectView({
 
   const handleSubmitClassic = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onConnect({ platform: 'melcloud_classic', username, password });
+    await onConnect({
+      platform: 'melcloud_classic',
+      username,
+      password,
+      rememberQuickConnect: rememberQuick,
+    });
   };
 
   const handleCopyYaml = async () => {
@@ -127,9 +139,9 @@ export function MelcloudConnectView({
           <div className="flex items-start gap-2.5">
             <ShieldCheck className="w-4 h-4 text-slate-700 shrink-0 mt-0.5" />
             <div>
-              <div className="font-semibold text-slate-900">Identifiants Jamais Stockés</div>
+              <div className="font-semibold text-slate-900">Connexion rapide chiffrée (optionnelle)</div>
               <p className="mt-0.5 leading-relaxed">
-                Votre mot de passe sert uniquement à ouvrir la session auprès de Mitsubishi : rien n’est enregistré sur disque ni dans le navigateur.
+                Par défaut rien n’est enregistré. Si vous activez la connexion rapide, vos identifiants sont chiffrés localement (AES-256-GCM, clé non extractible) sur cet appareil uniquement.
               </p>
             </div>
           </div>
@@ -191,6 +203,15 @@ export function MelcloudConnectView({
           </div>
         )}
 
+        {connecting && (
+          <div className="p-3.5 rounded-lg bg-sky-50 border border-sky-200 text-xs text-sky-950 flex items-center gap-3">
+            <Loader2 className="w-4 h-4 text-sky-600 animate-spin shrink-0" />
+            <span className="font-medium">
+              Authentification et synchronisation MELCloud en cours… Ne fermez pas la page.
+            </span>
+          </div>
+        )}
+
         {tab === 'melcloud_home' && (
           <div className="space-y-6">
             <form onSubmit={handleSubmitHomeCredentials} className="max-w-md space-y-4">
@@ -224,16 +245,49 @@ export function MelcloudConnectView({
                   className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600"
                 />
               </div>
+              {hasQuickVault && (
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <Zap className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    Connexion directe en 1 clic active sur le bouton bleu du haut.
+                  </span>
+                  {onClearQuickVault && (
+                    <button
+                      type="button"
+                      onClick={() => void onClearQuickVault()}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-700 hover:underline shrink-0"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Oublier
+                    </button>
+                  )}
+                </div>
+              )}
+              <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={rememberQuick}
+                  onChange={(e) => setRememberQuick(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300 text-sky-600 focus:ring-sky-600"
+                />
+                <span>
+                  Activer la <strong>connexion rapide en 1 clic</strong> depuis le bouton bleu du haut (identifiants chiffrés sur cet appareil).
+                </span>
+              </label>
               <button
                 type="submit"
                 disabled={connecting}
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg disabled:opacity-50 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg disabled:opacity-65 transition-colors whitespace-nowrap"
               >
-                <Link2 className="w-3.5 h-3.5" />
+                {connecting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Link2 className="w-3.5 h-3.5" />
+                )}
                 {connecting ? 'Connexion à melcloudhome.com…' : 'Connecter en lecture seule'}
               </button>
               <p className="text-[11px] text-slate-500 leading-relaxed">
-                Astuce : le gestionnaire de mots de passe de votre navigateur peut mémoriser vos identifiants pour vous reconnecter en un clic.
+                Astuce : une fois connecté avec l’option cochée, un simple clic sur le bouton bleu en haut reconnectera directement votre session.
               </p>
             </form>
 
@@ -254,10 +308,14 @@ export function MelcloudConnectView({
                 <button
                   type="submit"
                   disabled={connecting}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg disabled:opacity-50 transition-colors"
+                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg disabled:opacity-65 transition-colors"
                 >
-                  <Link2 className="w-3.5 h-3.5" />
-                  Connecter via cURL / cookie
+                  {connecting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Link2 className="w-3.5 h-3.5" />
+                  )}
+                  {connecting ? 'Connexion…' : 'Connecter via cURL / cookie'}
                 </button>
               </form>
             </details>
@@ -293,12 +351,27 @@ export function MelcloudConnectView({
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600"
               />
             </div>
+            <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={rememberQuick}
+                onChange={(e) => setRememberQuick(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 text-sky-600 focus:ring-sky-600"
+              />
+              <span>
+                Activer la <strong>connexion rapide en 1 clic</strong> depuis le bouton bleu du haut (chiffré sur cet appareil).
+              </span>
+            </label>
             <button
               type="submit"
               disabled={connecting}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg disabled:opacity-50 transition-colors"
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-lg disabled:opacity-65 transition-colors"
             >
-              <Link2 className="w-3.5 h-3.5" />
+              {connecting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Link2 className="w-3.5 h-3.5" />
+              )}
               {connecting ? 'Connexion à app.melcloud.com…' : 'Connecter en lecture seule'}
             </button>
           </form>

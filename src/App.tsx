@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   LineChart,
   Link2,
+  Loader2,
   Lock,
   Menu,
   Minus,
@@ -29,6 +30,7 @@ import {
   TrendingUp,
   Wifi,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
   ControlCommandPayload,
@@ -103,6 +105,12 @@ import { HeatingCurveEditor } from './components/HeatingCurveEditor.tsx';
 import { EnergyHistoryView } from './components/EnergyHistoryView.tsx';
 import { AutomationTariffView } from './components/AutomationTariffView.tsx';
 import { MelcloudConnectView } from './components/MelcloudConnectView.tsx';
+import {
+  clearQuickMelcloudVault,
+  hasQuickMelcloudVault,
+  loadQuickMelcloudVault,
+  saveQuickMelcloudVault,
+} from './lib/melcloudQuickVault.ts';
 import {
   MelcloudMirrorView,
   type MirrorSectionTab,
@@ -355,9 +363,9 @@ function BrandHeatLogo() {
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id="pacBadgeBgGrad" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#1E293B" />
-          <stop offset="100%" stopColor="#0F172A" />
+        <linearGradient id="ecodanBrandGrad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#0284C7" />
+          <stop offset="100%" stopColor="#0D9488" />
         </linearGradient>
         <linearGradient id="pacWarmUnitGrad" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor="#F97316" />
@@ -365,7 +373,7 @@ function BrandHeatLogo() {
           <stop offset="100%" stopColor="#7C3AED" />
         </linearGradient>
       </defs>
-      <rect width="40" height="40" rx="10" fill="url(#pacBadgeBgGrad)" />
+      <rect width="40" height="40" rx="10" fill="url(#ecodanBrandGrad)" />
       <rect
         x="1"
         y="1"
@@ -374,14 +382,14 @@ function BrandHeatLogo() {
         rx="9"
         fill="none"
         stroke="#FFFFFF"
-        strokeOpacity="0.2"
+        strokeOpacity="0.25"
       />
       <path
         d="M11 14V9.5h3v2.4L20 7.5l12 8.2h-2.5v15.8H10.5V15.7H8l3-1.7Z"
-        fill="#FFFFFF"
-        fillOpacity="0.06"
+        fill="#BAE6FD"
+        fillOpacity="0.22"
         stroke="#FFFFFF"
-        strokeWidth="1.85"
+        strokeWidth="1.9"
         strokeLinejoin="round"
       />
       <rect
@@ -408,7 +416,29 @@ function BrandHeatLogo() {
   );
 }
 
-function ConnectionChainBadge({ connected }: { connected: boolean }) {
+function ConnectionChainBadge({
+  connected,
+  connecting = false,
+}: {
+  connected: boolean;
+  connecting?: boolean;
+}) {
+  if (connecting) {
+    return (
+      <div
+        title="Connexion à MELCloud en cours…"
+        className="inline-flex flex-col items-center justify-center px-2 py-0.5 shrink-0"
+      >
+        <div className="relative flex items-center justify-center w-10 h-5">
+          <span className="absolute inline-flex h-4 w-4 rounded-full bg-sky-400/40 animate-ping" />
+          <Loader2 className="relative w-4 h-4 text-sky-500 animate-spin" strokeWidth={2.5} />
+        </div>
+        <span className="text-[9px] font-bold tracking-wider text-sky-600 leading-none mt-0.5 animate-pulse">
+          CONNEXION…
+        </span>
+      </div>
+    );
+  }
   if (connected) {
     return (
       <div
@@ -518,6 +548,9 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [melcloudConnecting, setMelcloudConnecting] = useState(false);
+  const [hasQuickMelcloud, setHasQuickMelcloud] = useState(false);
+  const [quickConnecting, setQuickConnecting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [shareRevokedError, setShareRevokedError] = useState<string | null>(null);
@@ -844,6 +877,9 @@ export default function App() {
   useEffect(() => {
     document.title = 'PAC Cockpit';
     void fetchState(false);
+    void hasQuickMelcloudVault()
+      .then(setHasQuickMelcloud)
+      .catch(() => {});
     if (!window.location.hostname.endsWith('.github.io')) {
       fetch('/api/system/version')
         .then((r) => {
@@ -1185,20 +1221,27 @@ export default function App() {
     username?: string;
     password?: string;
     homeSessionToken?: string;
-  }) => {
+    rememberQuickConnect?: boolean;
+  }): Promise<boolean> => {
     if (window.location.hostname.endsWith('.github.io')) {
       setConnectError(
         'Connexion directe impossible depuis un hébergement statique sans serveur relais. Démarrez le serveur local (npm run dev) pour connecter MELCloud Home.'
       );
-      return;
+      return false;
     }
     setSaving(true);
+    setMelcloudConnecting(true);
     setConnectError(null);
     try {
       const res = await fetch('/api/melcloud/connect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          platform: payload.platform,
+          username: payload.username,
+          password: payload.password,
+          homeSessionToken: payload.homeSessionToken,
+        }),
       });
       const ct = (res.headers.get('content-type') ?? '').toLowerCase();
       if (res.status === 404 || !ct.includes('json')) {
@@ -1220,17 +1263,67 @@ export default function App() {
       } catch {
         // ignore
       }
+      if (payload.rememberQuickConnect && payload.username && payload.password) {
+        const stored = await saveQuickMelcloudVault({
+          platform: payload.platform,
+          username: payload.username,
+          password: payload.password,
+        });
+        if (stored) {
+          setHasQuickMelcloud(true);
+        }
+      }
       setStaticMode(false);
       setSessionToken(json.sessionToken);
       setOwnerShareKey(null);
       setState(json.state);
       // Toujours revenir sur le Tableau de bord après connexion MELCloud
       setActiveTab('dashboard');
+      return true;
     } catch (err) {
       setConnectError(err instanceof Error ? err.message : 'Erreur d’authentification');
+      return false;
     } finally {
       setSaving(false);
+      setMelcloudConnecting(false);
     }
+  };
+
+  const handleQuickConnectMelcloud = async () => {
+    if (isReadOnlyViewer || quickConnecting || saving) return;
+    setQuickConnecting(true);
+    try {
+      const creds = await loadQuickMelcloudVault();
+      if (!creds) {
+        setActiveTab('connection');
+        showSuiviToast(
+          'ok',
+          'Connectez-vous une fois ci-dessous avec « Connexion rapide en 1 clic » cochée pour activer la connexion directe.'
+        );
+        return;
+      }
+      const ok = await handleConnectMelcloud({
+        platform: creds.platform,
+        username: creds.username,
+        password: creds.password,
+        rememberQuickConnect: true,
+      });
+      if (ok) {
+        showSuiviToast('ok', 'Connexion directe MELCloud réussie.');
+      } else {
+        await clearQuickMelcloudVault();
+        setHasQuickMelcloud(false);
+        setActiveTab('connection');
+      }
+    } finally {
+      setQuickConnecting(false);
+    }
+  };
+
+  const handleClearQuickMelcloud = async () => {
+    await clearQuickMelcloudVault();
+    setHasQuickMelcloud(false);
+    showSuiviToast('ok', 'Connexion rapide MELCloud supprimée de cet appareil.');
   };
 
   const handleDisconnectMelcloud = async () => {
@@ -2244,12 +2337,29 @@ export default function App() {
               <div className="flex items-center gap-2 sm:gap-2.5 pl-1 sm:pl-2 shrink-0">
                 <ConnectionChainBadge
                   connected={state.connection.connected && state.connection.source !== 'simulation'}
+                  connecting={quickConnecting || melcloudConnecting}
                 />
                 {!isReadOnlyViewer && (
                   <button
                     type="button"
-                    onClick={() => setActiveTab('connection')}
-                    className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                    disabled={quickConnecting || melcloudConnecting || saving}
+                    onClick={() => {
+                      const isLive =
+                        state.connection.connected && state.connection.source !== 'simulation';
+                      if (isLive) {
+                        setActiveTab('connection');
+                      } else {
+                        void handleQuickConnectMelcloud();
+                      }
+                    }}
+                    title={
+                      state.connection.connected && state.connection.source !== 'simulation'
+                        ? 'Gérer le compte MELCloud'
+                        : hasQuickMelcloud
+                        ? 'Connexion directe en 1 clic à MELCloud'
+                        : 'Connecter votre compte MELCloud'
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-75 ${
                       state.connection.connected && state.connection.source !== 'simulation'
                         ? activeTab === 'connection'
                           ? 'bg-slate-900 text-white'
@@ -2259,14 +2369,28 @@ export default function App() {
                         : 'bg-sky-600 text-white hover:bg-sky-700'
                     }`}
                   >
-                    <Link2 className="w-3.5 h-3.5 shrink-0" />
+                    {quickConnecting || melcloudConnecting ? (
+                      <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                    ) : !(
+                        state.connection.connected && state.connection.source !== 'simulation'
+                      ) && hasQuickMelcloud ? (
+                      <Zap className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <Link2 className="w-3.5 h-3.5 shrink-0" />
+                    )}
                     <span className="hidden md:inline">
-                      {state.connection.connected && state.connection.source !== 'simulation'
+                      {quickConnecting || melcloudConnecting
+                        ? 'Connexion…'
+                        : state.connection.connected && state.connection.source !== 'simulation'
                         ? 'Compte MELCloud'
+                        : hasQuickMelcloud
+                        ? 'Connexion directe MELCloud'
                         : 'Connexion MELCloud'}
                     </span>
                     <span className="md:hidden sr-only">
-                      {state.connection.connected && state.connection.source !== 'simulation'
+                      {quickConnecting || melcloudConnecting
+                        ? 'Connexion en cours…'
+                        : state.connection.connected && state.connection.source !== 'simulation'
                         ? 'Compte MELCloud'
                         : 'Connexion MELCloud'}
                     </span>
@@ -2328,6 +2452,18 @@ export default function App() {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1360px] w-full mx-auto space-y-6">
+          {(quickConnecting || melcloudConnecting) && (
+            <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 flex items-center gap-3 text-xs text-sky-950">
+              <div className="relative flex h-5 w-5 items-center justify-center shrink-0">
+                <span className="absolute inline-flex h-full w-full rounded-full bg-sky-400/40 animate-ping" />
+                <Loader2 className="relative h-4 w-4 animate-spin text-sky-600" />
+              </div>
+              <span className="font-medium">
+                Connexion à MELCloud Home en cours… Veuillez patienter quelques secondes pendant la récupération des données de votre PAC.
+              </span>
+            </div>
+          )}
+
           {isReadOnlyViewer && (
             <div className="bg-sky-50 border border-sky-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-sky-950">
               <div className="flex items-center gap-2">
@@ -2448,7 +2584,7 @@ export default function App() {
                   onClick={() => setActiveTab('connection')}
                   className="px-3 py-1.5 font-semibold bg-amber-900 text-white hover:bg-amber-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
                 >
-                  Connecter mon MELCloud Home
+                  Identifiants MELCloud
                 </button>
               </div>
             )}
@@ -2890,8 +3026,12 @@ export default function App() {
             <MelcloudConnectView
               state={state}
               staticMode={staticMode}
-              onConnect={handleConnectMelcloud}
+              onConnect={async (payload) => {
+                await handleConnectMelcloud(payload);
+              }}
               onDisconnect={handleDisconnectMelcloud}
+              hasQuickVault={hasQuickMelcloud}
+              onClearQuickVault={handleClearQuickMelcloud}
               connecting={saving}
               errorMessage={connectError}
             />
