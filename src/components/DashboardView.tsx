@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowRight,
   BarChart3,
+  CalendarPlus,
   Cloud,
   Compass,
   Droplets,
@@ -13,13 +14,42 @@ import {
   Minus,
   PieChart,
   Plus,
+  Target,
   Thermometer,
+  TrendingDown,
+  TrendingUp,
   Zap,
 } from 'lucide-react';
 import type { EcodanState, ZoneStatRegime } from '../shared/types.ts';
-import type { PacModel } from '../types/pac.ts';
-import { fmtDateFr, frNum } from '../lib/pacEngine.ts';
+import type {
+  ConsumptionGoals,
+  EntriesMap,
+  GoalMetric,
+  GoalPeriod,
+  PacModel,
+  ReferenceData,
+} from '../types/pac.ts';
+import {
+  analyzePeriodBudget,
+  computeDayExtra,
+  computeSeasonEquivGaz,
+  daysInMonth,
+  diffDaysIso,
+  fmtDateFr,
+  frNum,
+  parseFrFloat,
+  yesterdayIso,
+} from '../lib/pacEngine.ts';
 import { RealtimePowerChart } from './RealtimePowerChart.tsx';
+import {
+  AnnualSavingsGauge,
+  ConsumptionGauge,
+  DayComparisonChart,
+  ExtraComparisonChart,
+  HeatingYearChart,
+  SeasonEquivGazChart,
+} from './Charts.tsx';
+import { ChartZoomButton, ChartZoomModal } from './ChartZoomModal.tsx';
 
 export type DashboardTargetTab =
   | 'realtime'
@@ -38,6 +68,9 @@ export type DashboardTargetTab =
 interface DashboardViewProps {
   state: EcodanState;
   suiviModel: PacModel;
+  entries: EntriesMap;
+  reference: ReferenceData;
+  consumptionGoals: ConsumptionGoals;
   hasN1Ref: boolean;
   entriesCount: number;
   latestEntryDate?: string | null;
@@ -47,6 +80,7 @@ interface DashboardViewProps {
   cloudSyncing?: boolean;
   cloudError?: string | null;
   onConnectCloud?: () => Promise<void>;
+  onSelectSuiviDate?: (iso: string) => void;
   onNavigate: (tab: DashboardTargetTab) => void;
 }
 
@@ -156,9 +190,21 @@ function buildProgressiveDaySparkline(
   };
 }
 
+const GOAL_METRIC_META: Record<
+  GoalMetric,
+  { label: string; short: string; unit: string }
+> = {
+  pac_kwh: { label: 'PAC consommée', short: 'PAC (kWh)', unit: 'kWh' },
+  edf_kwh: { label: 'EDF total maison', short: 'EDF total (kWh)', unit: 'kWh' },
+  edf_eur: { label: 'Dépense EDF', short: 'Dépense (€)', unit: '€' },
+};
+
 export function DashboardView({
   state,
   suiviModel,
+  entries,
+  reference,
+  consumptionGoals,
   hasN1Ref,
   entriesCount,
   latestEntryDate = null,
@@ -168,6 +214,7 @@ export function DashboardView({
   cloudSyncing = false,
   cloudError = null,
   onConnectCloud,
+  onSelectSuiviDate,
   onNavigate,
 }: DashboardViewProps) {
   const dailyCop =
@@ -407,6 +454,165 @@ export function DashboardView({
           textCls: 'text-amber-600',
           hex: '#F59E0B',
         };
+
+  // --- Suivi PAC & N-1 indicators integrated into Dashboard ---
+  const [dayCompMode, setDayCompMode] = useState<'extra' | 'refs'>('extra');
+  const [goalPeriod, setGoalPeriod] = useState<GoalPeriod>('monthly');
+  const [goalMetric, setGoalMetric] = useState<GoalMetric>('edf_eur');
+  const [zoomedChart, setZoomedChart] = useState<
+    'day_extra' | 'day_comp' | 'annual_gauge' | 'budget_gauge' | 'season_gaz' | 'heating_year' | null
+  >(null);
+
+  const extraAboTtc = useMemo(() => {
+    try {
+      const raw = window.localStorage.getItem('suivi_pac_extra_abo_ttc_v1');
+      if (raw) {
+        const parsed = parseFrFloat(raw);
+        if (parsed !== null && parsed >= 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return reference.params.abo > 0 ? reference.params.abo : 0.96;
+  }, [reference.params.abo]);
+
+  const yestIso = yesterdayIso();
+  const yestEntry = entries[yestIso];
+  const yestHasEdf = Boolean(
+    yestEntry && (yestEntry.edf_kwh !== null || yestEntry.edf_eur !== null)
+  );
+  const yestHasPacOnly = Boolean(
+    yestEntry &&
+      !yestHasEdf &&
+      (yestEntry.pac_conso !== null || yestEntry.pac_prod !== null || yestEntry.temp !== null)
+  );
+
+  const verdictDay = useMemo(() => {
+    if (yestHasEdf) {
+      const match = suiviModel.days.find((d) => d.date === yestIso && d.depense !== null);
+      if (match) return match;
+    }
+    return suiviModel.last;
+  }, [yestHasEdf, yestIso, suiviModel.days, suiviModel.last]);
+
+  const verdictDayExtra = useMemo(() => {
+    if (!verdictDay || verdictDay.depense === null) return null;
+    return computeDayExtra(
+      reference,
+      suiviModel,
+      verdictDay.date,
+      verdictDay.entry,
+      verdictDay,
+      extraAboTtc
+    );
+  }, [reference, suiviModel, verdictDay, extraAboTtc]);
+
+  const monthOptions = useMemo(() => {
+    const map = new Map<string, { ym: string; label: string; y: number; m: number }>();
+    for (const d of suiviModel.days) {
+      const ym = d.date.slice(0, 7);
+      if (!map.has(ym)) {
+        const [yStr, mStr] = ym.split('-');
+        map.set(ym, {
+          ym,
+          label: `${mStr}/${yStr}`,
+          y: Number(yStr),
+          m: Number(mStr),
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.ym.localeCompare(a.ym));
+  }, [suiviModel.days]);
+
+  const [selectedYm, setSelectedYm] = useState<string>(() =>
+    monthOptions.length ? monthOptions[0].ym : '2026-12'
+  );
+  const userPickedMonthRef = useRef(false);
+
+  useEffect(() => {
+    if (!monthOptions.length) return;
+    if (!userPickedMonthRef.current || !monthOptions.some((o) => o.ym === selectedYm)) {
+      setSelectedYm(monthOptions[0].ym);
+    }
+  }, [monthOptions, selectedYm]);
+
+  const getGoalTarget = (period: GoalPeriod, metric: GoalMetric, ym: string): number => {
+    if (period === 'annual') return consumptionGoals.annual[metric];
+    const override = consumptionGoals.monthly.byMonth?.[ym]?.[metric];
+    return override !== undefined ? override : consumptionGoals.monthly[metric];
+  };
+
+  const budgetAnalysis = useMemo(
+    () => analyzePeriodBudget(suiviModel, reference, goalPeriod, selectedYm),
+    [suiviModel, reference, goalPeriod, selectedYm]
+  );
+
+  const secondaryEuroTarget = useMemo(() => {
+    if (goalMetric !== 'edf_eur' || budgetAnalysis.n1FullPeriodEur === null) return null;
+    return Math.round(budgetAnalysis.n1FullPeriodEur);
+  }, [goalMetric, budgetAnalysis.n1FullPeriodEur]);
+
+  const periodStats = useMemo(() => {
+    const scopeDays =
+      goalPeriod === 'annual'
+        ? suiviModel.days.filter(
+            (d) => d.date >= suiviModel.kpi.hy0 && d.date <= suiviModel.kpi.hy1
+          )
+        : suiviModel.days.filter((d) => d.date.startsWith(selectedYm));
+
+    const pacKwh = scopeDays.reduce((s, d) => s + (d.entry.pac_conso || 0), 0);
+    const edfKwh = scopeDays.reduce((s, d) => s + (d.entry.edf_kwh || 0), 0);
+    const edfEur = scopeDays.reduce((s, d) => s + (d.depense || 0), 0);
+
+    const pacDays = scopeDays.filter((d) => d.entry.pac_conso !== null).length;
+    const edfDays = scopeDays.filter((d) => d.entry.edf_kwh !== null).length;
+    const eurDays = scopeDays.filter((d) => d.depense !== null).length;
+
+    let totalPeriodDays = 365;
+    if (goalPeriod === 'annual') {
+      totalPeriodDays = diffDaysIso(suiviModel.kpi.hy0, suiviModel.kpi.hy1) + 1;
+    } else {
+      const [yStr, mStr] = selectedYm.split('-');
+      const y = Number(yStr);
+      const m = Number(mStr);
+      if (y && m) totalPeriodDays = daysInMonth(y, m);
+    }
+
+    const periodLabel =
+      goalPeriod === 'annual'
+        ? `${fmtDateFr(suiviModel.kpi.hy0)} – ${fmtDateFr(suiviModel.kpi.hy1)}`
+        : monthOptions.find((o) => o.ym === selectedYm)?.label || selectedYm;
+
+    return {
+      pac_kwh: { actual: pacKwh, days: pacDays },
+      edf_kwh: { actual: edfKwh, days: edfDays },
+      edf_eur: { actual: edfEur, days: eurDays },
+      totalPeriodDays,
+      periodLabel,
+    };
+  }, [goalPeriod, selectedYm, suiviModel.days, suiviModel.kpi.hy0, suiviModel.kpi.hy1, monthOptions]);
+
+  const seasonEquivGaz = useMemo(() => {
+    const sinceIso = suiviModel.kpi.hy0 || '2026-09-15';
+    return computeSeasonEquivGaz(reference, suiviModel, sinceIso, extraAboTtc);
+  }, [reference, suiviModel, extraAboTtc]);
+
+  const seasonTotals = useMemo(() => {
+    const jours = suiviModel.months.reduce((s, m) => s + m.jours, 0);
+    const reel = suiviModel.months.reduce((s, m) => s + m.reel, 0);
+    const n1Eligible = suiviModel.months.filter((m) => m.ref_n1 !== null);
+    const refN1 = n1Eligible.length
+      ? n1Eligible.reduce((s, m) => s + (m.ref_n1 || 0), 0)
+      : null;
+    const eco = n1Eligible.length
+      ? n1Eligible.reduce((s, m) => s + (m.eco || 0), 0)
+      : null;
+    const pctN1 = refN1 && eco !== null ? eco / refN1 : null;
+    const pacKwh = suiviModel.hy_days.reduce((s, d) => s + (d.entry.pac_conso || 0), 0);
+    const pacProd = suiviModel.hy_days.reduce((s, d) => s + (d.entry.pac_prod || 0), 0);
+    const totalSpend = suiviModel.hy_days.reduce((s, d) => s + (d.depense || 0), 0);
+    return { jours, reel, refN1, eco, pctN1, pacKwh, pacProd, totalSpend };
+  }, [suiviModel.months, suiviModel.hy_days]);
 
   return (
     <div className="space-y-6">
@@ -1611,52 +1817,58 @@ export function DashboardView({
           );
         })()}
 
-        {/* Synthèse Suivi PAC & Économies N-1 */}
+        {/* Saisie & J-1 : Verdict & Comparatif */}
         {(() => {
-          const { kpi, last } = suiviModel;
-          const totalPacKwh = suiviModel.days.reduce(
-            (acc, d) => acc + (d.entry.pac_conso ?? 0),
-            0
-          );
-          const totalEdfEur = suiviModel.days.reduce(
-            (acc, d) => acc + (d.depense ?? 0),
-            0
-          );
-          const ecoPositive = (kpi.eco_cumul ?? 0) >= 0;
-          const mois = kpi.mois;
+          const effectiveCompMode =
+            dayCompMode === 'extra' && verdictDayExtra?.ready ? 'extra' : 'refs';
+          const verdictColor =
+            verdictDay?.verdict === "Moins cher que d'habitude"
+              ? 'bg-emerald-100 text-emerald-800'
+              : verdictDay?.verdict === "Plus cher que d'habitude"
+              ? 'bg-red-100 text-red-700'
+              : 'bg-amber-100 text-amber-900';
+          const VerdictIcon =
+            verdictDay?.verdict === "Moins cher que d'habitude"
+              ? TrendingDown
+              : verdictDay?.verdict === "Plus cher que d'habitude"
+              ? TrendingUp
+              : Minus;
 
           return (
             <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4">
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
                     <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
-                    <div>
+                    <div className="min-w-0">
                       <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                        <BarChart3 className="w-4 h-4 text-emerald-600" />
-                        Suivi PAC &amp; Économies N-1
+                        <CalendarPlus className="w-4 h-4 text-emerald-600 shrink-0" />
+                        Saisie &amp; J-1 · Verdict &amp; Comparatif
                       </h2>
-                      <p className="text-xs text-slate-500">
-                        {entriesCount} journée(s) suivie(s) · Tarif Base{' '}
-                        {suiviModel.params.pe.toFixed(4)} €/kWh
-                        {cloudConnected && cloudUserEmail ? ` · Cloud ${cloudUserEmail}` : ''}
+                      <p className="text-xs text-slate-500 truncate">
+                        {yestHasEdf
+                          ? `Hier (${fmtDateFr(yestIso)}) complet`
+                          : yestHasPacOnly
+                          ? `Hier (${fmtDateFr(yestIso)}) pré-rempli PAC · EDF à saisir`
+                          : `Hier (${fmtDateFr(yestIso)}) non saisi`}
+                        {verdictDay ? ` · Verdict du ${fmtDateFr(verdictDay.date)}` : ''}
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() => onNavigate('suivi_entry')}
-                      className="text-xs font-semibold text-emerald-700 hover:underline whitespace-nowrap"
+                      onClick={() => {
+                        onSelectSuiviDate?.(yestIso);
+                        onNavigate('suivi_entry');
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        !yestHasEdf
+                          ? 'bg-sky-700 text-white hover:bg-sky-800'
+                          : 'border border-slate-200 text-emerald-700 hover:bg-slate-50'
+                      }`}
                     >
-                      Saisie J-1
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('suivi_dashboard')}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline whitespace-nowrap"
-                    >
-                      Ouvrir Suivi N-1
+                      {!yestHasEdf ? 'Compléter J-1' : 'Saisie & J-1'}
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -1666,15 +1878,15 @@ export function DashboardView({
                   !cloudConnected &&
                   onConnectCloud &&
                   (!hasN1Ref || (latestEntryDate && latestEntryDate <= '2026-11-18')) && (
-                    <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+                    <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
                       <span className="leading-snug">
-                        Données locales au <strong>{latestEntryDate ? fmtDateFr(latestEntryDate) : '18/11/2026'}</strong> · récupérez vos relevés à jour via Google Firebase.
+                        Données locales au <strong>{latestEntryDate ? fmtDateFr(latestEntryDate) : '18/11/2026'}</strong> · synchronisez Google Firebase.
                       </span>
                       <button
                         type="button"
                         disabled={cloudSyncing}
                         onClick={() => void onConnectCloud()}
-                        className="inline-flex items-center gap-1.5 rounded-md bg-teal-700 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-teal-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+                        className="inline-flex items-center gap-1.5 rounded-md bg-teal-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
                       >
                         {cloudSyncing ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1692,95 +1904,163 @@ export function DashboardView({
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  {/* KPI 1: Économie cumulée vs N-1 ou Total PAC */}
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1">
-                    <div className="text-[11px] font-semibold text-slate-500">
-                      {hasN1Ref ? 'Économie cumulée N-1' : 'Dépense PAC cumulée'}
+                {verdictDay ? (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-medium text-slate-600">
+                        Relevé du <strong className="font-mono-num text-slate-900">{fmtDateFr(verdictDay.date)}</strong>
+                        {cloudConnected && cloudUserEmail ? (
+                          <span className="text-slate-400"> · Cloud actif</span>
+                        ) : null}
+                      </div>
+                      {verdictDay.verdict && (
+                        <span
+                          className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-md ${verdictColor}`}
+                        >
+                          <VerdictIcon className="w-3.5 h-3.5 shrink-0" />
+                          {verdictDay.verdict}
+                        </span>
+                      )}
                     </div>
-                    <div
-                      className={`text-xl font-mono font-semibold tabular-nums ${
-                        hasN1Ref
-                          ? ecoPositive
-                            ? 'text-emerald-600'
-                            : 'text-rose-700'
-                          : 'text-slate-900'
-                      }`}
-                    >
-                      {hasN1Ref
-                        ? `${frNum(kpi.eco_cumul, 0, true)} €`
-                        : `${frNum(totalEdfEur, 0)} €`}
-                    </div>
-                    <div className="text-[11px] font-mono text-slate-500">
-                      {hasN1Ref
-                        ? kpi.benef_cumul !== null
-                          ? `${frNum(kpi.benef_cumul * 100, 1, true)} % vs N-1`
-                          : 'En attente de relevés'
-                        : `${frNum(totalPacKwh, 0)} kWh PAC`}
-                    </div>
-                  </div>
 
-                  {/* KPI 2: COP moyen réel saison */}
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1">
-                    <div className="text-[11px] font-semibold text-slate-500">
-                      COP moyen réel
-                    </div>
-                    <div className="text-xl font-mono font-semibold tabular-nums text-sky-600">
-                      {kpi.cop_moyen !== null ? frNum(kpi.cop_moyen, 2) : '—'}
-                    </div>
-                    <div className="text-[11px] font-mono text-slate-500">
-                      Cible {kpi.cop_cible.toFixed(1)} · Seuil {kpi.cop_rentab.toFixed(2)}
-                    </div>
-                  </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-0.5">
+                        <div className="text-[11px] font-semibold text-slate-500">Dépense EDF</div>
+                        <div className="text-lg font-mono font-semibold tabular-nums text-slate-900">
+                          {frNum(verdictDay.depense, 2)} €
+                        </div>
+                        <div
+                          className={`text-[10px] font-mono truncate ${
+                            verdictDay.eco_n1 === null
+                              ? 'text-slate-500'
+                              : verdictDay.eco_n1 >= 0
+                              ? 'text-emerald-700'
+                              : 'text-red-700'
+                          }`}
+                        >
+                          {verdictDay.eco_n1 !== null
+                            ? `${frNum(-verdictDay.eco_n1, 2, true)} € vs N-1`
+                            : `${verdictDay.entry.edf_kwh !== null ? `${frNum(verdictDay.entry.edf_kwh, 1)} kWh` : '—'}`}
+                        </div>
+                      </div>
 
-                  {/* KPI 3: Mois en cours */}
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1">
-                    <div className="text-[11px] font-semibold text-slate-500">
-                      {mois ? `Mois ${mois.label}` : 'Dernier mois'}
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-0.5">
+                        <div className="text-[11px] font-semibold text-slate-500">Réf. N-1</div>
+                        <div className="text-lg font-mono font-semibold tabular-nums text-slate-900">
+                          {verdictDay.ref_n1 !== null ? `${frNum(verdictDay.ref_n1, 2)} €` : '—'}
+                        </div>
+                        <div
+                          className={`text-[10px] font-mono truncate ${
+                            verdictDay.benef_n1 === null
+                              ? 'text-slate-500'
+                              : verdictDay.benef_n1 >= 0
+                              ? 'text-emerald-700'
+                              : 'text-red-700'
+                          }`}
+                        >
+                          {verdictDay.benef_n1 !== null
+                            ? `${frNum(-verdictDay.benef_n1 * 100, 0, true)} % vs N-1`
+                            : 'Gaz + élec'}
+                        </div>
+                      </div>
+
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-0.5">
+                        <div className="text-[11px] font-semibold text-slate-500">COP réel</div>
+                        <div
+                          className={`text-lg font-mono font-semibold tabular-nums ${
+                            verdictDay.cop === null
+                              ? 'text-slate-400'
+                              : verdictDay.cop >= reference.params.cop_cible
+                              ? 'text-emerald-600'
+                              : verdictDay.cop >= suiviModel.kpi.cop_rentab
+                              ? 'text-amber-600'
+                              : 'text-red-600'
+                          }`}
+                        >
+                          {frNum(verdictDay.cop, 2)}
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-500 truncate">
+                          Cible {frNum(reference.params.cop_cible, 1)} · Gaz {frNum(suiviModel.kpi.cop_rentab, 2)}
+                        </div>
+                      </div>
+
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-0.5">
+                        <div className="text-[11px] font-semibold text-slate-500">T° ext.</div>
+                        <div className="text-lg font-mono font-semibold tabular-nums text-sky-600">
+                          {verdictDay.entry.temp !== null ? `${frNum(verdictDay.entry.temp, 1)} °C` : '—'}
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-500 truncate">
+                          {verdictDay.temp_ref !== null
+                            ? `Hab. ${frNum(verdictDay.temp_ref, 1)} °C`
+                            : 'Moy. jour'}
+                        </div>
+                      </div>
                     </div>
-                    <div className="text-xl font-mono font-semibold tabular-nums text-slate-900">
-                      {mois ? `${frNum(mois.reel, 0)} €` : '—'}
+
+                    <div className="pt-1 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-800">
+                          {effectiveCompMode === 'extra' && verdictDayExtra?.ready
+                            ? `Comparatif à ${frNum(verdictDayExtra.tempToday, 1)} °C (€ TTC)`
+                            : 'Jour saisi (EDF) vs références (€)'}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {verdictDayExtra?.ready && (
+                            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-medium">
+                              <button
+                                type="button"
+                                onClick={() => setDayCompMode('extra')}
+                                className={`rounded-md px-2 py-0.5 transition ${
+                                  effectiveCompMode === 'extra'
+                                    ? 'bg-white text-slate-900 shadow-xs'
+                                    : 'text-slate-500 hover:text-slate-800'
+                                }`}
+                              >
+                                À T° égale
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDayCompMode('refs')}
+                                className={`rounded-md px-2 py-0.5 transition ${
+                                  effectiveCompMode === 'refs'
+                                    ? 'bg-white text-slate-900 shadow-xs'
+                                    : 'text-slate-500 hover:text-slate-800'
+                                }`}
+                              >
+                                N-1 / N-2 / N-3
+                              </button>
+                            </div>
+                          )}
+                          <ChartZoomButton
+                            onClick={() =>
+                              setZoomedChart(
+                                effectiveCompMode === 'extra' && verdictDayExtra?.ready
+                                  ? 'day_extra'
+                                  : 'day_comp'
+                              )
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      {effectiveCompMode === 'extra' && verdictDayExtra?.ready ? (
+                        <ExtraComparisonChart extra={verdictDayExtra} />
+                      ) : (
+                        <DayComparisonChart day={verdictDay} model={suiviModel} />
+                      )}
                     </div>
-                    <div className="text-[11px] font-mono text-slate-500">
-                      {mois
-                        ? hasN1Ref && mois.eco !== null
-                          ? `${frNum(mois.eco, 0, true)} € (${mois.jours} j)`
-                          : `${mois.jours}/${mois.jours_mois} j saisis`
-                        : 'Aucune saisie'}
-                    </div>
+                  </>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 p-6 text-center text-xs text-slate-500">
+                    Aucune journée avec énergie EDF saisie pour l’instant.
                   </div>
-                </div>
+                )}
               </div>
 
               <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
-                {last ? (
-                  <div className="flex flex-wrap items-center gap-2 text-slate-600 font-mono tabular-nums">
-                    <span className="font-sans font-semibold text-slate-800">
-                      Dernier relevé ({fmtDateFr(last.date)}) :
-                    </span>
-                    <span>
-                      {last.entry.temp !== null ? `${frNum(last.entry.temp, 1)} °C` : '—'} ·{' '}
-                      {last.depense !== null ? `${frNum(last.depense, 2)} €` : '—'}
-                    </span>
-                    {last.verdict && (
-                      <span
-                        className={`font-sans text-[11px] font-semibold px-2 py-0.5 rounded-md ${
-                          last.verdict === "Moins cher que d'habitude"
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : last.verdict === "Plus cher que d'habitude"
-                            ? 'bg-amber-100 text-amber-900'
-                            : 'bg-slate-100 text-slate-700'
-                        }`}
-                      >
-                        {last.verdict}
-                      </span>
-                    )}
-                  </div>
-                ) : (
-                  <span className="text-slate-500">
-                    Aucune journée saisie dans le journal pour l’instant.
-                  </span>
-                )}
+                <span className="text-slate-500 font-mono tabular-nums">
+                  {entriesCount} journée(s) enregistrée(s) · {suiviModel.params.pe.toFixed(4)} €/kWh
+                </span>
                 <button
                   type="button"
                   onClick={() => onNavigate('suivi_journal')}
@@ -1794,6 +2074,692 @@ export function DashboardView({
           );
         })()}
       </div>
+
+      {/* Row 5: Objectifs annuels + Objectifs & comparatifs (Mensuel / Annuel + DJU) */}
+      {(() => {
+        const k = suiviModel.kpi;
+        const ecoProgress =
+          k.eco_cumul !== null && k.obj_eur > 0
+            ? Math.max(0, Math.min(100, (k.eco_cumul / k.obj_eur) * 100))
+            : 0;
+        const benProgress =
+          k.benef_cumul !== null && k.obj_pct > 0
+            ? Math.max(0, Math.min(100, (k.benef_cumul / k.obj_pct) * 100))
+            : 0;
+
+        const activeTarget = getGoalTarget(goalPeriod, goalMetric, selectedYm);
+        const activeActual = periodStats[goalMetric].actual;
+        const activeDays = periodStats[goalMetric].days;
+
+        return (
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
+            {/* Objectifs annuels & bénéfice N-1 */}
+            <div className="xl:col-span-5 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                      <Target className="w-4 h-4 text-emerald-600" />
+                      Objectifs · Économies &amp; Bénéfice N-1
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Suivi annuel du gain € et du % par rapport à N-1
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <ChartZoomButton
+                      onClick={() => setZoomedChart('annual_gauge')}
+                      title="Agrandir la jauge objectif annuel"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('suivi_dashboard')}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline whitespace-nowrap"
+                    >
+                      Suivi N-1
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <AnnualSavingsGauge
+                  value={k.eco_cumul}
+                  target={k.obj_eur}
+                  fallbackSpend={seasonTotals.totalSpend}
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-1.5">
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      Économie cumulée vs N-1
+                    </div>
+                    <div
+                      className={`text-xl font-mono font-semibold tabular-nums ${
+                        k.eco_cumul === null
+                          ? 'text-slate-900'
+                          : k.eco_cumul >= 0
+                          ? 'text-emerald-700'
+                          : 'text-red-700'
+                      }`}
+                    >
+                      {k.eco_cumul !== null
+                        ? `${frNum(k.eco_cumul, 0, true)} €`
+                        : `${frNum(seasonTotals.totalSpend, 0)} €`}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500">
+                      Mois : {k.eco_mois !== null ? `${frNum(k.eco_mois, 0, true)} €` : '–'} · Jour :{' '}
+                      {k.eco_jour !== null ? `${frNum(k.eco_jour, 2, true)} €` : '–'}
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-600 transition-all"
+                        style={{ width: `${ecoProgress}%` }}
+                      />
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-500">
+                      Objectif {frNum(k.obj_eur, 0)} € ({frNum(ecoProgress, 0)} %)
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-1.5">
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      Bénéfice vs N-1
+                    </div>
+                    <div
+                      className={`text-xl font-mono font-semibold tabular-nums ${
+                        k.benef_cumul === null
+                          ? 'text-slate-900'
+                          : k.benef_cumul >= 0
+                          ? 'text-emerald-700'
+                          : 'text-red-700'
+                      }`}
+                    >
+                      {k.benef_cumul !== null ? `${frNum(k.benef_cumul * 100, 0, true)} %` : '–'}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500">
+                      Mois : {k.benef_mois !== null ? `${frNum(k.benef_mois * 100, 0, true)} %` : '–'} · Jour :{' '}
+                      {k.benef_jour !== null ? `${frNum(k.benef_jour * 100, 0, true)} %` : '–'}
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                      <div
+                        className="h-full bg-teal-700 transition-all"
+                        style={{ width: `${benProgress}%` }}
+                      />
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-500">
+                      Objectif -{frNum(k.obj_pct * 100, 0)} % ({frNum(benProgress, 0)} %)
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                <span>Saison : {fmtDateFr(k.hy0)} → {fmtDateFr(k.hy1)}</span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('suivi_dashboard')}
+                  className="font-semibold text-emerald-700 hover:underline whitespace-nowrap"
+                >
+                  Ajuster les plafonds →
+                </button>
+              </div>
+            </div>
+
+            {/* Objectifs & comparatifs : Budget € par période + Comparaison DJU */}
+            <div className="xl:col-span-7 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                      <BarChart3 className="w-4 h-4 text-teal-700" />
+                      Objectifs &amp; comparatifs · Budget € par période
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Suivi mensuel / annuel vs N-1, projection météo et correction DJU
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setGoalPeriod('monthly')}
+                        className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
+                          goalPeriod === 'monthly'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Mensuel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGoalPeriod('annual')}
+                        className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
+                          goalPeriod === 'annual'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Annuel
+                      </button>
+                    </div>
+
+                    {goalPeriod === 'monthly' && monthOptions.length > 0 && (
+                      <select
+                        value={selectedYm}
+                        onChange={(ev) => {
+                          userPickedMonthRef.current = true;
+                          setSelectedYm(ev.target.value);
+                        }}
+                        aria-label="Mois de référence"
+                        className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-xs font-mono-num font-medium text-slate-800 focus:border-teal-700 focus:outline-none"
+                      >
+                        {monthOptions.map((o) => (
+                          <option key={o.ym} value={o.ym}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-[11px]">
+                      {(['edf_eur', 'edf_kwh', 'pac_kwh'] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setGoalMetric(m)}
+                          className={`rounded-md px-2 py-1 font-medium transition-colors whitespace-nowrap ${
+                            goalMetric === m
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {GOAL_METRIC_META[m].short}
+                        </button>
+                      ))}
+                    </div>
+
+                    <ChartZoomButton
+                      onClick={() => setZoomedChart('budget_gauge')}
+                      title="Agrandir la jauge budget"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+                  <div className="md:col-span-6 space-y-3">
+                    <ConsumptionGauge
+                      actual={activeActual}
+                      target={activeTarget}
+                      secondaryTarget={secondaryEuroTarget}
+                      secondaryLabel="N-1"
+                      unit={GOAL_METRIC_META[goalMetric].unit}
+                      label={GOAL_METRIC_META[goalMetric].label}
+                      periodLabel={periodStats.periodLabel}
+                      daysCount={activeDays}
+                      totalPeriodDays={periodStats.totalPeriodDays}
+                      projectedOverride={
+                        goalMetric === 'edf_eur' ? budgetAnalysis.projectedEur : undefined
+                      }
+                      projectionLabel={
+                        goalMetric === 'edf_eur'
+                          ? budgetAnalysis.projectionMethod === 'meteo'
+                            ? 'Proj. météo'
+                            : budgetAnalysis.projectionMethod === 'saison_n1'
+                            ? 'Proj. saison N-1'
+                            : 'Proj. prorata'
+                          : undefined
+                      }
+                    />
+                    {goalMetric === 'edf_eur' && budgetAnalysis.projectionHint && (
+                      <div className="rounded-lg border border-slate-200/80 bg-slate-50/80 px-3 py-2 text-[11px] text-slate-600">
+                        <div className="flex flex-wrap items-center justify-between gap-1 font-medium text-slate-800">
+                          <span>
+                            Extrapolation ({budgetAnalysis.daysEnteredEur}/{budgetAnalysis.totalPeriodDays} j)
+                          </span>
+                          {budgetAnalysis.n1FullPeriodEur !== null && (
+                            <span className="font-mono-num">
+                              N-1 complet : <strong>{frNum(budgetAnalysis.n1FullPeriodEur, 0)} €</strong>
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-slate-500">{budgetAnalysis.projectionHint}</p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="md:col-span-6 space-y-3">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-slate-800 flex items-center gap-1.5">
+                          <Thermometer className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                          Comparatif &amp; effet T° ({periodStats.periodLabel})
+                        </span>
+                        {budgetAnalysis.deltaTemp !== null && (
+                          <span
+                            className={`text-[11px] font-semibold font-mono-num ${
+                              budgetAnalysis.deltaTemp >= 0 ? 'text-amber-700' : 'text-sky-700'
+                            }`}
+                          >
+                            {frNum(budgetAnalysis.deltaTemp, 1, true)} °C{' '}
+                            {budgetAnalysis.deltaTemp >= 0 ? 'plus doux' : 'plus froid'}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                        <div className="rounded-lg bg-white border border-slate-200/80 px-3 py-2">
+                          <div className="text-[11px] text-slate-500">Payé réel vs N-1</div>
+                          {budgetAnalysis.n1SameDaysEur !== null ? (
+                            <>
+                              <div className="mt-0.5 font-mono-num font-semibold text-slate-900">
+                                {frNum(budgetAnalysis.n1SameDaysMatchedActualEur, 1)} €{' '}
+                                <span className="font-normal text-slate-400">vs</span>{' '}
+                                {frNum(budgetAnalysis.n1SameDaysEur, 1)} €
+                              </div>
+                              <div
+                                className={`mt-0.5 text-[11px] font-mono-num font-medium ${
+                                  (budgetAnalysis.savingsSameDaysEur ?? 0) >= 0
+                                    ? 'text-emerald-700'
+                                    : 'text-red-700'
+                                }`}
+                              >
+                                Éco. : {frNum(budgetAnalysis.savingsSameDaysEur, 1, true)} € (
+                                {budgetAnalysis.savingsSameDaysPct !== null
+                                  ? `${frNum(budgetAnalysis.savingsSameDaysPct * 100, 0, true)} %`
+                                  : '–'}
+                                )
+                              </div>
+                            </>
+                          ) : (
+                            <div className="mt-0.5 font-mono-num text-slate-500">
+                              {frNum(budgetAnalysis.actualEur, 2)} € saisis
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="rounded-lg bg-white border border-slate-200/80 px-3 py-2">
+                          <div className="text-[11px] text-slate-500">À météo N-1 (DJU)</div>
+                          {budgetAnalysis.avgTempActual !== null ? (
+                            <>
+                              <div className="mt-0.5 font-mono-num font-semibold text-slate-900">
+                                {frNum(budgetAnalysis.avgTempActual, 1)} °C
+                                {budgetAnalysis.avgTempRef !== null && (
+                                  <span className="font-normal text-slate-500">
+                                    {' '}
+                                    (N-1 {frNum(budgetAnalysis.avgTempRef, 1)}°)
+                                  </span>
+                                )}
+                              </div>
+                              {budgetAnalysis.climateNormalizedEur !== null ? (
+                                <div className="mt-0.5 text-[11px] font-mono-num text-slate-700">
+                                  Équiv. : <strong>{frNum(budgetAnalysis.climateNormalizedEur, 0)} €</strong>
+                                  {budgetAnalysis.climateNormalizedSavingsPct !== null && (
+                                    <span
+                                      className={
+                                        budgetAnalysis.climateNormalizedSavingsPct >= 0
+                                          ? ' text-emerald-700 font-medium'
+                                          : ' text-red-700 font-medium'
+                                      }
+                                    >
+                                      {' '}
+                                      ({frNum(budgetAnalysis.climateNormalizedSavingsPct * 100, 0, true)} %)
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="mt-0.5 text-[11px] text-slate-500">DJU en cours</div>
+                              )}
+                            </>
+                          ) : (
+                            <div className="mt-0.5 text-[11px] text-slate-500">Pas de T° saisie</div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-medium text-slate-500">
+                        Vue d’ensemble des objectifs ({periodStats.periodLabel})
+                      </div>
+                      {(['edf_eur', 'edf_kwh', 'pac_kwh'] as const).map((m) => {
+                        const meta = GOAL_METRIC_META[m];
+                        const act = periodStats[m].actual;
+                        const tgt = getGoalTarget(goalPeriod, m, selectedYm);
+                        const secTgt =
+                          m === 'edf_eur' && budgetAnalysis.n1FullPeriodEur !== null
+                            ? Math.round(budgetAnalysis.n1FullPeriodEur)
+                            : null;
+                        const hasSec =
+                          secTgt !== null && secTgt > 0 && Math.abs(secTgt - tgt) >= 1;
+                        const scaleMax = hasSec ? Math.max(tgt, secTgt!) : tgt;
+                        const ratio = tgt > 0 ? act / tgt : 0;
+                        const pct =
+                          scaleMax > 0 ? Math.min(100, Math.max(0, (act / scaleMax) * 100)) : 0;
+                        const markerPct =
+                          hasSec && scaleMax > 0
+                            ? Math.min(100, Math.max(0, (Math.min(tgt, secTgt!) / scaleMax) * 100))
+                            : null;
+                        const barColor = hasSec
+                          ? act > Math.max(tgt, secTgt!)
+                            ? 'bg-red-600'
+                            : act > Math.min(tgt, secTgt!)
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-600'
+                          : ratio > 1
+                          ? 'bg-red-600'
+                          : ratio >= 0.8
+                          ? 'bg-amber-500'
+                          : 'bg-emerald-600';
+                        const isSelected = goalMetric === m;
+
+                        return (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setGoalMetric(m)}
+                            className={`w-full text-left rounded-lg px-2.5 py-1.5 transition-colors ${
+                              isSelected ? 'bg-slate-100/90' : 'hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between text-[11px] mb-1">
+                              <span
+                                className={`font-medium ${
+                                  isSelected ? 'text-slate-900' : 'text-slate-700'
+                                }`}
+                              >
+                                {meta.label}
+                              </span>
+                              <span className="font-mono-num text-slate-700">
+                                <strong className="text-slate-900">
+                                  {frNum(act, m === 'edf_eur' ? 2 : 0)}
+                                </strong>{' '}
+                                / {frNum(tgt, 0)} {meta.unit}
+                                {hasSec ? ` · N-1 ${frNum(secTgt!, 0)} ${meta.unit}` : ''}{' '}
+                                <span className="text-slate-500">({frNum(ratio * 100, 0)} %)</span>
+                              </span>
+                            </div>
+                            <div className="relative h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                              <div
+                                className={`h-full transition-all ${barColor}`}
+                                style={{ width: `${pct}%` }}
+                              />
+                              {markerPct !== null && markerPct > 2 && markerPct < 98 && (
+                                <span
+                                  aria-hidden="true"
+                                  className="absolute top-0 bottom-0 w-0.5 bg-slate-700/80"
+                                  style={{ left: `${markerPct}%` }}
+                                />
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Row 6: Depuis le 15/09 (Réel PAC vs équiv. gaz) + 4. Année de chauffage */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
+        {/* Depuis 15/09 */}
+        <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                  <Flame className="w-4 h-4 text-amber-600" />
+                  Depuis le {fmtDateFr(seasonEquivGaz.sinceIso)} · Réel PAC vs équivalent gaz
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Comparatif à température réelle de chaque journée (jour par jour / cumul)
+                </p>
+              </div>
+              <ChartZoomButton
+                onClick={() => setZoomedChart('season_gaz')}
+                title="Agrandir le suivi depuis le 15/09"
+              />
+            </div>
+
+            {seasonEquivGaz.ready ? (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-0.5">
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      Réel PAC ({seasonEquivGaz.daysCompared} j)
+                    </div>
+                    <div className="text-lg font-mono font-semibold tabular-nums text-slate-900">
+                      {frNum(seasonEquivGaz.totalReelEur, 2)} €
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500">
+                      T° moy. {frNum(seasonEquivGaz.avgTemp, 1)} °C
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-0.5">
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      Équivalent gaz (même T°)
+                    </div>
+                    <div className="text-lg font-mono font-semibold tabular-nums text-slate-900">
+                      {frNum(seasonEquivGaz.totalGazEquivEur, 2)} €
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500">
+                      {seasonEquivGaz.daysCheaper}/{seasonEquivGaz.daysCompared} j gagnants
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-0.5">
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      Économie à météo égale
+                    </div>
+                    <div
+                      className={`text-lg font-mono font-semibold tabular-nums ${
+                        seasonEquivGaz.totalEcoEur >= 0 ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      {frNum(seasonEquivGaz.totalEcoEur, 2, true)} €
+                    </div>
+                    {seasonEquivGaz.totalEcoPct !== null && (
+                      <div
+                        className={`text-[11px] font-mono font-medium ${
+                          seasonEquivGaz.totalEcoEur >= 0 ? 'text-emerald-700' : 'text-red-700'
+                        }`}
+                      >
+                        {frNum(-seasonEquivGaz.totalEcoPct * 100, 1, true)} % vs gaz
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <SeasonEquivGazChart analysis={seasonEquivGaz} />
+              </>
+            ) : (
+              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 p-6 text-center text-xs text-slate-500">
+                {seasonEquivGaz.reason ||
+                  'Importez vos archives météo et gaz pour afficher le cumul depuis le 15/09.'}
+              </div>
+            )}
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+            <span>Abo TTC retenu : {frNum(extraAboTtc, 2)} €/j</span>
+            <button
+              type="button"
+              onClick={() => {
+                onSelectSuiviDate?.(yestIso);
+                onNavigate('suivi_entry');
+              }}
+              className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:underline whitespace-nowrap"
+            >
+              Analyse complète Saisie &amp; J-1
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* 4. Année de chauffage : N-1 gaz, élec et PAC (€) */}
+        <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                  <BarChart3 className="w-4 h-4 text-teal-700" />
+                  4. Année de chauffage : N-1 gaz, élec et PAC (€)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {suiviModel.kpi.jours} jours saisis · {fmtDateFr(suiviModel.kpi.hy0)} →{' '}
+                  {fmtDateFr(suiviModel.kpi.hy1)} · COP moyen{' '}
+                  <strong className="font-mono-num text-slate-800">
+                    {frNum(suiviModel.kpi.cop_moyen, 2)}
+                  </strong>
+                </p>
+              </div>
+              <ChartZoomButton
+                onClick={() => setZoomedChart('heating_year')}
+                title="Agrandir l'année de chauffage"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-0.5">
+                <div className="text-[11px] font-semibold text-slate-500">Total PAC (EDF)</div>
+                <div className="text-lg font-mono font-semibold tabular-nums text-slate-900">
+                  {frNum(seasonTotals.reel, 0)} €
+                </div>
+                <div className="text-[11px] font-mono text-slate-500 truncate">
+                  {frNum(seasonTotals.pacKwh, 0)} → {frNum(seasonTotals.pacProd, 0)} kWh
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-0.5">
+                <div className="text-[11px] font-semibold text-slate-500">
+                  Réf. N-1 (mêmes jours)
+                </div>
+                <div className="text-lg font-mono font-semibold tabular-nums text-slate-900">
+                  {seasonTotals.refN1 !== null ? `${frNum(seasonTotals.refN1, 0)} €` : '—'}
+                </div>
+                <div className="text-[11px] font-mono text-slate-500">
+                  {suiviModel.months.length} mois suivi(s)
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-0.5">
+                <div className="text-[11px] font-semibold text-slate-500">Économie saison</div>
+                <div
+                  className={`text-lg font-mono font-semibold tabular-nums ${
+                    seasonTotals.eco === null
+                      ? 'text-slate-900'
+                      : seasonTotals.eco >= 0
+                      ? 'text-emerald-700'
+                      : 'text-red-700'
+                  }`}
+                >
+                  {seasonTotals.eco !== null ? `${frNum(seasonTotals.eco, 0, true)} €` : '—'}
+                </div>
+                <div
+                  className={`text-[11px] font-mono font-medium ${
+                    seasonTotals.pctN1 === null
+                      ? 'text-slate-500'
+                      : seasonTotals.pctN1 >= 0
+                      ? 'text-emerald-700'
+                      : 'text-red-700'
+                  }`}
+                >
+                  {seasonTotals.pctN1 !== null
+                    ? `${frNum(seasonTotals.pctN1 * 100, 0, true)} % vs N-1`
+                    : 'En attente de N-1'}
+                </div>
+              </div>
+            </div>
+
+            <HeatingYearChart model={suiviModel} />
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-slate-500 font-mono tabular-nums">
+              {suiviModel.last
+                ? `Dernier relevé : ${fmtDateFr(suiviModel.last.date)} (${frNum(suiviModel.last.depense, 2)} €)`
+                : 'Aucune saisie enregistrée'}
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('suivi_dashboard')}
+              className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline whitespace-nowrap shrink-0"
+            >
+              Tous les graphiques N-1
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <ChartZoomModal
+        open={zoomedChart !== null}
+        onClose={() => setZoomedChart(null)}
+        title={
+          zoomedChart === 'day_extra' && verdictDayExtra?.ready
+            ? `Comparatif à ${frNum(verdictDayExtra.tempToday, 1)} °C (€ TTC)${verdictDay ? ` — ${fmtDateFr(verdictDay.date)}` : ''}`
+            : zoomedChart === 'day_comp'
+            ? `Jour (EDF) vs références (€)${verdictDay ? ` — ${fmtDateFr(verdictDay.date)}` : ''}`
+            : zoomedChart === 'annual_gauge'
+            ? 'Objectif économies de l’année'
+            : zoomedChart === 'budget_gauge'
+            ? `Budget & objectif — ${GOAL_METRIC_META[goalMetric].label} (${periodStats.periodLabel})`
+            : zoomedChart === 'season_gaz'
+            ? `Depuis le ${fmtDateFr(seasonEquivGaz.sinceIso)} — Réel PAC vs équivalent gaz`
+            : zoomedChart === 'heating_year'
+            ? '4. Année de chauffage : N-1 gaz, élec et PAC (€)'
+            : ''
+        }
+      >
+        {zoomedChart === 'day_extra' && verdictDayExtra?.ready && (
+          <ExtraComparisonChart extra={verdictDayExtra} />
+        )}
+        {zoomedChart === 'day_comp' && (
+          <DayComparisonChart day={verdictDay} model={suiviModel} />
+        )}
+        {zoomedChart === 'annual_gauge' && (
+          <AnnualSavingsGauge
+            value={suiviModel.kpi.eco_cumul}
+            target={suiviModel.kpi.obj_eur}
+            fallbackSpend={seasonTotals.totalSpend}
+          />
+        )}
+        {zoomedChart === 'budget_gauge' && (
+          <ConsumptionGauge
+            actual={periodStats[goalMetric].actual}
+            target={getGoalTarget(goalPeriod, goalMetric, selectedYm)}
+            secondaryTarget={secondaryEuroTarget}
+            secondaryLabel="N-1"
+            unit={GOAL_METRIC_META[goalMetric].unit}
+            label={GOAL_METRIC_META[goalMetric].label}
+            periodLabel={periodStats.periodLabel}
+            daysCount={periodStats[goalMetric].days}
+            totalPeriodDays={periodStats.totalPeriodDays}
+            projectedOverride={
+              goalMetric === 'edf_eur' ? budgetAnalysis.projectedEur : undefined
+            }
+            projectionLabel={
+              goalMetric === 'edf_eur'
+                ? budgetAnalysis.projectionMethod === 'meteo'
+                  ? 'Proj. météo'
+                  : budgetAnalysis.projectionMethod === 'saison_n1'
+                  ? 'Proj. saison N-1'
+                  : 'Proj. prorata'
+                : undefined
+            }
+          />
+        )}
+        {zoomedChart === 'season_gaz' && seasonEquivGaz.ready && (
+          <SeasonEquivGazChart analysis={seasonEquivGaz} />
+        )}
+        {zoomedChart === 'heating_year' && <HeatingYearChart model={suiviModel} />}
+      </ChartZoomModal>
     </div>
   );
 }

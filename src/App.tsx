@@ -2591,6 +2591,9 @@ export default function App() {
             <DashboardView
               state={state}
               suiviModel={model}
+              entries={entries}
+              reference={reference}
+              consumptionGoals={consumptionGoals}
               hasN1Ref={hasN1References(reference)}
               entriesCount={Object.keys(entries).length}
               latestEntryDate={getLatestEnteredDate(entries)}
@@ -2600,6 +2603,7 @@ export default function App() {
               cloudSyncing={cloudSyncing}
               cloudError={cloudError}
               onConnectCloud={isReadOnlyViewer ? undefined : handleConnectCloud}
+              onSelectSuiviDate={handleSelectSuiviDate}
               onNavigate={(tab) => setActiveTab(tab)}
             />
           )}
