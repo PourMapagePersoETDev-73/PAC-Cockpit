@@ -317,80 +317,7 @@ export function DashboardView({
     <div className="space-y-6">
       {/* Row 1: KPI 1 (Performance) + Grouped Conso/Prod Bubble + KPI Puissance */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {/* KPI 1: Performance aujourd'hui (COP) */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-3">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-500">
-                Performance aujourd’hui (COP)
-              </span>
-              <Gauge className="w-4 h-4 text-emerald-600 shrink-0" />
-            </div>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-3xl font-mono font-semibold tabular-nums text-emerald-600">
-                {dailyCop > 0 ? dailyCop.toFixed(2) : '—'}
-              </span>
-              {yestCop > 0 && (
-                <span
-                  className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md ${
-                    copDelta >= 0
-                      ? 'bg-emerald-50 text-emerald-700'
-                      : 'bg-amber-50 text-amber-700'
-                  }`}
-                >
-                  {copDelta >= 0 ? '+' : ''}
-                  {copDelta.toFixed(2)} vs hier
-                </span>
-              )}
-            </div>
-          </div>
-
-          <svg viewBox="0 0 220 44" className="w-full h-11 overflow-visible" aria-hidden="true">
-            <defs>
-              <linearGradient id="dashCopGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#10B981" stopOpacity="0.28" />
-                <stop offset="100%" stopColor="#10B981" stopOpacity="0" />
-              </linearGradient>
-            </defs>
-            {copSpark.remainingLine && (
-              <polyline
-                points={copSpark.remainingLine}
-                fill="none"
-                stroke="#94A3B8"
-                strokeOpacity="0.55"
-                strokeWidth="2"
-                strokeDasharray="4 3"
-                strokeLinecap="round"
-              />
-            )}
-            <polygon points={copSpark.elapsedArea} fill="url(#dashCopGrad)" />
-            <polyline
-              points={copSpark.elapsedLine}
-              fill="none"
-              stroke="#10B981"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <circle
-              cx={copSpark.lastX}
-              cy={copSpark.lastY}
-              r="3"
-              fill="#10B981"
-              stroke="var(--chart-dot-stroke)"
-              strokeWidth="1.2"
-            />
-          </svg>
-
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
-            <span>SCOP 14j : {state.telemetry.seasonalCop.toFixed(2)}</span>
-            <span title="Écart entre température Départ et Retour d’eau (1 K = 1 °C d’écart)">
-              ΔT : {state.telemetry.deltaTK.toFixed(1)} K
-            </span>
-          </div>
-        </div>
-
-        {/* Grouped KPI 2+3 Bubble: Consommation aujourd'hui + Production thermique aujourd'hui */}
+        {/* Grouped KPI 1+2 Bubble: Consommation aujourd'hui + Production thermique aujourd'hui */}
         <div className="sm:col-span-2 xl:col-span-2 bg-white border border-slate-200 rounded-xl p-5 grid grid-cols-1 md:grid-cols-2 gap-6">
           {/* Left half: Consommation aujourd'hui */}
           <div className="flex flex-col justify-between gap-3 md:pr-6 md:border-r md:border-slate-100">
@@ -505,7 +432,7 @@ export function DashboardView({
                 cy={thermSpark.lastY}
                 r="3"
                 fill="#F59E0B"
-                stroke="#FFFFFF"
+                stroke="var(--chart-dot-stroke)"
                 strokeWidth="1.2"
               />
             </svg>
@@ -514,6 +441,79 @@ export function DashboardView({
               <span>T° ext : {state.telemetry.outdoorTemp.toFixed(1)} °C</span>
               <span>Hier : {yestTherm > 0 ? `${yestTherm.toFixed(1)} kWh` : '—'}</span>
             </div>
+          </div>
+        </div>
+
+        {/* KPI 3: Performance aujourd'hui (COP) */}
+        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-3">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-500">
+                Performance aujourd’hui (COP)
+              </span>
+              <Gauge className="w-4 h-4 text-emerald-600 shrink-0" />
+            </div>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-3xl font-mono font-semibold tabular-nums text-emerald-600">
+                {dailyCop > 0 ? dailyCop.toFixed(2) : '—'}
+              </span>
+              {yestCop > 0 && (
+                <span
+                  className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md ${
+                    copDelta >= 0
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : 'bg-amber-50 text-amber-700'
+                  }`}
+                >
+                  {copDelta >= 0 ? '+' : ''}
+                  {copDelta.toFixed(2)} vs hier
+                </span>
+              )}
+            </div>
+          </div>
+
+          <svg viewBox="0 0 220 44" className="w-full h-11 overflow-visible" aria-hidden="true">
+            <defs>
+              <linearGradient id="dashCopGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#10B981" stopOpacity="0.28" />
+                <stop offset="100%" stopColor="#10B981" stopOpacity="0" />
+              </linearGradient>
+            </defs>
+            {copSpark.remainingLine && (
+              <polyline
+                points={copSpark.remainingLine}
+                fill="none"
+                stroke="#94A3B8"
+                strokeOpacity="0.55"
+                strokeWidth="2"
+                strokeDasharray="4 3"
+                strokeLinecap="round"
+              />
+            )}
+            <polygon points={copSpark.elapsedArea} fill="url(#dashCopGrad)" />
+            <polyline
+              points={copSpark.elapsedLine}
+              fill="none"
+              stroke="#10B981"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <circle
+              cx={copSpark.lastX}
+              cy={copSpark.lastY}
+              r="3"
+              fill="#10B981"
+              stroke="var(--chart-dot-stroke)"
+              strokeWidth="1.2"
+            />
+          </svg>
+
+          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
+            <span>SCOP 14j : {state.telemetry.seasonalCop.toFixed(2)}</span>
+            <span title="Écart entre température Départ et Retour d’eau (1 K = 1 °C d’écart)">
+              ΔT : {state.telemetry.deltaTK.toFixed(1)} K
+            </span>
           </div>
         </div>
 
