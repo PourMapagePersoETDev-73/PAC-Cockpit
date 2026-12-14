@@ -88,21 +88,95 @@ function operationModeLabel(mode: EcodanState['operationMode']): string {
   }
 }
 
-function buildSparklinePaths(values: number[], w: number, h: number): { line: string; area: string } {
-  const clean = values.length >= 2 ? values : [values[0] ?? 0, values[0] ?? 0];
-  const min = Math.min(...clean);
-  const max = Math.max(...clean);
-  const span = Math.max(0.2, max - min);
+function getParisCurrentHour(): number {
+  try {
+    const hourStr = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Paris',
+      hour: '2-digit',
+      hour12: false,
+    }).format(new Date());
+    const h = Number.parseInt(hourStr, 10);
+    return Number.isFinite(h) ? Math.min(23, Math.max(0, h)) : new Date().getHours();
+  } catch {
+    return new Date().getHours();
+  }
+}
+
+interface ProgressiveSparkline {
+  elapsedLine: string;
+  elapsedArea: string;
+  remainingLine: string;
+  lastX: number;
+  lastY: number;
+  baseY: number;
+}
+
+function buildProgressiveDaySparkline(
+  values24: number[],
+  cutoffIdx: number,
+  w: number,
+  h: number,
+  opts?: { zeroAsFloor?: boolean }
+): ProgressiveSparkline {
+  const slots = new Array<number>(24).fill(0).map((_, i) => values24[i] ?? 0);
+  const safeCutoff = Math.max(0, Math.min(23, cutoffIdx));
   const padY = 4;
   const plotH = h - padY * 2;
-  const pts = clean.map((v, i) => {
-    const x = (i / Math.max(1, clean.length - 1)) * w;
-    const y = padY + plotH - ((v - min) / span) * plotH;
+  const baseY = h - padY;
+
+  const elapsed = slots.slice(0, safeCutoff + 1);
+  const nonZeroElapsed = elapsed.filter((v) => v > 0);
+  const minVal = opts?.zeroAsFloor
+    ? 0
+    : nonZeroElapsed.length > 0
+    ? Math.max(0, Math.min(...nonZeroElapsed) * 0.75)
+    : 0;
+  const maxVal = Math.max(minVal + 0.5, ...elapsed);
+  const span = Math.max(0.25, maxVal - minVal);
+
+  const pts = elapsed.map((v, i) => {
+    const x = (i / 23) * w;
+    const y = v <= 0 && !opts?.zeroAsFloor ? baseY : padY + plotH - ((v - minVal) / span) * plotH;
     return { x, y };
   });
-  const line = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-  const area = `0,${h} ${line} ${w},${h}`;
-  return { line, area };
+
+  const lastPt = pts[pts.length - 1] ?? { x: 0, y: baseY };
+  const elapsedLine =
+    pts.length >= 2
+      ? pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
+      : `0,${lastPt.y.toFixed(1)} ${Math.max(4, lastPt.x).toFixed(1)},${lastPt.y.toFixed(1)}`;
+  const elapsedArea = `0,${baseY} ${elapsedLine} ${lastPt.x.toFixed(1)},${baseY}`;
+
+  const remPts: string[] = [];
+  for (let i = safeCutoff; i < 24; i++) {
+    const x = (i / 23) * w;
+    remPts.push(`${x.toFixed(1)},${baseY.toFixed(1)}`);
+  }
+  const remainingLine = remPts.join(' ');
+
+  return {
+    elapsedLine,
+    elapsedArea,
+    remainingLine,
+    lastX: lastPt.x,
+    lastY: lastPt.y,
+    baseY,
+  };
+}
+
+function getActiveCircuitLabel(opMode: EcodanState['operationMode']): string {
+  switch (opMode) {
+    case 'heating_both':
+      return 'Circuit Z1+Z2';
+    case 'heating_z1':
+      return 'Circuit Z1';
+    case 'heating_z2':
+      return 'Circuit Z2';
+    case 'dhw':
+      return 'Circuit ECS';
+    default:
+      return 'Circuit PAC';
+  }
 }
 
 export function DashboardView({
@@ -142,30 +216,40 @@ export function DashboardView({
         )
       : 0;
 
-  // Sparkline data from real telemetry series (or hourly fallback)
-  const copSeries = useMemo(() => {
-    const rt = state.realtimeSeries.map((s) => s.cop).filter((c) => c > 0);
-    if (rt.length >= 4) return rt.slice(-20);
-    const hr = state.hourlyHistory.map((h) => h.avgCop).filter((c) => c > 0);
-    return hr.length >= 2 ? hr : [dailyCop, dailyCop];
-  }, [state.realtimeSeries, state.hourlyHistory, dailyCop]);
+  const currentParisHour = getParisCurrentHour();
 
-  const thermalSeries = useMemo(() => {
-    const rt = state.realtimeSeries.map((s) => s.thermalKw);
-    if (rt.length >= 4 && rt.some((v) => v > 0)) return rt.slice(-20);
-    const hr = state.hourlyHistory.map((h) => h.thermalKwh);
-    return hr.length >= 2 ? hr : [0, state.telemetry.thermalPowerW / 1000];
-  }, [state.realtimeSeries, state.hourlyHistory, state.telemetry.thermalPowerW]);
+  const hourlySlots24 = useMemo(() => {
+    const slots = new Array<EcodanState['hourlyHistory'][number] | null>(24).fill(null);
+    state.hourlyHistory.forEach((pt, idx) => {
+      const parsed = Number.parseInt(pt.label, 10);
+      const h = Number.isFinite(parsed) && parsed >= 0 && parsed < 24 ? parsed : idx % 24;
+      slots[h] = pt;
+    });
+    return slots;
+  }, [state.hourlyHistory]);
 
-  const copSpark = buildSparklinePaths(copSeries, 220, 44);
-  const thermSpark = buildSparklinePaths(thermalSeries, 220, 44);
+  const copValues24 = useMemo(() => {
+    return hourlySlots24.map((pt, h) => {
+      if (pt && pt.avgCop > 0) return pt.avgCop;
+      if (h === currentParisHour && dailyCop > 0) return dailyCop;
+      return 0;
+    });
+  }, [hourlySlots24, currentParisHour, dailyCop]);
+
+  const thermValues24 = useMemo(() => {
+    return hourlySlots24.map((pt) => (pt ? pt.thermalKwh : 0));
+  }, [hourlySlots24]);
+
+  const copSpark = buildProgressiveDaySparkline(copValues24, currentParisHour, 220, 44, {
+    zeroAsFloor: false,
+  });
+  const thermSpark = buildProgressiveDaySparkline(thermValues24, currentParisHour, 220, 44, {
+    zeroAsFloor: true,
+  });
 
   const hourlyBars = useMemo(() => {
-    if (state.hourlyHistory.length > 0) {
-      return state.hourlyHistory.slice(-24).map((h) => h.elecPeakKwh + h.elecOffPeakKwh);
-    }
-    return new Array<number>(24).fill(0);
-  }, [state.hourlyHistory]);
+    return hourlySlots24.map((h) => (h ? h.elecPeakKwh + h.elecOffPeakKwh : 0));
+  }, [hourlySlots24]);
   const maxBarKwh = Math.max(0.4, ...hourlyBars);
 
   // Today's pie breakdown from zoneStats
@@ -215,16 +299,30 @@ export function DashboardView({
     timeline.reduce((a, s) => a + Math.max(1, s.minutes), 0)
   );
 
+  const activeMinutes = todayStats?.activeMinutes ?? 0;
+  const observedMinutes = todayStats?.observedMinutes ?? 0;
+  const activeDayPct =
+    observedMinutes > 0 ? Math.min(100, Math.round((activeMinutes / observedMinutes) * 100)) : 0;
+  const totalCycles = (todayStats?.regimes ?? [])
+    .filter((r) => r.regime !== 'idle')
+    .reduce((acc, r) => acc + (r.cycles ?? 0), 0);
+  const activeHoursInt = Math.floor(activeMinutes / 60);
+  const activeMinsRem = Math.round(activeMinutes % 60);
+  const hasDistinctZoneFlow =
+    Math.abs(state.zone1.flowTemp - state.zone2.flowTemp) >= 0.3 ||
+    Math.abs(state.zone1.returnTemp - state.zone2.returnTemp) >= 0.3;
+  const activeCircuitLabel = getActiveCircuitLabel(state.operationMode);
+
   return (
     <div className="space-y-6">
-      {/* Row 1: 4 Visual Overview KPI Cards (matching mockup architecture) */}
+      {/* Row 1: KPI 1 (Performance) + Grouped Conso/Prod Bubble + KPI Puissance */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {/* KPI 1: Performance globale (COP) */}
+        {/* KPI 1: Performance aujourd'hui (COP) */}
         <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-3">
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-500">
-                Performance globale (COP)
+                Performance aujourd’hui (COP)
               </span>
               <Gauge className="w-4 h-4 text-emerald-600 shrink-0" />
             </div>
@@ -254,125 +352,171 @@ export function DashboardView({
                 <stop offset="100%" stopColor="#10B981" stopOpacity="0" />
               </linearGradient>
             </defs>
-            <polygon points={copSpark.area} fill="url(#dashCopGrad)" />
+            {copSpark.remainingLine && (
+              <polyline
+                points={copSpark.remainingLine}
+                fill="none"
+                stroke="#94A3B8"
+                strokeOpacity="0.55"
+                strokeWidth="2"
+                strokeDasharray="4 3"
+                strokeLinecap="round"
+              />
+            )}
+            <polygon points={copSpark.elapsedArea} fill="url(#dashCopGrad)" />
             <polyline
-              points={copSpark.line}
+              points={copSpark.elapsedLine}
               fill="none"
               stroke="#10B981"
-              strokeWidth="2"
+              strokeWidth="2.2"
               strokeLinecap="round"
               strokeLinejoin="round"
+            />
+            <circle
+              cx={copSpark.lastX}
+              cy={copSpark.lastY}
+              r="3"
+              fill="#10B981"
+              stroke="var(--chart-dot-stroke)"
+              strokeWidth="1.2"
             />
           </svg>
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
             <span>SCOP 14j : {state.telemetry.seasonalCop.toFixed(2)}</span>
-            <span>ΔT : {state.telemetry.deltaTK.toFixed(1)} K</span>
-          </div>
-        </div>
-
-        {/* KPI 2: Consommation aujourd'hui */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-3">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-500">
-                Consommation aujourd’hui
-              </span>
-              <Zap className="w-4 h-4 text-sky-600 shrink-0" />
-            </div>
-            <div className="flex items-baseline justify-between gap-2">
-              <div>
-                <span className="text-3xl font-mono font-semibold tabular-nums text-sky-600">
-                  {state.telemetry.dailyElecKwh.toFixed(1)}
-                </span>
-                <span className="text-sm font-mono font-medium text-sky-600 ml-1">kWh</span>
-              </div>
-              <span className="text-lg font-mono font-semibold tabular-nums text-slate-900">
-                {state.telemetry.dailyCostEur.toFixed(2)} €
-              </span>
-            </div>
-            <div className="text-[11px] font-mono text-slate-500">
-              {state.tariff.plan === 'base'
-                ? `Tarif Base (${state.tariff.basePriceEur.toFixed(4)} €/kWh)`
-                : state.tariff.currentIsOffPeak
-                ? `Heures Creuses (${state.tariff.hcPriceEur.toFixed(4)} €/kWh)`
-                : `Heures Pleines (${state.tariff.hpPriceEur.toFixed(4)} €/kWh)`}
-            </div>
-          </div>
-
-          <svg viewBox="0 0 220 40" className="w-full h-10" aria-hidden="true">
-            {hourlyBars.map((val, idx) => {
-              const barW = 220 / 24 - 2;
-              const x = idx * (220 / 24) + 1;
-              const h = Math.max(2, (val / maxBarKwh) * 36);
-              const isActive = val > 0.05;
-              return (
-                <rect
-                  key={idx}
-                  x={x}
-                  y={38 - h}
-                  width={barW}
-                  height={h}
-                  rx={1.5}
-                  fill={isActive ? '#0284C7' : '#CBD5E1'}
-                  opacity={isActive ? 0.9 : 0.45}
-                />
-              );
-            })}
-          </svg>
-
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
-            <span>
-              Hier : {yestElec > 0 ? `${yestElec.toFixed(1)} kWh (${yestCost.toFixed(2)} €)` : '—'}
+            <span title="Écart entre température Départ et Retour d’eau (1 K = 1 °C d’écart)">
+              ΔT : {state.telemetry.deltaTK.toFixed(1)} K
             </span>
-            <span>~{state.telemetry.monthlyProjectedEur.toFixed(0)} €/m</span>
           </div>
         </div>
 
-        {/* KPI 3: Production thermique */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-3">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-500">Production thermique</span>
-              <Flame className="w-4 h-4 text-amber-600 shrink-0" />
-            </div>
-            <div className="flex items-baseline justify-between gap-2">
-              <div>
-                <span className="text-3xl font-mono font-semibold tabular-nums text-amber-600">
-                  {state.telemetry.dailyThermalKwh.toFixed(1)}
+        {/* Grouped KPI 2+3 Bubble: Consommation aujourd'hui + Production thermique aujourd'hui */}
+        <div className="sm:col-span-2 xl:col-span-2 bg-white border border-slate-200 rounded-xl p-5 grid grid-cols-1 md:grid-cols-2 gap-6">
+          {/* Left half: Consommation aujourd'hui */}
+          <div className="flex flex-col justify-between gap-3 md:pr-6 md:border-r md:border-slate-100">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-500">
+                  Consommation aujourd’hui
                 </span>
-                <span className="text-sm font-mono font-medium text-amber-600 ml-1">kWh</span>
+                <Zap className="w-4 h-4 text-sky-600 shrink-0" />
               </div>
-              <span className="text-base font-mono font-semibold tabular-nums text-slate-900">
-                {(state.telemetry.thermalPowerW / 1000).toFixed(2)} kW
-              </span>
+              <div className="flex items-baseline justify-between gap-2">
+                <div>
+                  <span className="text-3xl font-mono font-semibold tabular-nums text-sky-600">
+                    {state.telemetry.dailyElecKwh.toFixed(1)}
+                  </span>
+                  <span className="text-sm font-mono font-medium text-sky-600 ml-1">kWh</span>
+                </div>
+                <span className="text-lg font-mono font-semibold tabular-nums text-slate-900">
+                  {state.telemetry.dailyCostEur.toFixed(2)} €
+                </span>
+              </div>
+              <div className="text-[11px] font-mono text-slate-500">
+                {state.tariff.plan === 'base'
+                  ? `Tarif Base (${state.tariff.basePriceEur.toFixed(4)} €/kWh)`
+                  : state.tariff.currentIsOffPeak
+                  ? `Heures Creuses (${state.tariff.hcPriceEur.toFixed(4)} €/kWh)`
+                  : `Heures Pleines (${state.tariff.hpPriceEur.toFixed(4)} €/kWh)`}
+              </div>
             </div>
-            <div className="text-[11px] font-mono text-amber-700 font-medium">
-              Chaleur gratuite air : {state.telemetry.dailyFreeAirKwh.toFixed(1)} kWh ({freeAirPct}%)
+
+            <svg viewBox="0 0 220 40" className="w-full h-10" aria-hidden="true">
+              {hourlyBars.map((val, idx) => {
+                const barW = 220 / 24 - 2;
+                const x = idx * (220 / 24) + 1;
+                const isElapsed = idx <= currentParisHour;
+                const isActive = isElapsed && val > 0.05;
+                const h = isElapsed ? Math.max(2, (val / maxBarKwh) * 36) : 2;
+                return (
+                  <rect
+                    key={idx}
+                    x={x}
+                    y={38 - h}
+                    width={barW}
+                    height={h}
+                    rx={1.5}
+                    fill={isActive ? '#0284C7' : '#94A3B8'}
+                    opacity={isActive ? 0.92 : isElapsed ? 0.35 : 0.4}
+                  />
+                );
+              })}
+            </svg>
+
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
+              <span>
+                Hier : {yestElec > 0 ? `${yestElec.toFixed(1)} kWh (${yestCost.toFixed(2)} €)` : '—'}
+              </span>
+              <span>~{state.telemetry.monthlyProjectedEur.toFixed(0)} €/m</span>
             </div>
           </div>
 
-          <svg viewBox="0 0 220 44" className="w-full h-11 overflow-visible" aria-hidden="true">
-            <defs>
-              <linearGradient id="dashThermGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#F59E0B" stopOpacity="0.28" />
-                <stop offset="100%" stopColor="#F59E0B" stopOpacity="0" />
-              </linearGradient>
-            </defs>
-            <polygon points={thermSpark.area} fill="url(#dashThermGrad)" />
-            <polyline
-              points={thermSpark.line}
-              fill="none"
-              stroke="#F59E0B"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
+          {/* Right half: Production thermique aujourd'hui */}
+          <div className="flex flex-col justify-between gap-3 pt-4 border-t border-slate-100 md:pt-0 md:border-t-0">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-500">
+                  Production thermique aujourd’hui
+                </span>
+                <Flame className="w-4 h-4 text-amber-600 shrink-0" />
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <div>
+                  <span className="text-3xl font-mono font-semibold tabular-nums text-amber-600">
+                    {state.telemetry.dailyThermalKwh.toFixed(1)}
+                  </span>
+                  <span className="text-sm font-mono font-medium text-amber-600 ml-1">kWh</span>
+                </div>
+                <span className="text-base font-mono font-semibold tabular-nums text-slate-900">
+                  {(state.telemetry.thermalPowerW / 1000).toFixed(2)} kW
+                </span>
+              </div>
+              <div className="text-[11px] font-mono text-amber-700 font-medium">
+                Chaleur gratuite air : {state.telemetry.dailyFreeAirKwh.toFixed(1)} kWh ({freeAirPct}%)
+              </div>
+            </div>
 
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
-            <span>T° ext : {state.telemetry.outdoorTemp.toFixed(1)} °C</span>
-            <span>Ballon ECS : {state.dhw.tankTemp.toFixed(1)} °C</span>
+            <svg viewBox="0 0 220 44" className="w-full h-11 overflow-visible" aria-hidden="true">
+              <defs>
+                <linearGradient id="dashThermGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#F59E0B" stopOpacity="0.3" />
+                  <stop offset="100%" stopColor="#F59E0B" stopOpacity="0" />
+                </linearGradient>
+              </defs>
+              {thermSpark.remainingLine && (
+                <polyline
+                  points={thermSpark.remainingLine}
+                  fill="none"
+                  stroke="#94A3B8"
+                  strokeOpacity="0.55"
+                  strokeWidth="2"
+                  strokeDasharray="4 3"
+                  strokeLinecap="round"
+                />
+              )}
+              <polygon points={thermSpark.elapsedArea} fill="url(#dashThermGrad)" />
+              <polyline
+                points={thermSpark.elapsedLine}
+                fill="none"
+                stroke="#F59E0B"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <circle
+                cx={thermSpark.lastX}
+                cy={thermSpark.lastY}
+                r="3"
+                fill="#F59E0B"
+                stroke="#FFFFFF"
+                strokeWidth="1.2"
+              />
+            </svg>
+
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
+              <span>T° ext : {state.telemetry.outdoorTemp.toFixed(1)} °C</span>
+              <span>Hier : {yestTherm > 0 ? `${yestTherm.toFixed(1)} kWh` : '—'}</span>
+            </div>
           </div>
         </div>
 
@@ -385,30 +529,42 @@ export function DashboardView({
               </span>
               <Activity className="w-4 h-4 text-sky-600 shrink-0" />
             </div>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-2xl sm:text-3xl font-mono font-semibold tabular-nums text-sky-600">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+              <span className="text-2xl font-mono font-semibold tabular-nums text-sky-600">
                 {state.telemetry.electricalPowerW} W
               </span>
-              <span className="text-base font-mono font-semibold tabular-nums text-amber-600">
+              <span className="text-2xl font-mono font-semibold tabular-nums text-amber-600">
                 {(state.telemetry.thermalPowerW / 1000).toFixed(2)} kW th.
               </span>
             </div>
-            <div className="text-xs font-medium text-slate-800">
-              {operationModeLabel(state.operationMode)}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-mono font-semibold tabular-nums text-emerald-600">
+                COP instantané :{' '}
+                {state.telemetry.instantCop > 0 ? state.telemetry.instantCop.toFixed(2) : '—'}
+              </span>
+              <span className="text-[11px] font-medium text-slate-700 truncate">
+                {operationModeLabel(state.operationMode)}
+              </span>
             </div>
           </div>
 
           <div className="space-y-1.5 py-1">
-            <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
-              <span>Modulation {state.telemetry.compressorModulationPct}%</span>
-              <span>Inverter {state.telemetry.compressorFreqHz} Hz</span>
+            <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 tabular-nums">
+              <span>
+                Activité auj. {observedMinutes > 0 ? `${activeDayPct}% (${activeHoursInt}h${String(activeMinsRem).padStart(2, '0')})` : '—'}
+              </span>
+              <span>
+                {observedMinutes > 0
+                  ? `${totalCycles} cycle${totalCycles > 1 ? 's' : ''}`
+                  : 'En attente'}
+              </span>
             </div>
             <svg viewBox="0 0 200 8" className="w-full h-2 rounded-full overflow-hidden" aria-hidden="true">
               <rect x={0} y={0} width={200} height={8} rx={4} fill="#E2E8F0" />
               <rect
                 x={0}
                 y={0}
-                width={Math.max(8, Math.min(200, state.telemetry.compressorModulationPct * 2))}
+                width={observedMinutes > 0 ? Math.max(activeDayPct > 0 ? 6 : 0, Math.min(200, activeDayPct * 2)) : 0}
                 height={8}
                 rx={4}
                 fill="#0284C7"
@@ -416,13 +572,24 @@ export function DashboardView({
             </svg>
           </div>
 
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
-            <span>Départ {state.zone1.flowTemp.toFixed(1)} °C</span>
-            <span>
-              {state.telemetry.waterPressureBar
-                ? `${state.telemetry.primaryFlowLpm.toFixed(1)} L/m · ${state.telemetry.waterPressureBar.toFixed(1)} bar`
-                : `Retour ${state.zone1.returnTemp.toFixed(1)} °C`}
-            </span>
+          <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500">
+            {hasDistinctZoneFlow ? (
+              <>
+                <span>
+                  Z1 {state.zone1.flowTemp.toFixed(1)}°/{state.zone1.returnTemp.toFixed(1)}°
+                </span>
+                <span>
+                  Z2 {state.zone2.flowTemp.toFixed(1)}°/{state.zone2.returnTemp.toFixed(1)}°
+                </span>
+              </>
+            ) : (
+              <>
+                <span title="Température eau départ / retour du circuit primaire mesurée par la PAC">
+                  Départ ({activeCircuitLabel}) {state.zone1.flowTemp.toFixed(1)} °C
+                </span>
+                <span>Retour {state.zone1.returnTemp.toFixed(1)} °C</span>
+              </>
+            )}
           </div>
         </div>
       </div>

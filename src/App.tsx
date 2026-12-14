@@ -2365,8 +2365,8 @@ export default function App() {
                           ? 'bg-sky-700 text-white'
                           : 'bg-sky-600 text-white hover:bg-sky-700'
                         : activeTab === 'connection'
-                        ? 'bg-orange-700 text-white'
-                        : 'bg-orange-600 text-white hover:bg-orange-700'
+                        ? 'bg-amber-950 text-white'
+                        : 'bg-amber-900 text-white hover:bg-amber-800'
                     }`}
                   >
                     {!(
