@@ -738,11 +738,8 @@ export function DashboardView({
             <div>
               <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                 <Thermometer className="w-4 h-4 text-sky-600" />
-                Essentiel des zones &amp; Ballon ECS
+                Essentiel des zones &amp; Ballon ECS aujourd’hui
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Températures mesurées, consignes actives et suivi depuis 00h00
-              </p>
             </div>
             <button
               type="button"
@@ -1264,9 +1261,6 @@ export function DashboardView({
                         <Thermometer className="w-4 h-4 text-sky-600" />
                         Température extérieure · Aujourd’hui vs Hier
                       </h2>
-                      <p className="text-xs text-slate-500">
-                        Évolution horaire 00h → 23h · Sonde PAC MELCloud
-                      </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-3 text-[11px] font-medium text-slate-600 shrink-0">
