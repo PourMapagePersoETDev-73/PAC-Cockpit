@@ -9,13 +9,17 @@ import {
   Flame,
   Gauge,
   Loader2,
+  Lock,
+  Minus,
   PieChart,
+  Plus,
   Thermometer,
   Zap,
 } from 'lucide-react';
 import type { EcodanState, ZoneStatRegime } from '../shared/types.ts';
 import type { PacModel } from '../types/pac.ts';
 import { fmtDateFr, frNum } from '../lib/pacEngine.ts';
+import { RealtimePowerChart } from './RealtimePowerChart.tsx';
 
 export type DashboardTargetTab =
   | 'realtime'
@@ -719,14 +723,23 @@ export function DashboardView({
                 Essentiel des zones &amp; Ballon ECS aujourd’hui
               </h2>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('realtime')}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap"
-            >
-              Ouvrir Temps réel
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-3">
+              <span
+                title="Commandes vers la PAC verrouillées pour analyse seule"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400"
+              >
+                <Lock className="w-3 h-3" />
+                Lecture seule
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('realtime')}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap"
+              >
+                Ouvrir Temps réel
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
           {(() => {
@@ -799,9 +812,34 @@ export function DashboardView({
                     </div>
                   </div>
 
-                  <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
-                    <span>Consigne <strong className="text-slate-900">{state.zone1.targetRoomTemp.toFixed(1)} °C</strong></span>
-                    <span>Ret. {state.zone1.returnTemp.toFixed(1)}°</span>
+                  <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums text-slate-500">
+                    <div
+                      className="inline-flex items-center gap-1"
+                      title="Consigne verrouillée en lecture seule"
+                    >
+                      <button
+                        type="button"
+                        disabled
+                        aria-disabled="true"
+                        aria-label={`Baisser consigne ${state.zone1.name} (verrouillé)`}
+                        className="w-6 h-6 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <span className="font-semibold text-slate-900 px-0.5 whitespace-nowrap">
+                        {state.zone1.targetRoomTemp.toFixed(1)} °C
+                      </span>
+                      <button
+                        type="button"
+                        disabled
+                        aria-disabled="true"
+                        aria-label={`Augmenter consigne ${state.zone1.name} (verrouillé)`}
+                        className="w-6 h-6 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <span className="whitespace-nowrap">Ret. {state.zone1.returnTemp.toFixed(1)}°</span>
                   </div>
                 </div>
 
@@ -849,9 +887,34 @@ export function DashboardView({
                     </div>
                   </div>
 
-                  <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
-                    <span>Consigne <strong className="text-slate-900">{state.zone2.targetRoomTemp.toFixed(1)} °C</strong></span>
-                    <span>Ret. {state.zone2.returnTemp.toFixed(1)}°</span>
+                  <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums text-slate-500">
+                    <div
+                      className="inline-flex items-center gap-1"
+                      title="Consigne verrouillée en lecture seule"
+                    >
+                      <button
+                        type="button"
+                        disabled
+                        aria-disabled="true"
+                        aria-label={`Baisser consigne ${state.zone2.name} (verrouillé)`}
+                        className="w-6 h-6 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <span className="font-semibold text-slate-900 px-0.5 whitespace-nowrap">
+                        {state.zone2.targetRoomTemp.toFixed(1)} °C
+                      </span>
+                      <button
+                        type="button"
+                        disabled
+                        aria-disabled="true"
+                        aria-label={`Augmenter consigne ${state.zone2.name} (verrouillé)`}
+                        className="w-6 h-6 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <span className="whitespace-nowrap">Ret. {state.zone2.returnTemp.toFixed(1)}°</span>
                   </div>
                 </div>
 
@@ -902,9 +965,34 @@ export function DashboardView({
                     </div>
                   </div>
 
-                  <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
-                    <span>Consigne <strong className="text-slate-900">{state.dhw.targetTankTemp.toFixed(0)} °C</strong></span>
-                    <span>{dhwActive ? 'Charge ECS' : 'Maintien'}</span>
+                  <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums text-slate-500">
+                    <div
+                      className="inline-flex items-center gap-1"
+                      title="Consigne ECS verrouillée en lecture seule"
+                    >
+                      <button
+                        type="button"
+                        disabled
+                        aria-disabled="true"
+                        aria-label="Baisser consigne ballon ECS (verrouillé)"
+                        className="w-6 h-6 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <span className="font-semibold text-slate-900 px-0.5 whitespace-nowrap">
+                        {state.dhw.targetTankTemp.toFixed(0)} °C
+                      </span>
+                      <button
+                        type="button"
+                        disabled
+                        aria-disabled="true"
+                        aria-label="Augmenter consigne ballon ECS (verrouillé)"
+                        className="w-6 h-6 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <span className="whitespace-nowrap">{dhwActive ? 'Charge ECS' : 'Maintien'}</span>
                   </div>
                 </div>
               </div>
@@ -1100,7 +1188,34 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* Row 3: Température extérieure (Aujourd'hui vs Hier) + Synthèse Suivi PAC & Économies N-1 */}
+      {/* Row 3: Suivi en temps réel · Puissance électrique & thermique */}
+      <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-2 mb-4">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <Activity className="w-4 h-4 text-sky-600" />
+              Suivi en temps réel · Puissance électrique &amp; thermique
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Échantillonnage continu toutes les {state.connection.pollingIntervalSec} secondes ·{' '}
+              {state.tariff.plan === 'base'
+                ? `Tarif Base (${state.tariff.basePriceEur.toFixed(4)} €/kWh)`
+                : 'Les zones bleutées indiquent les Heures Creuses'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('realtime')}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap"
+          >
+            Ouvrir Temps réel
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+        <RealtimePowerChart samples={state.realtimeSeries} />
+      </div>
+
+      {/* Row 4: Température extérieure (Aujourd'hui vs Hier) + Synthèse Suivi PAC & Économies N-1 */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
         {/* Température extérieure : Aujourd'hui vs Hier */}
         {(() => {
