@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Activity,
   ArrowRight,
@@ -233,6 +233,37 @@ export function DashboardView({
   }, [hourlySlots24]);
   const maxBarKwh = Math.max(0.4, ...hourlyBars);
 
+  const [hoveredOutHour, setHoveredOutHour] = useState<number | null>(null);
+
+  const yesterdaySlots24 = useMemo(() => {
+    const slots = new Array<EcodanState['hourlyHistory'][number] | null>(24).fill(null);
+    yestHourly.forEach((pt, idx) => {
+      const parsed = Number.parseInt(pt.label, 10);
+      const h = Number.isFinite(parsed) && parsed >= 0 && parsed < 24 ? parsed : idx % 24;
+      slots[h] = pt;
+    });
+    return slots;
+  }, [yestHourly]);
+
+  const todayOut24 = useMemo(() => {
+    return hourlySlots24.map((pt, h) => {
+      if (h > currentParisHour) return null;
+      if (pt && typeof pt.avgOutdoorTemp === 'number' && Number.isFinite(pt.avgOutdoorTemp)) {
+        return pt.avgOutdoorTemp;
+      }
+      if (h === currentParisHour) return state.telemetry.outdoorTemp;
+      return null;
+    });
+  }, [hourlySlots24, currentParisHour, state.telemetry.outdoorTemp]);
+
+  const yestOut24 = useMemo(() => {
+    return yesterdaySlots24.map((pt) =>
+      pt && typeof pt.avgOutdoorTemp === 'number' && Number.isFinite(pt.avgOutdoorTemp)
+        ? pt.avgOutdoorTemp
+        : null
+    );
+  }, [yesterdaySlots24]);
+
   // Today's pie breakdown from zoneStats
   const todayStats = state.zoneStats;
   const pieSlices = useMemo(() => {
@@ -380,8 +411,8 @@ export function DashboardView({
                 <Zap className="w-4 h-4 text-sky-600 shrink-0" />
               </div>
               <div className="flex items-baseline justify-between gap-2">
-                <div>
-                  <span className="text-3xl font-mono font-semibold tabular-nums text-sky-600">
+                <div className="flex items-baseline">
+                  <span className="text-[26px] 2xl:text-3xl font-mono font-semibold tabular-nums text-sky-600">
                     {state.telemetry.dailyElecKwh.toFixed(1)}
                   </span>
                   <span className="text-sm font-mono font-medium text-sky-600 ml-1">kWh</span>
@@ -439,8 +470,8 @@ export function DashboardView({
                 <Flame className="w-4 h-4 text-amber-600 shrink-0" />
               </div>
               <div className="flex items-baseline justify-between gap-2">
-                <div>
-                  <span className="text-3xl font-mono font-semibold tabular-nums text-amber-600">
+                <div className="flex items-baseline">
+                  <span className="text-[26px] 2xl:text-3xl font-mono font-semibold tabular-nums text-amber-600">
                     {state.telemetry.dailyThermalKwh.toFixed(1)}
                   </span>
                   <span className="text-sm font-mono font-medium text-amber-600 ml-1">kWh</span>
@@ -505,7 +536,7 @@ export function DashboardView({
               <Gauge className="w-4 h-4 text-emerald-600 shrink-0" />
             </div>
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-3xl font-mono font-semibold tabular-nums text-emerald-600">
+              <span className="text-[26px] 2xl:text-3xl font-mono font-semibold tabular-nums text-emerald-600">
                 {dailyCop > 0 ? dailyCop.toFixed(2) : '—'}
               </span>
               {yestCop > 0 && (
@@ -577,13 +608,20 @@ export function DashboardView({
               </span>
               <Activity className="w-4 h-4 text-sky-600 shrink-0" />
             </div>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-              <span className="text-2xl font-mono font-semibold tabular-nums text-sky-600">
-                {state.telemetry.electricalPowerW} W
-              </span>
-              <span className="text-2xl font-mono font-semibold tabular-nums text-amber-600">
-                {(state.telemetry.thermalPowerW / 1000).toFixed(2)} kW th.
-              </span>
+            <div className="flex items-center justify-between gap-1.5 whitespace-nowrap">
+              <div className="flex items-baseline">
+                <span className="text-[26px] 2xl:text-3xl font-mono font-semibold tabular-nums text-sky-600">
+                  {(state.telemetry.electricalPowerW / 1000).toFixed(2)}
+                </span>
+                <span className="text-sm font-mono font-medium text-sky-600 ml-0.5">kW</span>
+              </div>
+              <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+              <div className="flex items-baseline">
+                <span className="text-[26px] 2xl:text-3xl font-mono font-semibold tabular-nums text-amber-600">
+                  {(state.telemetry.thermalPowerW / 1000).toFixed(2)}
+                </span>
+                <span className="text-sm font-mono font-medium text-amber-600 ml-0.5">kW</span>
+              </div>
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-mono font-semibold tabular-nums text-emerald-600">
@@ -1071,8 +1109,407 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* Row 3: Synthèse Suivi PAC & Économies N-1 */}
-      {(() => {
+      {/* Row 3: Température extérieure (Aujourd'hui vs Hier) + Synthèse Suivi PAC & Économies N-1 */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
+        {/* Température extérieure : Aujourd'hui vs Hier */}
+        {(() => {
+          const todayVals = todayOut24.filter((v): v is number => v !== null);
+          const yestVals = yestOut24.filter((v): v is number => v !== null);
+          const todayAvg =
+            typeof todayStats?.outdoorAvg === 'number'
+              ? todayStats.outdoorAvg
+              : todayVals.length > 0
+              ? todayVals.reduce((a, b) => a + b, 0) / todayVals.length
+              : state.telemetry.outdoorTemp;
+          const todayMin =
+            typeof todayStats?.outdoorMin === 'number'
+              ? todayStats.outdoorMin
+              : todayVals.length > 0
+              ? Math.min(...todayVals)
+              : state.telemetry.outdoorTemp;
+          const todayMax =
+            typeof todayStats?.outdoorMax === 'number'
+              ? todayStats.outdoorMax
+              : todayVals.length > 0
+              ? Math.max(...todayVals)
+              : state.telemetry.outdoorTemp;
+
+          const yestStats = state.yesterdayZoneStats;
+          const yestAvg =
+            typeof yestStats?.outdoorAvg === 'number'
+              ? yestStats.outdoorAvg
+              : yestVals.length > 0
+              ? yestVals.reduce((a, b) => a + b, 0) / yestVals.length
+              : null;
+          const yestMin =
+            typeof yestStats?.outdoorMin === 'number'
+              ? yestStats.outdoorMin
+              : yestVals.length > 0
+              ? Math.min(...yestVals)
+              : null;
+          const yestMax =
+            typeof yestStats?.outdoorMax === 'number'
+              ? yestStats.outdoorMax
+              : yestVals.length > 0
+              ? Math.max(...yestVals)
+              : null;
+
+          const yestSameHour = yestOut24[currentParisHour];
+          const deltaNowVsYest =
+            yestSameHour !== null ? state.telemetry.outdoorTemp - yestSameHour : null;
+
+          const allVals = [...todayVals, ...yestVals, state.telemetry.outdoorTemp];
+          const rawMin = allVals.length > 0 ? Math.min(...allVals) : 0;
+          const rawMax = allVals.length > 0 ? Math.max(...allVals) : 10;
+          const yMin = Math.floor(rawMin - 1);
+          const yMax = Math.max(yMin + 4, Math.ceil(rawMax + 1));
+          const yMid = Math.round((yMin + yMax) / 2);
+
+          const svgW = 520;
+          const svgH = 148;
+          const padL = 36;
+          const padR = 12;
+          const padT = 12;
+          const padB = 24;
+          const plotW = svgW - padL - padR;
+          const plotH = svgH - padT - padB;
+          const baseY = padT + plotH;
+
+          const xForHour = (h: number) => padL + (h / 23) * plotW;
+          const yForTemp = (t: number) => padT + plotH - ((t - yMin) / (yMax - yMin)) * plotH;
+
+          const buildRuns = (arr: (number | null)[]) => {
+            const runs: Array<{ line: string; area: string; pts: Array<{ h: number; x: number; y: number; v: number }> }> = [];
+            let cur: Array<{ h: number; x: number; y: number; v: number }> = [];
+            const flush = () => {
+              if (cur.length === 0) return;
+              const line =
+                cur.length >= 2
+                  ? cur.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
+                  : `${cur[0].x.toFixed(1)},${cur[0].y.toFixed(1)} ${(cur[0].x + 3).toFixed(1)},${cur[0].y.toFixed(1)}`;
+              const first = cur[0];
+              const last = cur[cur.length - 1];
+              const area = `${first.x.toFixed(1)},${baseY.toFixed(1)} ${line} ${last.x.toFixed(1)},${baseY.toFixed(1)}`;
+              runs.push({ line, area, pts: cur });
+              cur = [];
+            };
+            arr.forEach((v, h) => {
+              if (v !== null && Number.isFinite(v)) {
+                cur.push({ h, x: xForHour(h), y: yForTemp(v), v });
+              } else {
+                flush();
+              }
+            });
+            flush();
+            return runs;
+          };
+
+          const todayRuns = buildRuns(todayOut24);
+          const yestRuns = buildRuns(yestOut24);
+          const lastTodayPt = todayRuns.length > 0 ? todayRuns[todayRuns.length - 1].pts.slice(-1)[0] : null;
+
+          const activeHour = hoveredOutHour;
+          const activeTodayVal = activeHour !== null ? todayOut24[activeHour] : null;
+          const activeYestVal = activeHour !== null ? yestOut24[activeHour] : null;
+          const activeHourDelta =
+            activeTodayVal !== null && activeYestVal !== null
+              ? activeTodayVal - activeYestVal
+              : null;
+
+          return (
+            <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-sky-500 shrink-0" />
+                    <div>
+                      <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                        <Thermometer className="w-4 h-4 text-sky-600" />
+                        Température extérieure · Aujourd’hui vs Hier
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        Évolution horaire 00h → 23h · Sonde PAC MELCloud
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 text-[11px] font-medium text-slate-600 shrink-0">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-3 h-0.5 bg-sky-500 rounded-full" />
+                      Aujourd’hui
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-3 h-0 border-t-2 border-dashed border-slate-400" />
+                      Hier
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-0.5">
+                    <div className="text-[11px] font-semibold text-slate-500">Actuelle</div>
+                    <div className="text-xl font-mono font-semibold tabular-nums text-sky-600">
+                      {state.telemetry.outdoorTemp.toFixed(1)} °C
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 truncate">
+                      {deltaNowVsYest !== null
+                        ? `${deltaNowVsYest >= 0 ? '+' : ''}${deltaNowVsYest.toFixed(1)}° vs hier ${String(currentParisHour).padStart(2, '0')}h`
+                        : 'En direct'}
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-0.5">
+                    <div className="text-[11px] font-semibold text-slate-500">Moy. aujourd’hui</div>
+                    <div className="text-xl font-mono font-semibold tabular-nums text-slate-900">
+                      {todayAvg.toFixed(1)} °C
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 truncate">
+                      {todayMin.toFixed(1)}° / {todayMax.toFixed(1)}°
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-0.5">
+                    <div className="text-[11px] font-semibold text-slate-500">Moy. hier</div>
+                    <div className="text-xl font-mono font-semibold tabular-nums text-slate-600">
+                      {yestAvg !== null ? `${yestAvg.toFixed(1)} °C` : '—'}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 truncate">
+                      {yestMin !== null && yestMax !== null
+                        ? `${yestMin.toFixed(1)}° / ${yestMax.toFixed(1)}°`
+                        : 'Indisponible'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="h-5 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
+                    {activeHour !== null ? (
+                      <>
+                        <span className="font-semibold text-slate-800">
+                          {String(activeHour).padStart(2, '0')}h00 :{' '}
+                          <span className="text-sky-600">
+                            Auj. {activeTodayVal !== null ? `${activeTodayVal.toFixed(1)} °C` : '—'}
+                          </span>
+                          {' · '}
+                          <span className="text-slate-500">
+                            Hier {activeYestVal !== null ? `${activeYestVal.toFixed(1)} °C` : '—'}
+                          </span>
+                        </span>
+                        {activeHourDelta !== null && (
+                          <span
+                            className={
+                              activeHourDelta >= 0 ? 'text-amber-600 font-semibold' : 'text-sky-600 font-semibold'
+                            }
+                          >
+                            {activeHourDelta >= 0 ? '+' : ''}
+                            {activeHourDelta.toFixed(1)} °C vs hier
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span>Survolez ou touchez une heure pour comparer aujourd’hui et hier</span>
+                    )}
+                  </div>
+
+                  <svg
+                    viewBox={`0 0 ${svgW} ${svgH}`}
+                    className="w-full h-36 select-none overflow-visible"
+                    role="img"
+                    aria-label="Comparaison des températures extérieures aujourd’hui et hier"
+                    onMouseLeave={() => setHoveredOutHour(null)}
+                  >
+                    <defs>
+                      <linearGradient id="dashOutTodayGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#0EA5E9" stopOpacity="0.24" />
+                        <stop offset="100%" stopColor="#0EA5E9" stopOpacity="0" />
+                      </linearGradient>
+                    </defs>
+
+                    {/* Horizontal temperature grid lines */}
+                    {[yMin, yMid, yMax].map((tVal) => {
+                      const y = yForTemp(tVal);
+                      return (
+                        <g key={tVal}>
+                          <line
+                            x1={padL}
+                            y1={y}
+                            x2={svgW - padR}
+                            y2={y}
+                            stroke="var(--chart-grid)"
+                            strokeWidth="1"
+                            strokeDasharray="3 3"
+                          />
+                          <text
+                            x={padL - 6}
+                            y={y + 3.5}
+                            textAnchor="end"
+                            className="fill-slate-400 text-[10px] font-mono"
+                          >
+                            {tVal}°
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {/* 0°C freezing line if inside range */}
+                    {yMin < 0 && yMax > 0 && yMid !== 0 && (
+                      <line
+                        x1={padL}
+                        y1={yForTemp(0)}
+                        x2={svgW - padR}
+                        y2={yForTemp(0)}
+                        stroke="#38BDF8"
+                        strokeOpacity="0.35"
+                        strokeWidth="1"
+                        strokeDasharray="2 2"
+                      />
+                    )}
+
+                    {/* X axis hour labels */}
+                    {[0, 6, 12, 18, 23].map((hTick) => (
+                      <text
+                        key={hTick}
+                        x={xForHour(hTick)}
+                        y={svgH - 4}
+                        textAnchor={hTick === 0 ? 'start' : hTick === 23 ? 'end' : 'middle'}
+                        className="fill-slate-400 text-[10px] font-mono"
+                      >
+                        {String(hTick).padStart(2, '0')}h
+                      </text>
+                    ))}
+
+                    {/* Current hour marker */}
+                    {currentParisHour < 23 && (
+                      <line
+                        x1={xForHour(currentParisHour)}
+                        y1={padT}
+                        x2={xForHour(currentParisHour)}
+                        y2={baseY}
+                        stroke="#0EA5E9"
+                        strokeOpacity="0.25"
+                        strokeWidth="1"
+                        strokeDasharray="2 2"
+                      />
+                    )}
+
+                    {/* Yesterday curve (full 24h dashed grey) */}
+                    {yestRuns.map((run, idx) => (
+                      <polyline
+                        key={`y-${idx}`}
+                        points={run.line}
+                        fill="none"
+                        stroke="#94A3B8"
+                        strokeWidth="1.9"
+                        strokeDasharray="4 3"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    ))}
+
+                    {/* Today curve + area */}
+                    {todayRuns.map((run, idx) => (
+                      <g key={`t-${idx}`}>
+                        <polygon points={run.area} fill="url(#dashOutTodayGrad)" />
+                        <polyline
+                          points={run.line}
+                          fill="none"
+                          stroke="#0EA5E9"
+                          strokeWidth="2.4"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </g>
+                    ))}
+
+                    {/* Live dot on current hour */}
+                    {lastTodayPt && activeHour === null && (
+                      <circle
+                        cx={lastTodayPt.x}
+                        cy={lastTodayPt.y}
+                        r="3.5"
+                        fill="#0EA5E9"
+                        stroke="var(--chart-dot-stroke)"
+                        strokeWidth="1.4"
+                      />
+                    )}
+
+                    {/* Active hover indicator */}
+                    {activeHour !== null && (
+                      <g pointerEvents="none">
+                        <line
+                          x1={xForHour(activeHour)}
+                          y1={padT}
+                          x2={xForHour(activeHour)}
+                          y2={baseY}
+                          stroke="var(--chart-axis)"
+                          strokeOpacity="0.45"
+                          strokeWidth="1"
+                        />
+                        {activeYestVal !== null && (
+                          <circle
+                            cx={xForHour(activeHour)}
+                            cy={yForTemp(activeYestVal)}
+                            r="3.5"
+                            fill="#94A3B8"
+                            stroke="var(--chart-dot-stroke)"
+                            strokeWidth="1.3"
+                          />
+                        )}
+                        {activeTodayVal !== null && (
+                          <circle
+                            cx={xForHour(activeHour)}
+                            cy={yForTemp(activeTodayVal)}
+                            r="4"
+                            fill="#0EA5E9"
+                            stroke="var(--chart-dot-stroke)"
+                            strokeWidth="1.5"
+                          />
+                        )}
+                      </g>
+                    )}
+
+                    {/* Hover/touch hit zones for all 24 hours */}
+                    {Array.from({ length: 24 }, (_, h) => {
+                      const sliceW = plotW / 24;
+                      const x = padL + h * sliceW;
+                      return (
+                        <rect
+                          key={h}
+                          x={x}
+                          y={padT}
+                          width={sliceW}
+                          height={plotH}
+                          fill="transparent"
+                          className="cursor-crosshair"
+                          onMouseEnter={() => setHoveredOutHour(h)}
+                          onClick={() => setHoveredOutHour((prev) => (prev === h ? null : h))}
+                        />
+                      );
+                    })}
+                  </svg>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-slate-600 font-mono tabular-nums">
+                  {yestAvg !== null
+                    ? `Écart moyen : ${todayAvg - yestAvg >= 0 ? '+' : ''}${(todayAvg - yestAvg).toFixed(1)} °C vs hier`
+                    : 'Comparaison complète dès réception de la journée J-1'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('history')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap shrink-0"
+                >
+                  Historique complet
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Synthèse Suivi PAC & Économies N-1 */}
+        {(() => {
           const { kpi, last } = suiviModel;
           const totalPacKwh = suiviModel.days.reduce(
             (acc, d) => acc + (d.entry.pac_conso ?? 0),
@@ -1086,7 +1523,7 @@ export function DashboardView({
           const mois = kpi.mois;
 
           return (
-            <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+            <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4">
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -1253,6 +1690,7 @@ export function DashboardView({
             </div>
           );
         })()}
+      </div>
     </div>
   );
 }
