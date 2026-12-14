@@ -53,7 +53,7 @@ function ChartTooltip({ tip, width }: { tip: TooltipState | null; width: number 
   const flipLeft = tip.x > effectiveW * 0.62;
   return (
     <div
-      className="pointer-events-none absolute z-20 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-xs shadow-sm backdrop-blur-sm"
+      className="chart-tooltip pointer-events-none absolute z-20 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-xs shadow-lg backdrop-blur-sm"
       style={{
         top: Math.max(8, tip.y - 12),
         left: flipLeft ? undefined : Math.min(Math.max(8, effectiveW - 180), tip.x + 12),

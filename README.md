@@ -1,15 +1,15 @@
-# PAC Cockpit — V1.0
+# PAC Cockpit — V1.1
 
 Application unifiée de suivi énergétique, diagnostic hydraulique et miroir **MELCloud Home** (lecture seule) pour pompe à chaleur **Mitsubishi Ecodan Zubadan 14 kW** (ballon ECS 300 L, double zone radiateurs, tarif EDF Base / HP-HC / Tempo).
 
-## Fonctionnalités principales (V1.0)
+## Fonctionnalités principales (V1.1)
 
 - **Tableau de bord unifié** : vue d’ensemble croisant les indicateurs clés du **Cockpit Ecodan**, du **Suivi PAC & Économies N-1** et du **Miroir MELCloud**.
 - **Cockpit Ecodan** : temps réel, statistiques par zone (Z1 / Z2 / ECS), loi d’eau, simulateur de scénarios et tarif EDF (avec détection automatique de J-1 via MELCloud).
-- **Suivi PAC & Économies N-1** : saisie journalière, comparaison réelle avec l’historique N-1, export/synchronisation avec votre fichier Excel local (`.xlsx`) et sauvegarde cloud **Google Firebase Firestore**.
+- **Suivi PAC & Économies N-1** : saisie journalière, comparaison réelle avec l’historique N-1, passerelle **Enedis Linky** (Conso API / MyElectricalData) avec étalonnage automatique du tarif TTC, export/synchronisation avec votre fichier Excel local (`.xlsx`) et sauvegarde cloud **Google Firebase Firestore** (incluant coffre-fort **AES-256-GCM** pour votre jeton Enedis).
 - **Miroir MELCloud Home (lecture seule)** : vue générale, graphique de confort, températures internes, énergie & COP, signal Wi-Fi et journal d’erreurs.
 - **Partage rapide & QR Codes** : génération de liens et QR codes **Version Light** (tableau de bord smartphone) et **Version Complète**, en lecture seule.
-- **4 thèmes** : **Clair**, **Foncé**, **Bleu** et **Vert** + bouton **MàJ (V1.0)** relié à GitHub.
+- **4 thèmes** : **Clair**, **Foncé**, **Bleu** et **Vert** + bouton **MàJ (V1.1)** relié à GitHub.
 
 ## Installation & Démarrage local
 
@@ -37,7 +37,7 @@ npm start
 ```bash
 git init
 git add .
-git commit -m "PAC Cockpit V1.0"
+git commit -m "PAC Cockpit V1.1"
 git branch -M main
 git remote add origin https://github.com/VOTRE_COMPTE/ecodan-cockpit.git
 git push -u origin main

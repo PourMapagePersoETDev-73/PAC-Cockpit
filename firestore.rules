@@ -185,6 +185,37 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidEnedisSecretConfig(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'provider', 'prm', 'encryptedToken', 'iv', 'salt', 'alg', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'provider', 'prm', 'encryptedToken', 'iv', 'salt', 'alg', 'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        data.ownerId.size() >= 1 &&
+        data.ownerId.size() <= 128 &&
+        data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.ownerId == userId &&
+        data.provider is string &&
+        (data.provider == 'conso_api' || data.provider == 'myelectricaldata') &&
+        data.prm is string &&
+        data.prm.size() == 14 &&
+        data.prm.matches('^\\d{14}$') &&
+        data.encryptedToken is string &&
+        data.encryptedToken.size() >= 16 &&
+        data.encryptedToken.size() <= 2048 &&
+        data.iv is string &&
+        data.iv.size() >= 12 &&
+        data.iv.size() <= 64 &&
+        data.salt is string &&
+        data.salt.size() >= 16 &&
+        data.salt.size() <= 64 &&
+        data.alg is string &&
+        data.alg == 'AES-GCM-256' &&
+        data.updatedAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isVerifiedUser() && isOwner(userId) && isValidId(userId);
       allow list: if false;
@@ -291,6 +322,38 @@ service cloud.firestore {
           ]) &&
           isParentOwner(userId);
         allow delete: if false;
+      }
+
+      match /secrets/{docId} {
+        allow get: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(docId) &&
+          docId == 'enedis' &&
+          isParentOwner(userId);
+        allow list: if false;
+        allow create: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(docId) &&
+          docId == 'enedis' &&
+          isValidEnedisSecretConfig(incoming(), userId) &&
+          incoming().updatedAt == request.time &&
+          isParentOwner(userId);
+        allow update: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(docId) &&
+          docId == 'enedis' &&
+          isValidEnedisSecretConfig(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'provider', 'prm', 'encryptedToken', 'iv', 'salt', 'alg', 'updatedAt'
+          ]) &&
+          isParentOwner(userId);
+        allow delete: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(docId) &&
+          docId == 'enedis' &&
+          isParentOwner(userId);
       }
     }
   }

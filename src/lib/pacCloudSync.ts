@@ -27,9 +27,13 @@ import {
   EMPTY_REFERENCE,
   PARAM_DEFAULT,
 } from '../data/initialData.ts';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { db, handleFirestoreError, OperationType } from './firebase.ts';
+import type { EnedisGatewayConfig, EnedisGatewayProvider } from './enedisSync.ts';
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ENEDIS_PRM_RE = /^\d{14}$/;
+const ENEDIS_ALG = 'AES-GCM-256' as const;
 
 function requireDb() {
   if (!db) {
@@ -486,5 +490,183 @@ export async function replaceEntriesInCloud(
     await batchUpsertEntriesToCloud(uid, nextEntries);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function fromBase64Url(input: string): Uint8Array {
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((input.length + 3) % 4);
+  const binary = atob(padded);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+async function deriveEnedisCryptoKey(uid: string, salt: Uint8Array): Promise<CryptoKey> {
+  if (typeof window === 'undefined' || !window.crypto?.subtle) {
+    throw new Error('Chiffrement navigateur (Web Crypto) indisponible dans cet environnement.');
+  }
+  const seedMaterial = new TextEncoder().encode(
+    `${uid}|${firebaseConfig.projectId}|${firebaseConfig.firestoreDatabaseId}|enedis-v1`
+  );
+  const baseKey = await window.crypto.subtle.importKey(
+    'raw',
+    seedMaterial,
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  return window.crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: salt as BufferSource,
+      iterations: 150_000,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+async function encryptEnedisToken(uid: string, rawToken: string) {
+  const cleanToken = rawToken.trim();
+  if (!cleanToken || cleanToken.length > 1400) {
+    throw new Error('Jeton Enedis invalide ou trop volumineux.');
+  }
+  const salt = window.crypto.getRandomValues(new Uint8Array(16));
+  const iv = window.crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveEnedisCryptoKey(uid, salt);
+  const aad = new TextEncoder().encode(`${uid}:enedis`);
+  const plaintext = new TextEncoder().encode(cleanToken);
+  const cipherBuffer = await window.crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: iv as BufferSource, additionalData: aad as BufferSource },
+    key,
+    plaintext as BufferSource
+  );
+  return {
+    encryptedToken: toBase64Url(new Uint8Array(cipherBuffer)),
+    iv: toBase64Url(iv),
+    salt: toBase64Url(salt),
+    alg: ENEDIS_ALG,
+  };
+}
+
+async function decryptEnedisToken(
+  uid: string,
+  payload: { encryptedToken: string; iv: string; salt: string; alg?: string }
+): Promise<string> {
+  if (payload.alg !== ENEDIS_ALG) {
+    throw new Error('Algorithme de chiffrement Enedis non pris en charge.');
+  }
+  const salt = fromBase64Url(payload.salt);
+  const iv = fromBase64Url(payload.iv);
+  const ciphertext = fromBase64Url(payload.encryptedToken);
+  const key = await deriveEnedisCryptoKey(uid, salt);
+  const aad = new TextEncoder().encode(`${uid}:enedis`);
+  const plainBuffer = await window.crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: iv as BufferSource, additionalData: aad as BufferSource },
+    key,
+    ciphertext as BufferSource
+  );
+  return new TextDecoder().decode(plainBuffer);
+}
+
+export async function saveEnedisSecretToCloud(
+  uid: string,
+  cfg: EnedisGatewayConfig
+): Promise<void> {
+  const firestore = requireDb();
+  const cleanPrm = cfg.prm.replace(/\s+/g, '');
+  const cleanToken = cfg.token.trim();
+  if (!ENEDIS_PRM_RE.test(cleanPrm) || !cleanToken) {
+    throw new Error('PRM (14 chiffres) et jeton Enedis requis pour la sauvegarde Cloud.');
+  }
+  const provider: EnedisGatewayProvider =
+    cfg.provider === 'myelectricaldata' ? 'myelectricaldata' : 'conso_api';
+  const encrypted = await encryptEnedisToken(uid, cleanToken);
+  const path = `users/${uid}/secrets/enedis`;
+  try {
+    await setDoc(doc(firestore, 'users', uid, 'secrets', 'enedis'), {
+      ownerId: uid,
+      provider,
+      prm: cleanPrm,
+      encryptedToken: encrypted.encryptedToken,
+      iv: encrypted.iv,
+      salt: encrypted.salt,
+      alg: encrypted.alg,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function loadEnedisSecretFromCloud(
+  uid: string
+): Promise<EnedisGatewayConfig | null> {
+  const firestore = requireDb();
+  const path = `users/${uid}/secrets/enedis`;
+  let snap;
+  try {
+    snap = await getDoc(doc(firestore, 'users', uid, 'secrets', 'enedis'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+  if (!snap || !snap.exists()) return null;
+
+  const d = snap.data() as {
+    provider?: unknown;
+    prm?: unknown;
+    encryptedToken?: unknown;
+    iv?: unknown;
+    salt?: unknown;
+    alg?: unknown;
+  };
+  if (
+    typeof d.prm !== 'string' ||
+    !ENEDIS_PRM_RE.test(d.prm) ||
+    typeof d.encryptedToken !== 'string' ||
+    typeof d.iv !== 'string' ||
+    typeof d.salt !== 'string'
+  ) {
+    return null;
+  }
+  try {
+    const token = await decryptEnedisToken(uid, {
+      encryptedToken: d.encryptedToken,
+      iv: d.iv,
+      salt: d.salt,
+      alg: typeof d.alg === 'string' ? d.alg : undefined,
+    });
+    if (!token) return null;
+    return {
+      provider: d.provider === 'myelectricaldata' ? 'myelectricaldata' : 'conso_api',
+      prm: d.prm,
+      token,
+      lastSyncAt: null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteEnedisSecretFromCloud(uid: string): Promise<void> {
+  const firestore = requireDb();
+  const path = `users/${uid}/secrets/enedis`;
+  try {
+    await deleteDoc(doc(firestore, 'users', uid, 'secrets', 'enedis'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }

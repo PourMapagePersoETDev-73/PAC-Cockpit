@@ -19,6 +19,7 @@ import {
   Thermometer,
   Sparkles,
   Cloud,
+  Zap,
 } from 'lucide-react';
 import type {
   DayEntry,
@@ -73,10 +74,12 @@ interface SuiviEntryViewProps {
   onExportExcel: () => void;
   onDownloadMobile: () => void;
   onGoToImport: () => void;
-  onPrefillFromMelcloud?: (iso: string) => Promise<{ ok: boolean; message: string }>;
+  onPrefillFromMelcloud?: (iso: string) => Promise<{ ok: boolean; message: string; entry?: DayEntry }>;
   onBackfillMissingFromMelcloud?: () => Promise<{ ok: boolean; message: string }>;
   onOpenMelcloudConnect?: () => void;
   melcloudConnected?: boolean;
+  enedisConfigured?: boolean;
+  onPrefillFromEnedis?: (iso: string) => Promise<{ ok: boolean; message: string; entry?: DayEntry }>;
   autoPrefillNotice?: string | null;
   onDismissAutoPrefillNotice?: () => void;
   readOnly?: boolean;
@@ -130,6 +133,8 @@ export function SuiviEntryView({
   onBackfillMissingFromMelcloud,
   onOpenMelcloudConnect,
   melcloudConnected = false,
+  enedisConfigured = false,
+  onPrefillFromEnedis,
   autoPrefillNotice = null,
   onDismissAutoPrefillNotice,
   readOnly = false,
@@ -154,8 +159,12 @@ export function SuiviEntryView({
   const [form, setForm] = useState<FormStrings>(() => entryToForm(savedEntry));
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [prefillFeedback, setPrefillFeedback] = useState<{ ok: boolean; message: string } | null>(
+    null
+  );
   const [savingBoth, setSavingBoth] = useState(false);
   const [prefilling, setPrefilling] = useState(false);
+  const [prefillingEnedis, setPrefillingEnedis] = useState(false);
   const [backfilling, setBackfilling] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'unsaved' | 'local_only' | 'both'>(() =>
@@ -204,6 +213,7 @@ export function SuiviEntryView({
       setForm(savedForm);
       setFormError(null);
       setSavedNotice(null);
+      setPrefillFeedback(null);
       setConfirmDelete(false);
       setAwaitingExcelForReveal(false);
       setSaveStatus(savedEntry ? 'idle' : 'unsaved');
@@ -389,16 +399,62 @@ export function SuiviEntryView({
     if (!onPrefillFromMelcloud) return;
     setPrefilling(true);
     setFormError(null);
+    setPrefillFeedback(null);
     try {
       const res = await onPrefillFromMelcloud(selectedDate);
+      if (res.ok && res.entry) {
+        const synced = entryToForm(res.entry);
+        setForm((prev) => ({
+          ...prev,
+          temp: synced.temp || prev.temp,
+          pac_conso: synced.pac_conso || prev.pac_conso,
+          pac_prod: synced.pac_prod || prev.pac_prod,
+          cop_aff: synced.cop_aff || prev.cop_aff,
+          remarque: synced.remarque || prev.remarque,
+        }));
+      }
+      setPrefillFeedback({ ok: res.ok, message: res.message });
       if (res.ok) {
         setSavedNotice(res.message);
         window.setTimeout(() => setSavedNotice(null), 5000);
+        window.setTimeout(() => {
+          setPrefillFeedback((cur) => (cur?.ok ? null : cur));
+        }, 6500);
       } else {
         setFormError(res.message);
       }
     } finally {
       setPrefilling(false);
+    }
+  };
+
+  const handlePrefillEnedisClick = async () => {
+    if (!onPrefillFromEnedis) return;
+    setPrefillingEnedis(true);
+    setFormError(null);
+    setPrefillFeedback(null);
+    try {
+      const res = await onPrefillFromEnedis(selectedDate);
+      if (res.ok && res.entry) {
+        const synced = entryToForm(res.entry);
+        setForm((prev) => ({
+          ...prev,
+          edf_kwh: synced.edf_kwh || prev.edf_kwh,
+          edf_eur: synced.edf_eur || prev.edf_eur,
+        }));
+      }
+      setPrefillFeedback({ ok: res.ok, message: res.message });
+      if (res.ok) {
+        setSavedNotice(res.message);
+        window.setTimeout(() => setSavedNotice(null), 5000);
+        window.setTimeout(() => {
+          setPrefillFeedback((cur) => (cur?.ok ? null : cur));
+        }, 6500);
+      } else {
+        setFormError(res.message);
+      }
+    } finally {
+      setPrefillingEnedis(false);
     }
   };
 
@@ -501,10 +557,28 @@ export function SuiviEntryView({
 
   const yestIso = yesterdayIso();
   const missingDaysGap = diffDaysIso(latestEnteredIso, yestIso);
+  const yestEntry = entries[yestIso];
+  const yestHasPacPrefill = Boolean(
+    yestEntry &&
+      (yestEntry.pac_conso !== null ||
+        yestEntry.pac_prod !== null ||
+        yestEntry.temp !== null) &&
+      yestEntry.edf_kwh === null &&
+      yestEntry.edf_eur === null
+  );
+  const showFullCatchupBanner =
+    !readOnly &&
+    missingDaysGap > 0 &&
+    (!cloudActive || missingDaysGap >= 2);
+  const showSimpleYesterdayHint =
+    !readOnly &&
+    cloudActive &&
+    missingDaysGap === 1 &&
+    selectedDate !== yestIso;
 
   return (
     <div className="space-y-4">
-      {!readOnly && missingDaysGap > 0 && (
+      {showFullCatchupBanner && (
         <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-950">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-start gap-2.5 min-w-0">
@@ -517,7 +591,7 @@ export function SuiviEntryView({
                 <p className="text-amber-900/90 leading-relaxed">
                   {cloudActive ? (
                     <>
-                      Compte Google connecté ({cloudUserEmail}) · complétez les jours récents depuis MELCloud Home ou importez votre fichier{' '}
+                      Compte Google connecté ({cloudUserEmail}) · complétez les jours manquants depuis MELCloud Home ou importez votre fichier{' '}
                       <strong>Suivi_PAC.xlsx</strong>.
                     </>
                   ) : (
@@ -586,6 +660,33 @@ export function SuiviEntryView({
         </div>
       )}
 
+      {showSimpleYesterdayHint && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-2.5 text-xs text-sky-950">
+          <div className="flex items-center gap-2 min-w-0">
+            <Sparkles className="h-4 w-4 text-sky-700 shrink-0" />
+            <span>
+              {yestHasPacPrefill ? (
+                <>
+                  Suivi à jour jusqu’au {fmtDateFr(latestEnteredIso)}.{' '}
+                  <strong>Hier ({fmtDateFr(yestIso)})</strong> est déjà pré-rempli depuis MELCloud — il ne reste qu’à saisir EDF.
+                </>
+              ) : (
+                <>
+                  Suivi à jour jusqu’au {fmtDateFr(latestEnteredIso)} : vous pouvez passer à la saisie d’hier ({fmtDateFr(yestIso)}).
+                </>
+              )}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onChangeDate(yestIso)}
+            className="rounded-lg bg-sky-700 px-3 py-1.5 font-semibold text-white hover:bg-sky-800 transition-colors whitespace-nowrap shrink-0"
+          >
+            {yestHasPacPrefill ? `Compléter le ${fmtDateFr(yestIso)}` : `Aller au ${fmtDateFr(yestIso)}`}
+          </button>
+        </div>
+      )}
+
       {autoPrefillNotice && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/90 px-4 py-3 text-xs text-sky-950">
           <div className="flex items-center gap-2">
@@ -625,10 +726,16 @@ export function SuiviEntryView({
                   Saisie du jour
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
+                  <span className="font-mono-num font-semibold text-sky-600">
+                    {fmtDateFr(selectedDate)}
+                  </span>
+                  {' · '}
                   {isDirty
                     ? 'Modifications non sauvegardées'
                     : savedEntry
-                    ? 'Journée déjà enregistrée'
+                    ? savedEntry.edf_kwh === null && savedEntry.edf_eur === null
+                      ? 'Pré-rempli PAC · EDF à compléter'
+                      : 'Journée complète enregistrée'
                     : 'Nouvelle journée'}
                 </p>
               </div>
@@ -687,51 +794,154 @@ export function SuiviEntryView({
               </button>
             </div>
 
-            {onPrefillFromMelcloud && (
-              <div className="mt-3">
-                <button
-                  type="button"
-                  disabled={prefilling}
-                  onClick={() => void handlePrefillClick()}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-sky-200 bg-sky-50/80 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 disabled:opacity-60 transition-colors"
-                >
-                  {prefilling ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="h-3.5 w-3.5 text-sky-700" />
+            {(onPrefillFromMelcloud || onPrefillFromEnedis) && (
+              <div className="mt-3 space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {onPrefillFromMelcloud && (
+                    <button
+                      type="button"
+                      disabled={prefilling}
+                      onClick={() => void handlePrefillClick()}
+                      className={`${
+                        onPrefillFromEnedis ? '' : 'sm:col-span-2'
+                      } w-full inline-flex items-center justify-center gap-2 rounded-lg border border-sky-200 bg-sky-50/80 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 disabled:opacity-60 transition-colors`}
+                    >
+                      {prefilling ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5 text-sky-700" />
+                      )}
+                      {melcloudConnected
+                        ? `MELCloud (${fmtShortDateFr(selectedDate)})`
+                        : `Cockpit (${fmtShortDateFr(selectedDate)})`}
+                    </button>
                   )}
-                  {melcloudConnected
-                    ? `Pré-remplir le ${fmtDateFr(selectedDate)} depuis MELCloud`
-                    : `Pré-remplir le ${fmtDateFr(selectedDate)} (données Cockpit)`}
-                </button>
+                  {enedisConfigured && onPrefillFromEnedis ? (
+                    <button
+                      type="button"
+                      disabled={prefillingEnedis}
+                      onClick={() => void handlePrefillEnedisClick()}
+                      className={`${
+                        onPrefillFromMelcloud ? '' : 'sm:col-span-2'
+                      } w-full inline-flex items-center justify-center gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60 transition-colors`}
+                    >
+                      {prefillingEnedis ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Zap className="h-3.5 w-3.5 text-amber-600" />
+                      )}
+                      Enedis kWh + € ({fmtShortDateFr(selectedDate)})
+                    </button>
+                  ) : onPrefillFromEnedis ? (
+                    <button
+                      type="button"
+                      onClick={onGoToImport}
+                      className={`${
+                        onPrefillFromMelcloud ? '' : 'sm:col-span-2'
+                      } w-full inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors`}
+                      title="Configurer votre PRM et jeton Enedis dans Excel & Réglages"
+                    >
+                      <Zap className="h-3.5 w-3.5 text-amber-600" />
+                      Configurer Enedis
+                    </button>
+                  ) : null}
+                </div>
+
+                {prefillFeedback && (
+                  <div
+                    className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs leading-snug ${
+                      prefillFeedback.ok
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-amber-300 bg-amber-50 text-amber-950'
+                    }`}
+                  >
+                    {prefillFeedback.ok ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    )}
+                    <span className="flex-1">{prefillFeedback.message}</span>
+                  </div>
+                )}
               </div>
             )}
 
-            <div className="mt-3 grid grid-cols-7 gap-1">
-              {weekStrip.map((iso) => {
-                const isSelected = iso === selectedDate;
-                const hasData = Boolean(entries[iso]);
-                return (
-                  <button
-                    key={iso}
-                    type="button"
-                    onClick={() => onChangeDate(iso)}
-                    className={`flex flex-col items-center justify-center rounded-md py-1.5 text-[11px] font-mono-num transition-colors ${
-                      isSelected
-                        ? 'bg-slate-900 text-white font-semibold'
-                        : hasData
-                        ? 'bg-slate-100 text-slate-800 hover:bg-slate-200/80'
-                        : 'text-slate-400 hover:bg-slate-50 hover:text-slate-700'
-                    }`}
-                  >
-                    <span>{fmtShortDateFr(iso)}</span>
-                    <span className={`mt-0.5 text-[9px] leading-none ${isSelected ? 'text-teal-300' : hasData ? 'text-emerald-700' : 'text-transparent'}`}>
-                      ●
+            {(() => {
+              const curTodayIso = todayIso();
+              return (
+                <div className="mt-3 space-y-2">
+                  <div className="grid grid-cols-7 gap-1.5">
+                    {weekStrip.map((iso) => {
+                      const isSelected = iso === selectedDate;
+                      const entryItem = entries[iso];
+                      const isComplete = Boolean(
+                        entryItem && (entryItem.edf_kwh !== null || entryItem.edf_eur !== null)
+                      );
+                      const isFutureOrToday = iso >= curTodayIso;
+                      const dotState: 'filled' | 'future' | 'missed' = isComplete
+                        ? 'filled'
+                        : isFutureOrToday
+                        ? 'future'
+                        : 'missed';
+
+                      return (
+                        <button
+                          key={iso}
+                          type="button"
+                          aria-current={isSelected ? 'date' : undefined}
+                          onClick={() => onChangeDate(iso)}
+                          title={
+                            dotState === 'filled'
+                              ? 'Journée remplie'
+                              : dotState === 'future'
+                              ? 'À venir'
+                              : 'Jour passé non rempli / oublié'
+                          }
+                          className={`flex flex-col items-center justify-center rounded-lg py-1.5 text-[11px] font-mono-num transition-all border ${
+                            isSelected
+                              ? 'week-strip-selected'
+                              : isComplete
+                              ? 'border-slate-200/80 bg-slate-100 text-slate-800 hover:bg-slate-200/80'
+                              : dotState === 'missed'
+                              ? 'border-red-200/70 bg-red-50/60 text-slate-700 hover:bg-red-100/70'
+                              : 'border-transparent text-slate-400 hover:bg-slate-50 hover:text-slate-700'
+                          }`}
+                        >
+                          <span>{fmtShortDateFr(iso)}</span>
+                          <span
+                            className={`mt-0.5 text-[9px] leading-none ${
+                              isSelected
+                                ? 'text-white drop-shadow-sm'
+                                : dotState === 'filled'
+                                ? 'text-emerald-500'
+                                : dotState === 'future'
+                                ? 'text-orange-500'
+                                : 'text-red-500'
+                            }`}
+                          >
+                            {isSelected ? '◆' : '●'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-3 text-[10px] text-slate-500">
+                    <span className="inline-flex items-center gap-1 font-semibold text-sky-600">
+                      <span>◆</span> Sélectionné ({fmtShortDateFr(selectedDate)})
                     </span>
-                  </button>
-                );
-              })}
-            </div>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="text-emerald-500">●</span> Rempli
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="text-red-500">●</span> Passé oublié
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="text-orange-500">●</span> À venir
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3.5">
               {FIELDS.map((key) => {

@@ -166,4 +166,5 @@ export interface DerivedTtcTariffInfo {
   maxKwhPriceTtc: number | null;
   sampleCount: number;
   latestDate: string | null;
+  autoCalibratedBoth?: boolean;
 }

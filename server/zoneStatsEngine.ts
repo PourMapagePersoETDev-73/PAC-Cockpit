@@ -653,6 +653,7 @@ export function buildMelcloudZoneStats(params: {
   fallbackCop: number;
   dayYmd?: string;
   dayLabel?: string;
+  officialOutdoorAvg?: number | null;
 }): ZoneStatsSnapshot | null {
   const { hourlyHistory, tariff, dayYmd, dayLabel } = params;
   const points = dayYmd
@@ -682,8 +683,12 @@ export function buildMelcloudZoneStats(params: {
   const outTemps = hourlyHistory
     .map((h) => h.avgOutdoorTemp)
     .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-  const outdoorAvg =
+  const computedHourlyAvg =
     outTemps.length > 0 ? round1(outTemps.reduce((a, b) => a + b, 0) / outTemps.length) : null;
+  const outdoorAvg =
+    typeof params.officialOutdoorAvg === 'number' && Number.isFinite(params.officialOutdoorAvg)
+      ? round1(params.officialOutdoorAvg)
+      : computedHourlyAvg;
   const outdoorMin = outTemps.length > 0 ? round1(Math.min(...outTemps)) : null;
   const outdoorMax = outTemps.length > 0 ? round1(Math.max(...outTemps)) : null;
 

@@ -166,7 +166,7 @@ export function deriveRealTtcTariff(
   fallbackKwhPrice = 0.1846
 ): DerivedTtcTariffInfo {
   const safeAbo = Number.isFinite(aboDailyTtc) && aboDailyTtc >= 0 ? aboDailyTtc : 0.96;
-  const rows: Array<{ date: string; rate: number }> = [];
+  const pairs: Array<{ date: string; kwh: number; eur: number }> = [];
 
   for (const date of Object.keys(entries).sort()) {
     const e = entries[date];
@@ -177,16 +177,13 @@ export function deriveRealTtcTariff(
       Number.isFinite(e.edf_kwh) &&
       Number.isFinite(e.edf_eur) &&
       e.edf_kwh >= 2 &&
-      e.edf_eur > safeAbo + 0.1
+      e.edf_eur > 0.2
     ) {
-      const rate = (e.edf_eur - safeAbo) / e.edf_kwh;
-      if (rate > 0.05 && rate < 1.2) {
-        rows.push({ date, rate });
-      }
+      pairs.push({ date, kwh: e.edf_kwh, eur: e.edf_eur });
     }
   }
 
-  if (rows.length === 0) {
+  if (pairs.length === 0) {
     return {
       aboDailyTtc: safeAbo,
       kwhPriceTtc: fallbackKwhPrice,
@@ -195,23 +192,76 @@ export function deriveRealTtcTariff(
       maxKwhPriceTtc: null,
       sampleCount: 0,
       latestDate: null,
+      autoCalibratedBoth: false,
     };
   }
 
-  const recent = rows.slice(-20);
-  const sortedRates = recent.map((r) => r.rate).sort((a, b) => a - b);
-  const median = sortedRates[Math.floor(sortedRates.length / 2)];
+  const recentPairs = pairs.slice(-20);
   const round4 = (n: number) => Math.round(n * 10000) / 10000;
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+
+  let calibratedAbo = safeAbo;
+  let regressedSlope: number | null = null;
+  let autoCalibratedBoth = false;
+
+  // Prefer the most recent 14 days for 2-parameter fit (captures current contract & month abo)
+  const fitSlice = pairs.slice(-14);
+  if (fitSlice.length >= 5) {
+    const kwhs = fitSlice.map((p) => p.kwh);
+    const spread = Math.max(...kwhs) - Math.min(...kwhs);
+    if (spread >= 6) {
+      const n = fitSlice.length;
+      const mx = fitSlice.reduce((s, p) => s + p.kwh, 0) / n;
+      const my = fitSlice.reduce((s, p) => s + p.eur, 0) / n;
+      const num = fitSlice.reduce((s, p) => s + (p.kwh - mx) * (p.eur - my), 0);
+      const den = fitSlice.reduce((s, p) => s + (p.kwh - mx) ** 2, 0);
+      if (den > 0) {
+        const slope = num / den;
+        const intercept = my - slope * mx;
+        const meanAbsErr =
+          fitSlice.reduce((s, p) => s + Math.abs(p.kwh * slope + intercept - p.eur), 0) / n;
+        if (slope >= 0.08 && slope <= 0.8 && intercept >= 0.1 && intercept <= 4.0 && meanAbsErr <= 0.12) {
+          calibratedAbo = round2(intercept);
+          regressedSlope = round4(slope);
+          autoCalibratedBoth = true;
+        }
+      }
+    }
+  }
+
+  const rows = recentPairs
+    .map((p) => ({
+      date: p.date,
+      rate: (p.eur - calibratedAbo) / p.kwh,
+    }))
+    .filter((r) => r.rate > 0.05 && r.rate < 1.2);
+
+  if (rows.length === 0) {
+    return {
+      aboDailyTtc: calibratedAbo,
+      kwhPriceTtc: regressedSlope ?? fallbackKwhPrice,
+      latestKwhPriceTtc: null,
+      minKwhPriceTtc: null,
+      maxKwhPriceTtc: null,
+      sampleCount: 0,
+      latestDate: null,
+      autoCalibratedBoth,
+    };
+  }
+
+  const sortedRates = rows.map((r) => r.rate).sort((a, b) => a - b);
+  const median = sortedRates[Math.floor(sortedRates.length / 2)];
   const latest = rows[rows.length - 1];
 
   return {
-    aboDailyTtc: safeAbo,
-    kwhPriceTtc: round4(median),
+    aboDailyTtc: calibratedAbo,
+    kwhPriceTtc: regressedSlope ?? round4(median),
     latestKwhPriceTtc: round4(latest.rate),
     minKwhPriceTtc: round4(sortedRates[0]),
     maxKwhPriceTtc: round4(sortedRates[sortedRates.length - 1]),
-    sampleCount: recent.length,
+    sampleCount: rows.length,
     latestDate: latest.date,
+    autoCalibratedBoth,
   };
 }
 

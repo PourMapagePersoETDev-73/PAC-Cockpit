@@ -66,6 +66,7 @@ export interface MelcloudSessionAuth {
     monthlyHistory?: EnergyHistoryPoint[];
     liveOutdoorTemp?: number;
     weeklyScop?: number;
+    officialOutdoorAvgByDay?: Record<string, number>;
     extraReportMaps?: ExtraReportMaps;
   };
   internalPointHistory?: InternalTimelinePoint[];
@@ -73,8 +74,15 @@ export interface MelcloudSessionAuth {
   backfilledSlices?: Record<string, boolean>;
   dayArchiveCache?: Record<
     string,
-    { hourlyHistory: EnergyHistoryPoint[]; points: InternalTimelinePoint[] }
+    {
+      hourlyHistory: EnergyHistoryPoint[];
+      points: InternalTimelinePoint[];
+      officialOutdoorAvg?: number | null;
+    }
   >;
+  /** Strictly held in server RAM to auto-refresh short-lived MELCloud Home BFF cookies */
+  reauthCredentials?: { username: string; password: string };
+  lastReauthAttemptMs?: number;
 }
 
 export interface MelcloudUnitMeta {
@@ -819,21 +827,42 @@ function extractDatasetMap(
   const data = ds?.data ?? ds?.Data;
   if (!ds || !Array.isArray(data)) return { map };
 
+  const tempAccum = new Map<string, { sum: number; count: number }>();
   let latest: { x: string; y: number } | undefined;
+  let latestMs = -Infinity;
+
   for (const pt of data) {
     const px = pt?.x ?? pt?.X;
     const py = pt?.y ?? pt?.Y;
     if (typeof px !== 'string' || typeof py !== 'number' || !Number.isFinite(py)) {
       continue;
     }
-    const key = px.slice(0, keySliceLen);
+    const parsed = parseReportTimestamp(px);
+    const parisKey = parsed
+      ? keySliceLen <= 10
+        ? parsed.tsKey.slice(0, keySliceLen)
+        : parsed.hourKey.slice(0, keySliceLen)
+      : px.slice(0, keySliceLen);
+
     if (datasetId === 'outside_temperature') {
-      map.set(key, round1(py));
+      const acc = tempAccum.get(parisKey) ?? { sum: 0, count: 0 };
+      acc.sum += py;
+      acc.count += 1;
+      tempAccum.set(parisKey, acc);
     } else {
-      map.set(key, round2(py));
+      map.set(parisKey, round2(py));
     }
-    if (!latest || px >= latest.x) {
+
+    const ptMs = parsed?.ms ?? Date.parse(px);
+    if (Number.isFinite(ptMs) ? ptMs >= latestMs : !latest || px >= latest.x) {
+      if (Number.isFinite(ptMs)) latestMs = ptMs;
       latest = { x: px, y: py };
+    }
+  }
+
+  if (datasetId === 'outside_temperature') {
+    for (const [k, acc] of tempAccum.entries()) {
+      map.set(k, round2(acc.sum / acc.count));
     }
   }
   return { map, latest };
@@ -1826,6 +1855,7 @@ async function fetchHomeCombinedTelemetry(
   monthlyHistory?: EnergyHistoryPoint[];
   liveOutdoorTemp?: number;
   weeklyScop?: number;
+  officialOutdoorAvgByDay?: Record<string, number>;
   extraReportMaps?: ExtraReportMaps;
 }> {
   const now = new Date();
@@ -1839,23 +1869,23 @@ async function fetchHomeCombinedTelemetry(
   const yearStartDt = new Date(Date.UTC(parisNow.year, parisNow.month - 12, 1));
   const yearStartYmd = `${yearStartDt.getUTCFullYear()}-${pad(yearStartDt.getUTCMonth() + 1)}-01`;
 
+  const isMobileBff = new URL(contextUrl).hostname.toLowerCase().startsWith('mobile.bff.');
+  const yestFrom = isMobileBff
+    ? parisYmdHourMinToUtcIso(yesterdayYmd, 0, 0)
+    : `${yesterdayYmd}T00:00:00.0000000`;
+  const yestTo = isMobileBff
+    ? parisYmdHourMinToUtcIso(todayYmd, 0, 0)
+    : `${todayYmd}T00:00:00.0000000`;
+  const todayFrom = isMobileBff
+    ? parisYmdHourMinToUtcIso(todayYmd, 0, 0)
+    : `${todayYmd}T00:00:00.0000000`;
+  const todayTo = isMobileBff
+    ? parisYmdHourMinToUtcIso(tomorrowYmd, 0, 0)
+    : `${tomorrowYmd}T00:00:00.0000000`;
+
   const [yesterdayBlock, todayBlock, weeklyBlock, monthlyBlock, extraReportMaps] = await Promise.all([
-    fetchCombinedReport(
-      contextUrl,
-      unitId,
-      headers,
-      'Daily',
-      `${yesterdayYmd}T00:00:00.0000000`,
-      `${todayYmd}T00:00:00.0000000`
-    ),
-    fetchCombinedReport(
-      contextUrl,
-      unitId,
-      headers,
-      'Daily',
-      `${todayYmd}T00:00:00.0000000`,
-      `${tomorrowYmd}T00:00:00.0000000`
-    ),
+    fetchCombinedReport(contextUrl, unitId, headers, 'Daily', yestFrom, yestTo),
+    fetchCombinedReport(contextUrl, unitId, headers, 'Daily', todayFrom, todayTo),
     fetchCombinedReport(
       contextUrl,
       unitId,
@@ -1879,6 +1909,25 @@ async function fetchHomeCombinedTelemetry(
   const todayOut = extractDatasetMap(todayBlock, 'outside_temperature', 13);
   const yesterdayOut = extractDatasetMap(yesterdayBlock, 'outside_temperature', 13);
   const weeklyOut = extractDatasetMap(weeklyBlock, 'outside_temperature', 10);
+
+  const officialOutdoorAvgByDay: Record<string, number> = {};
+  for (const [dayKey, tempVal] of weeklyOut.map.entries()) {
+    if (typeof tempVal === 'number' && Number.isFinite(tempVal)) {
+      officialOutdoorAvgByDay[dayKey] = round1(tempVal);
+    }
+  }
+  if (
+    typeof yesterdayBlock?.averageOutdoorTemperature === 'number' &&
+    Number.isFinite(yesterdayBlock.averageOutdoorTemperature)
+  ) {
+    officialOutdoorAvgByDay[yesterdayYmd] = round1(yesterdayBlock.averageOutdoorTemperature);
+  }
+  if (
+    typeof todayBlock?.averageOutdoorTemperature === 'number' &&
+    Number.isFinite(todayBlock.averageOutdoorTemperature)
+  ) {
+    officialOutdoorAvgByDay[todayYmd] = round1(todayBlock.averageOutdoorTemperature);
+  }
 
   const liveOutdoorTemp =
     todayOut.latest?.y !== undefined
@@ -1998,6 +2047,7 @@ async function fetchHomeCombinedTelemetry(
     monthlyHistory,
     liveOutdoorTemp,
     weeklyScop: typeof weeklyBlock?.scop === 'number' ? round2(weeklyBlock.scop) : undefined,
+    officialOutdoorAvgByDay,
     extraReportMaps,
   };
 }
@@ -2011,6 +2061,7 @@ function enrichHomeSnapshotWithEnergy(
     monthlyHistory?: EnergyHistoryPoint[];
     liveOutdoorTemp?: number;
     weeklyScop?: number;
+    officialOutdoorAvgByDay?: Record<string, number>;
     extraReportMaps?: ExtraReportMaps;
   },
   unit?: Record<string, unknown>
@@ -2408,11 +2459,13 @@ function updateSessionZoneStats(
     fallbackCop: snapshot.telemetry?.seasonalCop ?? 3.3,
   };
 
+  const officialByDay = auth.lastEnergyData?.officialOutdoorAvgByDay;
   const todayStats = buildMelcloudZoneStats({
     ...commonParams,
     hourlyHistory: todayHourly,
     dayYmd: todayYmd,
     dayLabel: 'Aujourd’hui',
+    officialOutdoorAvg: officialByDay?.[todayYmd] ?? null,
   });
   if (todayStats) {
     snapshot.zoneStats = todayStats;
@@ -2423,6 +2476,7 @@ function updateSessionZoneStats(
     hourlyHistory: yesterdayHourly,
     dayYmd: yesterdayYmd,
     dayLabel: 'Hier',
+    officialOutdoorAvg: officialByDay?.[yesterdayYmd] ?? null,
   });
   if (yesterdayStats) {
     snapshot.yesterdayZoneStats = yesterdayStats;
@@ -2454,11 +2508,13 @@ export function recomputeAuthZoneStats(
     fallbackCop: state.telemetry.seasonalCop || 3.3,
   };
 
+  const officialByDay = auth.lastEnergyData?.officialOutdoorAvgByDay;
   const todayStats = buildMelcloudZoneStats({
     ...commonParams,
     hourlyHistory: state.hourlyHistory,
     dayYmd: todayYmd,
     dayLabel: 'Aujourd’hui',
+    officialOutdoorAvg: officialByDay?.[todayYmd] ?? null,
   });
   if (todayStats) {
     state.zoneStats = todayStats;
@@ -2469,6 +2525,7 @@ export function recomputeAuthZoneStats(
     hourlyHistory: state.yesterdayHourlyHistory ?? [],
     dayYmd: yesterdayYmd,
     dayLabel: 'Hier',
+    officialOutdoorAvg: officialByDay?.[yesterdayYmd] ?? null,
   });
   if (yesterdayStats) {
     state.yesterdayZoneStats = yesterdayStats;
@@ -2645,6 +2702,8 @@ export async function fetchMelcloudDayArchive(
       fallbackCop: state.telemetry.seasonalCop || 3.3,
       dayYmd: ymd,
       dayLabel,
+      officialOutdoorAvg:
+        cached.officialOutdoorAvg ?? auth.lastEnergyData?.officialOutdoorAvgByDay?.[ymd] ?? null,
     });
     return {
       dayYmd: ymd,
@@ -2665,7 +2724,11 @@ export async function fetchMelcloudDayArchive(
     const hasQ4 = yestPoints.some((p) => p.hourNum >= 18 && p.flow !== undefined);
     const yestHourly = state.yesterdayHourlyHistory ?? [];
     if (hasQ1 && hasQ2 && hasQ3 && hasQ4 && yestHourly.length > 0 && state.yesterdayZoneStats) {
-      cache[ymd] = { hourlyHistory: yestHourly, points: yestPoints };
+      cache[ymd] = {
+        hourlyHistory: yestHourly,
+        points: yestPoints,
+        officialOutdoorAvg: auth.lastEnergyData?.officialOutdoorAvgByDay?.[ymd] ?? null,
+      };
       return {
         dayYmd: ymd,
         label: dayLabel,
@@ -2678,6 +2741,13 @@ export async function fetchMelcloudDayArchive(
   const headers = buildHomeHeaders(auth);
   const contextUrl = auth.homeBaseUrl ?? MELCLOUD_HOME_CANDIDATE_URLS[0];
   const nextYmd = shiftYmd(ymd, 1);
+  const isMobileBff = new URL(contextUrl).hostname.toLowerCase().startsWith('mobile.bff.');
+  const dayFrom = isMobileBff
+    ? parisYmdHourMinToUtcIso(ymd, 0, 0)
+    : `${ymd}T00:00:00.0000000`;
+  const dayTo = isMobileBff
+    ? parisYmdHourMinToUtcIso(nextYmd, 0, 0)
+    : `${nextYmd}T00:00:00.0000000`;
 
   const [dayBlock, comfortSeries] = await Promise.all([
     fetchCombinedReport(
@@ -2685,8 +2755,8 @@ export async function fetchMelcloudDayArchive(
       auth.deviceId,
       headers,
       'Daily',
-      `${ymd}T00:00:00.0000000`,
-      `${nextYmd}T00:00:00.0000000`
+      dayFrom,
+      dayTo
     ),
     fetchHomeComfortSliceSeries(
       contextUrl,
@@ -2708,6 +2778,11 @@ export async function fetchMelcloudDayArchive(
 
   const dayOut = extractDatasetMap(dayBlock, 'outside_temperature', 13);
   const rawSlots = buildDaySlotsFromBlock(dayBlock, ymd, dayOut.map, state.tariff) ?? [];
+  const officialOutdoorAvg =
+    typeof dayBlock?.averageOutdoorTemperature === 'number' &&
+    Number.isFinite(dayBlock.averageOutdoorTemperature)
+      ? round1(dayBlock.averageOutdoorTemperature)
+      : auth.lastEnergyData?.officialOutdoorAvgByDay?.[ymd] ?? null;
 
   let dayPoints: InternalTimelinePoint[] = [];
   for (const s of [slice00, slice06, slice12, slice18, comfortSeries]) {
@@ -2722,7 +2797,7 @@ export async function fetchMelcloudDayArchive(
     if (keys.length >= 31) {
       delete cache[keys[0]];
     }
-    cache[ymd] = { hourlyHistory: rawSlots, points: dayPoints };
+    cache[ymd] = { hourlyHistory: rawSlots, points: dayPoints, officialOutdoorAvg };
   }
 
   const stats = buildMelcloudZoneStats({
@@ -2743,6 +2818,7 @@ export async function fetchMelcloudDayArchive(
     fallbackCop: state.telemetry.seasonalCop || 3.3,
     dayYmd: ymd,
     dayLabel,
+    officialOutdoorAvg,
   });
 
   return {
@@ -2867,6 +2943,14 @@ export async function connectMelcloudAccount(
       lastInternalSyncMs: Date.now(),
       lastKnownOutdoorTemp: energy.liveOutdoorTemp,
       lastEnergyData: energy,
+      ...(hasEmailPassword && !hasManualToken
+        ? {
+            reauthCredentials: {
+              username: creds.username!.trim(),
+              password: creds.password!,
+            },
+          }
+        : {}),
     };
     await backfillCalendarDayInternalPoints(auth, workingContextUrl, headers);
     updateSessionZoneStats(auth, snapshot, tariff);
@@ -3489,9 +3573,29 @@ export async function refreshMelcloudState(
   tariff?: TariffConfig
 ): Promise<{ snapshot: Partial<EcodanState>; unitMeta?: MelcloudUnitMeta }> {
   if (auth.platform === 'melcloud_home') {
-    const headers = buildHomeHeaders(auth);
-    const contextUrl = auth.homeBaseUrl ?? MELCLOUD_HOME_CANDIDATE_URLS[0];
-    const result = await fetchHomeJson<Record<string, unknown>>(contextUrl, headers, 10_000);
+    let headers = buildHomeHeaders(auth);
+    let contextUrl = auth.homeBaseUrl ?? MELCLOUD_HOME_CANDIDATE_URLS[0];
+    let result = await fetchHomeJson<Record<string, unknown>>(contextUrl, headers, 10_000);
+    if (
+      (result.redirectedToLogin || result.status === 401 || result.status === 403) &&
+      auth.reauthCredentials &&
+      (!auth.lastReauthAttemptMs || Date.now() - auth.lastReauthAttemptMs >= 60_000)
+    ) {
+      auth.lastReauthAttemptMs = Date.now();
+      try {
+        const relogin = await loginMelcloudHomeWithCredentials(
+          auth.reauthCredentials.username,
+          auth.reauthCredentials.password
+        );
+        auth.homeCookieHeader = relogin.homeCookieHeader;
+        auth.homeBaseUrl = relogin.workingContextUrl;
+        contextUrl = relogin.workingContextUrl;
+        headers = buildHomeHeaders(auth);
+        result = await fetchHomeJson<Record<string, unknown>>(contextUrl, headers, 10_000);
+      } catch {
+        // Fall through to standard expiration error
+      }
+    }
     if (result.redirectedToLogin || result.status === 401 || result.status === 403) {
       throw new Error(
         'Session MELCloud Home expirée. Reconnectez-vous dans l’onglet Connexion MELCloud.'

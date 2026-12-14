@@ -164,6 +164,55 @@
         }
       },
       "required": ["ownerId", "monthly", "annual", "updatedAt"]
+    },
+    "EnedisSecretConfig": {
+      "title": "EnedisSecretConfig",
+      "description": "Configuration Enedis Linky chiffrée (AES-256-GCM) isolée par utilisateur.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["conso_api", "myelectricaldata"],
+          "maxLength": 32
+        },
+        "prm": {
+          "type": "string",
+          "minLength": 14,
+          "maxLength": 14,
+          "pattern": "^\\d{14}$"
+        },
+        "encryptedToken": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 2048
+        },
+        "iv": {
+          "type": "string",
+          "minLength": 12,
+          "maxLength": 64
+        },
+        "salt": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 64
+        },
+        "alg": {
+          "type": "string",
+          "enum": ["AES-GCM-256"],
+          "maxLength": 24
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "provider", "prm", "encryptedToken", "iv", "salt", "alg", "updatedAt"]
     }
   },
   "firestore": {
@@ -182,6 +231,10 @@
     "/users/{userId}/goals/{docId}": {
       "schema": { "$ref": "#/entities/GoalsConfig" },
       "description": "Objectifs budgétaires et consommation (document 'current')."
+    },
+    "/users/{userId}/secrets/{docId}": {
+      "schema": { "$ref": "#/entities/EnedisSecretConfig" },
+      "description": "Secrets utilisateur chiffrés côté client (document 'enedis' uniquement)."
     }
   }
 }

@@ -61,6 +61,7 @@ import {
   getLatestEnteredDate,
   hasN1References,
   mergeEntries,
+  todayIso,
   yesterdayIso,
 } from './lib/pacEngine.ts';
 import { downloadBlob, exportExcelWorkbook } from './lib/excelSync.ts';
@@ -70,14 +71,26 @@ import {
   writeEntriesToLinkedExcel,
 } from './lib/excelInPlaceWriter.ts';
 import { generateMobileHtml } from './lib/mobilePublisher.ts';
+import {
+  computeEdfTtcFromKwh,
+  fetchEnedisDaily,
+  isEnedisConfigured,
+  loadEnedisConfig,
+  saveEnedisConfig,
+  type EnedisDailyPoint,
+  type EnedisGatewayConfig,
+} from './lib/enedisSync.ts';
 import { auth, db, formatFirebaseAuthError, googleProvider } from './lib/firebase.ts';
 import {
   batchUpsertEntriesToCloud,
   bootstrapCloudWorkspaceIfEmpty,
   deleteDayEntryFromCloud,
+  deleteEnedisSecretFromCloud,
   ensureUserWorkspace,
+  loadEnedisSecretFromCloud,
   replaceEntriesInCloud,
   saveDayEntryToCloud,
+  saveEnedisSecretToCloud,
   saveGoalsToCloud,
   saveReferenceToCloud,
   subscribeEntries,
@@ -476,7 +489,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
-  const [appVersion, setAppVersion] = useState('V1.0');
+  const [appVersion, setAppVersion] = useState('V1.1');
   const [theme, setTheme] = useState<ThemeId>(() => {
     try {
       const saved = window.localStorage.getItem(THEME_STORAGE_KEY) as ThemeId | null;
@@ -487,7 +500,11 @@ export default function App() {
   });
   const [sessionToken, setSessionToken] = useState<string | null>(() => {
     try {
-      return sharedViewKey ? null : window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+      if (sharedViewKey) return null;
+      return (
+        window.localStorage.getItem(SESSION_STORAGE_KEY) ??
+        window.sessionStorage.getItem(SESSION_STORAGE_KEY)
+      );
     } catch {
       return null;
     }
@@ -503,6 +520,10 @@ export default function App() {
 
   // Live share key côté propriétaire (pour les QR codes)
   const [ownerShareKey, setOwnerShareKey] = useState<string | null>(null);
+  const [enedisConfig, setEnedisConfig] = useState<EnedisGatewayConfig>(() => loadEnedisConfig());
+  const enedisConfigRef = useRef(enedisConfig);
+  enedisConfigRef.current = enedisConfig;
+  const [cloudEnedisBackedUp, setCloudEnedisBackedUp] = useState(false);
 
   // Suivi PAC V1.5 — état local-first + synchronisation Cloud optionnelle
   const [entries, setEntries] = useState<EntriesMap>(() =>
@@ -611,6 +632,7 @@ export default function App() {
         const data = (await res.json()) as EcodanState;
         if (!sharedViewKey && sessionToken && data.connection.source === 'simulation') {
           try {
+            window.localStorage.removeItem(SESSION_STORAGE_KEY);
             window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
           } catch {
             // ignore
@@ -686,8 +708,10 @@ export default function App() {
       if (nextUser && !nextUser.emailVerified) {
         setCloudError('Votre adresse e-mail Google doit être vérifiée pour synchroniser Firestore.');
         setCloudSyncing(false);
+        setCloudEnedisBackedUp(false);
       } else if (!nextUser) {
         setCloudSyncing(false);
+        setCloudEnedisBackedUp(false);
       }
     });
     return () => unsub();
@@ -719,6 +743,33 @@ export default function App() {
           referenceRef.current,
           goalsRef.current
         );
+        if (cancelled) return;
+
+        // Coffre-fort Enedis chiffré (AES-256-GCM) : restaure après vidage de cache ou sauvegarde la config locale
+        try {
+          const cloudEnedis = await loadEnedisSecretFromCloud(cloudUser.uid);
+          if (!cancelled) {
+            if (cloudEnedis) {
+              setCloudEnedisBackedUp(true);
+              if (!isEnedisConfigured(enedisConfigRef.current)) {
+                enedisConfigRef.current = cloudEnedis;
+                setEnedisConfig(cloudEnedis);
+                saveEnedisConfig(cloudEnedis);
+                showSuiviToast(
+                  'ok',
+                  'Jeton Enedis Linky restauré automatiquement depuis votre sauvegarde Cloud chiffrée.'
+                );
+              }
+            } else if (isEnedisConfigured(enedisConfigRef.current)) {
+              await saveEnedisSecretToCloud(cloudUser.uid, enedisConfigRef.current);
+              if (!cancelled) setCloudEnedisBackedUp(true);
+            } else {
+              setCloudEnedisBackedUp(false);
+            }
+          }
+        } catch {
+          // non-blocking si le secret n'est pas encore présent
+        }
         if (cancelled) return;
 
         unsubEntries = subscribeEntries(
@@ -798,7 +849,7 @@ export default function App() {
           if (info?.displayVersion) setAppVersion(info.displayVersion);
         })
         .catch(() => {
-          // fallback V1.0
+          // fallback V1.1
         });
     }
   }, [fetchState]);
@@ -1159,6 +1210,7 @@ export default function App() {
         throw new Error(json.error ?? 'Connexion MELCloud impossible');
       }
       try {
+        window.localStorage.setItem(SESSION_STORAGE_KEY, json.sessionToken);
         window.sessionStorage.setItem(SESSION_STORAGE_KEY, json.sessionToken);
       } catch {
         // ignore
@@ -1185,6 +1237,7 @@ export default function App() {
       });
       const json = (await res.json()) as EcodanState;
       try {
+        window.localStorage.removeItem(SESSION_STORAGE_KEY);
         window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
       } catch {
         // ignore
@@ -1439,17 +1492,24 @@ export default function App() {
 
   const handleApplyCalibratedTtc = async (rateTtc: number) => {
     if (isReadOnlyViewer) return;
-    handleUpdateParams({ ...referenceRef.current.params, pe: rateTtc });
+    const nextAbo = derivedTtc.autoCalibratedBoth
+      ? derivedTtc.aboDailyTtc
+      : referenceRef.current.params.abo;
+    handleUpdateParams({
+      ...referenceRef.current.params,
+      pe: rateTtc,
+      abo: nextAbo,
+    });
     await handleSaveTariff({ plan: 'base', basePriceEur: rateTtc });
     showSuiviToast(
       'ok',
-      `Tarif Base TTC réel (${rateTtc.toFixed(4)} €/kWh) synchronisé dans Suivi PAC et Cockpit Ecodan.`
+      `Tarif réel (${rateTtc.toFixed(4)} €/kWh + abo ${nextAbo.toFixed(2)} €/j) synchronisé dans Suivi PAC et Cockpit Ecodan.`
     );
   };
 
   const handlePrefillFromMelcloud = async (
     iso: string
-  ): Promise<{ ok: boolean; message: string }> => {
+  ): Promise<{ ok: boolean; message: string; entry?: DayEntry }> => {
     if (isReadOnlyViewer) {
       return { ok: false, message: 'Lecture seule active.' };
     }
@@ -1482,24 +1542,28 @@ export default function App() {
       }
 
       if (updated.length === 0) {
-        return {
-          ok: false,
-          message: `Aucune mesure MELCloud exploitable trouvée pour le ${fmtDateFr(iso)}.`,
-        };
+        const msg = `Aucune mesure MELCloud exploitable trouvée pour le ${fmtDateFr(iso)}.`;
+        showSuiviToast('err', msg);
+        return { ok: false, message: msg };
       }
 
       await handleSaveDay(iso, next);
+      const msg = `Pré-rempli le ${fmtDateFr(iso)} : ${updated.join(' · ')}.`;
+      showSuiviToast('ok', msg);
       return {
         ok: true,
-        message: `Pré-rempli le ${fmtDateFr(iso)} : ${updated.join(' · ')}.`,
+        message: msg,
+        entry: next,
       };
     } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : `Impossible de récupérer les données du ${fmtDateFr(iso)}.`;
+      showSuiviToast('err', msg);
       return {
         ok: false,
-        message:
-          err instanceof Error
-            ? err.message
-            : `Impossible de récupérer les données du ${fmtDateFr(iso)}.`,
+        message: msg,
       };
     }
   };
@@ -1616,6 +1680,158 @@ export default function App() {
     };
   };
 
+  const handleSaveEnedisConfig = (cfg: EnedisGatewayConfig) => {
+    enedisConfigRef.current = cfg;
+    setEnedisConfig(cfg);
+    saveEnedisConfig(cfg);
+    if (cloudUser?.emailVerified && db && isEnedisConfigured(cfg)) {
+      void saveEnedisSecretToCloud(cloudUser.uid, cfg)
+        .then(() => setCloudEnedisBackedUp(true))
+        .catch((err) => {
+          showSuiviToast(
+            'err',
+            err instanceof Error
+              ? `Sauvegardé en local (échec coffre Cloud : ${err.message})`
+              : 'Sauvegardé en local (échec coffre Cloud).'
+          );
+        });
+    }
+  };
+
+  const handleDeleteEnedisCloud = async () => {
+    if (!cloudUser?.emailVerified || !db) return;
+    try {
+      await deleteEnedisSecretFromCloud(cloudUser.uid);
+      setCloudEnedisBackedUp(false);
+      showSuiviToast('ok', 'Copie chiffrée du jeton Enedis supprimée du Cloud Firebase.');
+    } catch (err) {
+      showSuiviToast(
+        'err',
+        err instanceof Error ? err.message : 'Impossible de supprimer la copie Cloud Enedis.'
+      );
+    }
+  };
+
+  const handleApplyEnedisPoints = async (
+    points: EnedisDailyPoint[],
+    options?: { overwriteExisting?: boolean }
+  ): Promise<number> => {
+    if (isReadOnlyViewer || points.length === 0) return 0;
+    const overwrite = Boolean(options?.overwriteExisting);
+    const pe = referenceRef.current.params.pe;
+    const abo = referenceRef.current.params.abo;
+    const nextMap: EntriesMap = { ...entriesRef.current };
+    const changed: EntriesMap = {};
+    let updatedCount = 0;
+
+    for (const pt of points) {
+      const existing = nextMap[pt.date] ?? createEmptyDayEntry();
+      const next: DayEntry = { ...existing };
+      let rowChanged = false;
+      const calcEur = computeEdfTtcFromKwh(pt.kwh, pe, abo);
+
+      if (overwrite || next.edf_kwh === null) {
+        if (next.edf_kwh !== pt.kwh) {
+          next.edf_kwh = pt.kwh;
+          rowChanged = true;
+        }
+      }
+      if (overwrite || next.edf_eur === null) {
+        if (next.edf_eur !== calcEur) {
+          next.edf_eur = calcEur;
+          rowChanged = true;
+        }
+      }
+      if (rowChanged) {
+        nextMap[pt.date] = next;
+        changed[pt.date] = next;
+        updatedCount++;
+      }
+    }
+
+    if (updatedCount > 0) {
+      entriesRef.current = nextMap;
+      setEntries(nextMap);
+      if (cloudUser?.emailVerified && db) {
+        void batchUpsertEntriesToCloud(cloudUser.uid, changed).catch(() => {
+          // non-blocking
+        });
+      }
+    }
+    return updatedCount;
+  };
+
+  const handlePrefillFromEnedis = async (
+    iso: string
+  ): Promise<{ ok: boolean; message: string; entry?: DayEntry }> => {
+    if (isReadOnlyViewer) {
+      return { ok: false, message: 'Lecture seule active.' };
+    }
+    const cfg = enedisConfigRef.current;
+    if (!isEnedisConfigured(cfg)) {
+      const msg = 'Configurez votre PRM et jeton Enedis dans « Excel & Réglages ».';
+      showSuiviToast('err', msg);
+      return { ok: false, message: msg };
+    }
+    const curToday = todayIso();
+    if (iso >= curToday) {
+      const msg = `Les données Enedis du ${fmtDateFr(iso)} ne sont pas encore disponibles (publication le lendemain matin). Utilisez « Hier (J-1) » pour la veille.`;
+      showSuiviToast('err', msg);
+      return { ok: false, message: msg };
+    }
+    try {
+      // Fenêtre de 7 jours jusqu'à `iso` pour éviter un 404 sur requête mono-jour et connaître le dernier jour publié
+      const lookbackStart = addDaysIso(iso, -6);
+      const res = await fetchEnedisDaily({
+        provider: cfg.provider,
+        prm: cfg.prm,
+        token: cfg.token,
+        startDate: lookbackStart,
+        endDate: iso,
+      });
+      const pt = res.points.find((p) => p.date === iso);
+      if (!pt) {
+        const latestPt = res.points.length > 0 ? res.points[res.points.length - 1] : null;
+        const msg = latestPt
+          ? `Enedis n’a pas encore publié le ${fmtDateFr(iso)} (dernière journée disponible : ${fmtDateFr(
+              latestPt.date
+            )} — ${latestPt.kwh.toFixed(2).replace('.', ',')} kWh). Réessayez un peu plus tard dans la matinée.`
+          : `Aucune donnée Enedis publiée pour le ${fmtDateFr(iso)} (les données J-1 arrivent généralement dans la matinée).`;
+        showSuiviToast('err', msg);
+        return { ok: false, message: msg };
+      }
+      const pe = referenceRef.current.params.pe;
+      const abo = referenceRef.current.params.abo;
+      const calcEur = computeEdfTtcFromKwh(pt.kwh, pe, abo);
+      const existing = entriesRef.current[iso] ?? createEmptyDayEntry();
+      const next: DayEntry = {
+        ...existing,
+        edf_kwh: pt.kwh,
+        edf_eur: calcEur,
+      };
+      await handleSaveDay(iso, next);
+      const msg = `Enedis (${fmtDateFr(iso)}) : ${pt.kwh.toFixed(2).replace('.', ',')} kWh · ${calcEur
+        .toFixed(2)
+        .replace('.', ',')} € TTC estimés (${pe.toFixed(4)} €/kWh + ${abo.toFixed(2)} €/j).`;
+      showSuiviToast('ok', msg);
+      return {
+        ok: true,
+        message: msg,
+        entry: next,
+      };
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : `Impossible de contacter la passerelle Enedis pour le ${fmtDateFr(iso)}.`;
+      showSuiviToast('err', msg);
+      return {
+        ok: false,
+        message: msg,
+      };
+    }
+  };
+
   // --- Firebase Cloud optionnel ---
   const handleConnectCloud = async () => {
     if (!auth) return;
@@ -1642,12 +1858,20 @@ export default function App() {
     setCloudSyncing(true);
     setCloudError(null);
     try {
-      await Promise.all([
+      const tasks: Promise<void>[] = [
         saveReferenceToCloud(cloudUser.uid, referenceRef.current),
         saveGoalsToCloud(cloudUser.uid, goalsRef.current),
         batchUpsertEntriesToCloud(cloudUser.uid, entriesRef.current),
-      ]);
-      showSuiviToast('ok', 'Données locales envoyées vers le Cloud Firebase.');
+      ];
+      if (isEnedisConfigured(enedisConfigRef.current)) {
+        tasks.push(
+          saveEnedisSecretToCloud(cloudUser.uid, enedisConfigRef.current).then(() => {
+            setCloudEnedisBackedUp(true);
+          })
+        );
+      }
+      await Promise.all(tasks);
+      showSuiviToast('ok', 'Données locales (y compris coffre Enedis) envoyées vers le Cloud Firebase.');
     } catch (err) {
       setCloudError(err instanceof Error ? err.message : 'Erreur d’envoi vers le Cloud.');
     } finally {
@@ -2021,14 +2245,26 @@ export default function App() {
                     type="button"
                     onClick={() => setActiveTab('connection')}
                     className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                      activeTab === 'connection'
+                      state.connection.connected && state.connection.source !== 'simulation'
+                        ? activeTab === 'connection'
+                          ? 'bg-slate-900 text-white'
+                          : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        : activeTab === 'connection'
                         ? 'bg-sky-700 text-white'
                         : 'bg-sky-600 text-white hover:bg-sky-700'
                     }`}
                   >
                     <Link2 className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden md:inline">Connexion MELCloud</span>
-                    <span className="md:hidden sr-only">Connexion MELCloud</span>
+                    <span className="hidden md:inline">
+                      {state.connection.connected && state.connection.source !== 'simulation'
+                        ? 'Compte MELCloud'
+                        : 'Connexion MELCloud'}
+                    </span>
+                    <span className="md:hidden sr-only">
+                      {state.connection.connected && state.connection.source !== 'simulation'
+                        ? 'Compte MELCloud'
+                        : 'Connexion MELCloud'}
+                    </span>
                   </button>
                 )}
               </div>
@@ -2676,6 +2912,8 @@ export default function App() {
               melcloudConnected={
                 Boolean(state?.connection.connected && state.connection.source !== 'simulation')
               }
+              enedisConfigured={isEnedisConfigured(enedisConfig)}
+              onPrefillFromEnedis={isReadOnlyViewer ? undefined : handlePrefillFromEnedis}
               autoPrefillNotice={autoPrefillNotice}
               onDismissAutoPrefillNotice={() => setAutoPrefillNotice(null)}
               readOnly={isReadOnlyViewer}
@@ -2746,6 +2984,11 @@ export default function App() {
               onConnectCloud={handleConnectCloud}
               onDisconnectCloud={handleDisconnectCloud}
               onPushLocalToCloud={handlePushLocalToCloud}
+              enedisConfig={enedisConfig}
+              cloudEnedisBackedUp={cloudEnedisBackedUp}
+              onSaveEnedisConfig={handleSaveEnedisConfig}
+              onDeleteEnedisCloud={handleDeleteEnedisCloud}
+              onApplyEnedisPoints={handleApplyEnedisPoints}
             />
           )}
 

@@ -34,6 +34,10 @@ import {
   buildSimulationDayArchive,
   buildSimulationZoneStats,
 } from './server/zoneStatsEngine.ts';
+import {
+  fetchEnedisDailyConsumption,
+  type EnedisGatewayProvider,
+} from './server/enedisProxy.ts';
 
 dotenv.config();
 
@@ -44,9 +48,9 @@ function readAppPackageVersion(): string {
   try {
     const pkgPath = path.resolve(process.cwd(), 'package.json');
     const raw = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
-    return raw.version ?? '1.0.0';
+    return raw.version ?? '1.1.0';
   } catch {
-    return '1.0.0';
+    return '1.1.0';
   }
 }
 
@@ -103,7 +107,7 @@ interface WorkspaceSession {
 const sessions = new Map<string, WorkspaceSession>();
 const activeShares = new Map<string, string>(); // shareKey -> sessionId
 const DEFAULT_SESSION_ID = 'default-workspace';
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const SESSION_TOKEN_REGEX = /^[a-f0-9]{64}$/;
 const SHARE_KEY_REGEX = /^[a-f0-9]{32}$/;
 
@@ -111,6 +115,10 @@ const SHARE_KEY_REGEX = /^[a-f0-9]{32}$/;
 const connectAttempts = new Map<string, { count: number; resetAtMs: number }>();
 const CONNECT_WINDOW_MS = 15 * 60 * 1000;
 const CONNECT_MAX_ATTEMPTS = 10;
+
+// Separate in-memory rate limiter for /api/enedis/daily (higher limit for morning checks)
+const enedisAttempts = new Map<string, { count: number; resetAtMs: number }>();
+const ENEDIS_MAX_ATTEMPTS = 40;
 
 function cleanupExpiredSessions(): void {
   const now = Date.now();
@@ -125,6 +133,11 @@ function cleanupExpiredSessions(): void {
   for (const [ip, entry] of connectAttempts.entries()) {
     if (now > entry.resetAtMs) {
       connectAttempts.delete(ip);
+    }
+  }
+  for (const [ip, entry] of enedisAttempts.entries()) {
+    if (now > entry.resetAtMs) {
+      enedisAttempts.delete(ip);
     }
   }
 }
@@ -210,6 +223,21 @@ function checkConnectRateLimit(req: Request): boolean {
     return true;
   }
   if (entry.count >= CONNECT_MAX_ATTEMPTS) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
+function checkEnedisRateLimit(req: Request): boolean {
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  const entry = enedisAttempts.get(ip);
+  if (!entry || now > entry.resetAtMs) {
+    enedisAttempts.set(ip, { count: 1, resetAtMs: now + CONNECT_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= ENEDIS_MAX_ATTEMPTS) {
     return false;
   }
   entry.count += 1;
@@ -869,6 +897,47 @@ async function startServer() {
       sessions.delete(bearerToken);
     }
     res.json(createInitialEcodanState());
+  });
+
+  // Enedis Linky Gateway daily kWh proxy (Conso API / MyElectricalData)
+  app.post('/api/enedis/daily', async (req: Request, res: Response) => {
+    if (!checkEnedisRateLimit(req)) {
+      res.status(429).json({
+        error: 'Trop de tentatives Enedis. Patientez quelques minutes avant de réessayer.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      provider?: unknown;
+      prm?: unknown;
+      token?: unknown;
+      startDate?: unknown;
+      endDate?: unknown;
+    };
+
+    const provider: EnedisGatewayProvider =
+      body.provider === 'myelectricaldata' ? 'myelectricaldata' : 'conso_api';
+    const prm = typeof body.prm === 'string' ? body.prm.replace(/\s+/g, '') : '';
+    const token = typeof body.token === 'string' ? body.token.trim() : '';
+    const startDate = typeof body.startDate === 'string' ? body.startDate.trim() : '';
+    const endDate = typeof body.endDate === 'string' ? body.endDate.trim() : '';
+
+    try {
+      const result = await fetchEnedisDailyConsumption({
+        provider,
+        prm,
+        token,
+        startDate,
+        endDate,
+      });
+      res.json(result);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Impossible de contacter la passerelle Enedis.';
+      const status = msg.includes('PRM') || msg.includes('requis') || msg.includes('Dates') ? 400 : 502;
+      res.status(status).json({ error: msg });
+    }
   });
 
   // System version & GitHub/git update checks (V1.1)
