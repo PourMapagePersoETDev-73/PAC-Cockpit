@@ -355,12 +355,17 @@ function BrandHeatLogo() {
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id="ecodanBrandGrad" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#0284C7" />
-          <stop offset="100%" stopColor="#0D9488" />
+        <linearGradient id="pacBadgeBgGrad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#1E293B" />
+          <stop offset="100%" stopColor="#0F172A" />
+        </linearGradient>
+        <linearGradient id="pacWarmUnitGrad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#F97316" />
+          <stop offset="52%" stopColor="#DB2777" />
+          <stop offset="100%" stopColor="#7C3AED" />
         </linearGradient>
       </defs>
-      <rect width="40" height="40" rx="10" fill="url(#ecodanBrandGrad)" />
+      <rect width="40" height="40" rx="10" fill="url(#pacBadgeBgGrad)" />
       <rect
         x="1"
         y="1"
@@ -369,14 +374,14 @@ function BrandHeatLogo() {
         rx="9"
         fill="none"
         stroke="#FFFFFF"
-        strokeOpacity="0.25"
+        strokeOpacity="0.2"
       />
       <path
         d="M11 14V9.5h3v2.4L20 7.5l12 8.2h-2.5v15.8H10.5V15.7H8l3-1.7Z"
-        fill="#BAE6FD"
-        fillOpacity="0.22"
+        fill="#FFFFFF"
+        fillOpacity="0.06"
         stroke="#FFFFFF"
-        strokeWidth="1.9"
+        strokeWidth="1.85"
         strokeLinejoin="round"
       />
       <rect
@@ -384,15 +389,14 @@ function BrandHeatLogo() {
         y="18.2"
         width="15"
         height="10.2"
-        rx="1.2"
-        fill="#0F172A"
-        fillOpacity="0.32"
-        stroke="#FFFFFF"
-        strokeWidth="1.5"
+        rx="1.4"
+        fill="url(#pacWarmUnitGrad)"
+        stroke="#FDBA74"
+        strokeWidth="1.4"
       />
-      <line x1="15" y1="28.6" x2="15" y2="30.8" stroke="#FFFFFF" strokeWidth="1.7" strokeLinecap="round" />
-      <line x1="25" y1="28.6" x2="25" y2="30.8" stroke="#FFFFFF" strokeWidth="1.7" strokeLinecap="round" />
-      <circle cx="17.3" cy="23.3" r="3.4" fill="#38BDF8" fillOpacity="0.35" stroke="#FFFFFF" strokeWidth="1.3" />
+      <line x1="15" y1="28.6" x2="15" y2="30.8" stroke="#FDBA74" strokeWidth="1.7" strokeLinecap="round" />
+      <line x1="25" y1="28.6" x2="25" y2="30.8" stroke="#FDBA74" strokeWidth="1.7" strokeLinecap="round" />
+      <circle cx="17.3" cy="23.3" r="3.4" fill="#FB923C" fillOpacity="0.45" stroke="#FFF7ED" strokeWidth="1.25" />
       <path
         d="M17.3 23.3c0-1.4.9-2.1 1.4-1.6s-.3 1.4-1.4 1.6Zm0 0c1.4 0 2.1.9 1.6 1.4s-1.4-.3-1.6-1.4Zm0 0c0 1.4-.9 2.1-1.4 1.6s.3-1.4 1.4-1.6Zm0 0c-1.4 0-2.1-.9-1.6-1.4s1.4.3 1.6 1.4Z"
         fill="#FFFFFF"
@@ -838,6 +842,7 @@ export default function App() {
   }, [cloudUser, showSuiviToast]);
 
   useEffect(() => {
+    document.title = 'PAC Cockpit';
     void fetchState(false);
     if (!window.location.hostname.endsWith('.github.io')) {
       fetch('/api/system/version')
@@ -2209,7 +2214,7 @@ export default function App() {
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2 text-sm text-slate-500">
-                <span className="hidden xl:inline whitespace-nowrap">PAC Cockpit {appVersion}</span>
+                <span className="hidden xl:inline whitespace-nowrap">PAC Cockpit</span>
                 <span className="hidden xl:inline" aria-hidden="true">/</span>
                 <span className="font-semibold text-slate-900 truncate">{activeNavTitle}</span>
               </div>
@@ -2278,11 +2283,10 @@ export default function App() {
                   type="button"
                   onClick={() => setUpdateModalOpen(true)}
                   title={`Vérifier les mises à jour (${appVersion})`}
-                  className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
                 >
                   <ArrowDownCircle className="w-3.5 h-3.5 text-sky-600" />
                   <span className="hidden sm:inline">MàJ</span>
-                  <span className="font-mono text-[11px] text-slate-600">{appVersion}</span>
                 </button>
               )}
               <button
