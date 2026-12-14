@@ -1,21 +1,17 @@
 import { useMemo } from 'react';
 import {
   Activity,
-  AlertTriangle,
   ArrowRight,
   BarChart3,
-  CheckCircle2,
   Cloud,
   Compass,
   Droplets,
   Flame,
   Gauge,
-  LayoutGrid,
   Loader2,
   PieChart,
   Thermometer,
   TrendingDown,
-  Wifi,
   Zap,
 } from 'lucide-react';
 import type { EcodanState, ZoneStatRegime } from '../shared/types.ts';
@@ -164,21 +160,6 @@ function buildProgressiveDaySparkline(
   };
 }
 
-function getActiveCircuitLabel(opMode: EcodanState['operationMode']): string {
-  switch (opMode) {
-    case 'heating_both':
-      return 'Circuit Z1+Z2';
-    case 'heating_z1':
-      return 'Circuit Z1';
-    case 'heating_z2':
-      return 'Circuit Z2';
-    case 'dhw':
-      return 'Circuit ECS';
-    default:
-      return 'Circuit PAC';
-  }
-}
-
 export function DashboardView({
   state,
   suiviModel,
@@ -303,15 +284,85 @@ export function DashboardView({
   const observedMinutes = todayStats?.observedMinutes ?? 0;
   const activeDayPct =
     observedMinutes > 0 ? Math.min(100, Math.round((activeMinutes / observedMinutes) * 100)) : 0;
-  const totalCycles = (todayStats?.regimes ?? [])
-    .filter((r) => r.regime !== 'idle')
-    .reduce((acc, r) => acc + (r.cycles ?? 0), 0);
   const activeHoursInt = Math.floor(activeMinutes / 60);
   const activeMinsRem = Math.round(activeMinutes % 60);
-  const hasDistinctZoneFlow =
-    Math.abs(state.zone1.flowTemp - state.zone2.flowTemp) >= 0.3 ||
-    Math.abs(state.zone1.returnTemp - state.zone2.returnTemp) >= 0.3;
-  const activeCircuitLabel = getActiveCircuitLabel(state.operationMode);
+
+  const errors = state.errorLog ?? [];
+  const hasError = errors.some((e) => e.severity === 'error');
+  const hasWarning = errors.some((e) => e.severity === 'warning');
+  const wifi = state.wifi;
+  const isWifiOffline = Boolean(state.connection.connected && wifi && !wifi.online);
+  // Count true compressor ON/OFF short cycles (< 15 min between idle phases), ignoring zone switches (Z1 <-> Z1+Z2) while compressor stays running
+  let trueShortCycles = 0;
+  let activeRunMin = 0;
+  let activeRunClosed = false;
+  for (let i = 0; i < timeline.length; i++) {
+    const seg = timeline[i];
+    if (seg.regime !== 'idle') {
+      activeRunMin += seg.minutes;
+      activeRunClosed = false;
+    } else if (activeRunMin > 0) {
+      if (activeRunMin < 15) trueShortCycles += 1;
+      activeRunMin = 0;
+      activeRunClosed = true;
+    }
+  }
+  // Note: an ongoing run at the tail (activeRunClosed === false) is still running, not a finished short cycle
+  void activeRunClosed;
+
+  const pacHealth =
+    hasError || isWifiOffline
+      ? {
+          label: 'Pas bon',
+          textCls: 'text-red-600',
+          dotCls: 'bg-red-500',
+          barHex: '#EF4444',
+          title: 'Défaut FTC ou perte de liaison détectée sur la PAC',
+        }
+      : hasWarning || trueShortCycles >= 6 || (dailyCop > 0.1 && dailyCop < 2.2)
+      ? {
+          label: 'Moyen',
+          textCls: 'text-amber-600',
+          dotCls: 'bg-amber-500',
+          barHex: '#F59E0B',
+          title: 'Avertissement, courts-cycles compresseur fréquents ou rendement modéré',
+        }
+      : {
+          label: 'Excellent',
+          textCls: 'text-emerald-600',
+          dotCls: 'bg-emerald-500',
+          barHex: '#10B981',
+          title: '0 défaut FTC, fonctionnement continu et sain',
+        };
+
+  const wifiBarsActive = !wifi || !wifi.online
+    ? 0
+    : wifi.qualityPct >= 75
+    ? 5
+    : wifi.qualityPct >= 55
+    ? 4
+    : wifi.qualityPct >= 35
+    ? 3
+    : 1;
+
+  const wifiTone =
+    !wifi || !wifi.online || wifi.qualityPct < 35
+      ? {
+          label: wifi && !wifi.online ? 'Hors ligne' : wifi?.qualityLabel ?? 'Faible',
+          textCls: 'text-red-600',
+          hex: '#EF4444',
+        }
+      : wifi.qualityPct >= 75
+      ? {
+          label: wifi.qualityLabel,
+          textCls: 'text-emerald-600',
+          hex: '#10B981',
+        }
+      : {
+          label: wifi.qualityLabel,
+          textCls: 'text-amber-600',
+          hex: '#F59E0B',
+        };
 
   return (
     <div className="space-y-6">
@@ -546,14 +597,19 @@ export function DashboardView({
           </div>
 
           <div className="space-y-1.5 py-1">
-            <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 tabular-nums">
-              <span>
-                Activité auj. {observedMinutes > 0 ? `${activeDayPct}% (${activeHoursInt}h${String(activeMinsRem).padStart(2, '0')})` : '—'}
-              </span>
-              <span>
+            <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+              <span className="text-slate-500">
+                Activité{' '}
                 {observedMinutes > 0
-                  ? `${totalCycles} cycle${totalCycles > 1 ? 's' : ''}`
-                  : 'En attente'}
+                  ? `${activeDayPct}% (${activeHoursInt}h${String(activeMinsRem).padStart(2, '0')})`
+                  : '—'}
+              </span>
+              <span
+                title={pacHealth.title}
+                className={`inline-flex items-center gap-1.5 font-sans font-semibold ${pacHealth.textCls}`}
+              >
+                <span className={`w-2 h-2 rounded-full shrink-0 ${pacHealth.dotCls}`} />
+                Santé PAC : {pacHealth.label}
               </span>
             </div>
             <svg viewBox="0 0 200 8" className="w-full h-2 rounded-full overflow-hidden" aria-hidden="true">
@@ -564,30 +620,38 @@ export function DashboardView({
                 width={observedMinutes > 0 ? Math.max(activeDayPct > 0 ? 6 : 0, Math.min(200, activeDayPct * 2)) : 0}
                 height={8}
                 rx={4}
-                fill="#0284C7"
+                fill={pacHealth.barHex}
               />
             </svg>
           </div>
 
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500">
-            {hasDistinctZoneFlow ? (
-              <>
-                <span>
-                  Z1 {state.zone1.flowTemp.toFixed(1)}°/{state.zone1.returnTemp.toFixed(1)}°
-                </span>
-                <span>
-                  Z2 {state.zone2.flowTemp.toFixed(1)}°/{state.zone2.returnTemp.toFixed(1)}°
-                </span>
-              </>
-            ) : (
-              <>
-                <span title="Température eau départ / retour du circuit primaire mesurée par la PAC">
-                  Départ ({activeCircuitLabel}) {state.zone1.flowTemp.toFixed(1)} °C
-                </span>
-                <span>Retour {state.zone1.returnTemp.toFixed(1)} °C</span>
-              </>
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('mirror_wifi')}
+            title="Ouvrir le diagnostic signal Wi-Fi"
+            className="w-full pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500 hover:opacity-85 transition-opacity"
+          >
+            <span className={`inline-flex items-center gap-1.5 font-sans font-semibold ${wifiTone.textCls}`}>
+              <svg viewBox="0 0 20 14" className="w-4 h-3.5 shrink-0" aria-hidden="true">
+                {[4, 6.5, 9, 11.5, 14].map((barH, idx) => (
+                  <rect
+                    key={idx}
+                    x={idx * 4}
+                    y={14 - barH}
+                    width={2.6}
+                    height={barH}
+                    rx={0.8}
+                    fill={idx < wifiBarsActive ? wifiTone.hex : '#64748B'}
+                    opacity={idx < wifiBarsActive ? 1 : 0.3}
+                  />
+                ))}
+              </svg>
+              Wi-Fi {wifiTone.label}
+            </span>
+            <span>
+              {wifi ? `${wifi.rssiDbm} dBm · ${wifi.qualityPct}%` : 'Non mesuré'}
+            </span>
+          </button>
         </div>
       </div>
 
@@ -1007,10 +1071,8 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* Row 3: Synthèse des 2 autres modules (Suivi PAC & Économies N-1 + Miroir MELCloud Home) */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
-        {/* Synthèse Suivi PAC & Économies N-1 */}
-        {(() => {
+      {/* Row 3: Synthèse Suivi PAC & Économies N-1 */}
+      {(() => {
           const { kpi, last } = suiviModel;
           const totalPacKwh = suiviModel.days.reduce(
             (acc, d) => acc + (d.entry.pac_conso ?? 0),
@@ -1024,7 +1086,7 @@ export function DashboardView({
           const mois = kpi.mois;
 
           return (
-            <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4">
+            <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4">
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -1191,147 +1253,6 @@ export function DashboardView({
             </div>
           );
         })()}
-
-        {/* Synthèse Miroir MELCloud Home */}
-        {(() => {
-          const wifi = state.wifi;
-          const errors = state.errorLog ?? [];
-          const alertEvents = errors.filter(
-            (e) => e.severity === 'error' || e.severity === 'warning'
-          );
-          const latestEvent = errors[0] ?? null;
-          const syncLabel = state.connection.lastSyncAt
-            ? new Date(state.connection.lastSyncAt).toLocaleTimeString('fr-FR', {
-                hour: '2-digit',
-                minute: '2-digit',
-              })
-            : '—';
-
-          return (
-            <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4">
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-indigo-500 shrink-0" />
-                    <div>
-                      <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                        <LayoutGrid className="w-4 h-4 text-sky-600" />
-                        Miroir MELCloud Home
-                      </h2>
-                      <p className="text-xs text-slate-500">
-                        {state.connection.unitModel} · Synchro {syncLabel}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('mirror_wifi')}
-                      className="text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap"
-                    >
-                      Signal Wi-Fi
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('mirror_overview')}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap"
-                    >
-                      Ouvrir Miroir
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  {/* KPI 1: Liaison Wi-Fi */}
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1">
-                    <div className="text-[11px] font-semibold text-slate-500 flex items-center justify-between gap-1">
-                      <span>Liaison Wi-Fi</span>
-                      <Wifi className="w-3.5 h-3.5 text-sky-600" />
-                    </div>
-                    <div className="text-xl font-mono font-semibold tabular-nums text-slate-900">
-                      {wifi ? `${wifi.rssiDbm} dBm` : '—'}
-                    </div>
-                    <div className="text-[11px] font-mono text-slate-500 truncate">
-                      {wifi
-                        ? `${wifi.qualityLabel} (${wifi.qualityPct}%)`
-                        : state.connection.wifiAdapter}
-                    </div>
-                  </div>
-
-                  {/* KPI 2: Santé & Erreurs */}
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1">
-                    <div className="text-[11px] font-semibold text-slate-500 flex items-center justify-between gap-1">
-                      <span>Santé PAC</span>
-                      {alertEvents.length > 0 ? (
-                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                      ) : (
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                      )}
-                    </div>
-                    <div
-                      className={`text-xl font-mono font-semibold tabular-nums ${
-                        alertEvents.length > 0 ? 'text-amber-600' : 'text-emerald-600'
-                      }`}
-                    >
-                      {alertEvents.length === 0
-                        ? '0 défaut'
-                        : `${alertEvents.length} alerte${alertEvents.length > 1 ? 's' : ''}`}
-                    </div>
-                    <div className="text-[11px] font-mono text-slate-500 truncate">
-                      {latestEvent ? `Code ${latestEvent.code}` : 'Journal sain'}
-                    </div>
-                  </div>
-
-                  {/* KPI 3: Régulation & Hydraulique */}
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1">
-                    <div className="text-[11px] font-semibold text-slate-500">
-                      Régulation &amp; ΔT
-                    </div>
-                    <div className="text-xl font-mono font-semibold tabular-nums text-sky-600">
-                      ΔT {state.telemetry.deltaTK.toFixed(1)} K
-                    </div>
-                    <div className="text-[11px] font-mono text-slate-500 truncate">
-                      Z1{' '}
-                      {state.zone1.controlMode === 'compensation_curve'
-                        ? 'Loi d’eau'
-                        : 'Ambiance'}{' '}
-                      ·{' '}
-                      {state.telemetry.waterPressureBar
-                        ? `${state.telemetry.waterPressureBar.toFixed(1)} bar`
-                        : `${state.telemetry.primaryFlowLpm.toFixed(0)} L/m`}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="text-slate-600 truncate max-w-full sm:max-w-[75%]">
-                  {latestEvent ? (
-                    <>
-                      <span className="font-semibold text-slate-800">Dernier événement : </span>
-                      <span className="font-mono text-[11px] text-slate-500">
-                        [{latestEvent.code}]
-                      </span>{' '}
-                      {latestEvent.message}
-                    </>
-                  ) : (
-                    <span>Aucune alerte remontée par MELCloud Home.</span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('mirror_errors')}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap shrink-0"
-                >
-                  Journal d’erreurs
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          );
-        })()}
-      </div>
     </div>
   );
 }
