@@ -39,6 +39,7 @@ import {
   fmtDateFr,
   fmtShortDateFr,
   frNum,
+  getDayHistoricalReference,
   getLatestEnteredDate,
   hasN1References,
   parseEcsCycles,
@@ -274,6 +275,13 @@ export function SuiviEntryView({
     if (!verdictEntry || !hasEdf) return null;
     return computeDay(reference, selectedDate, verdictEntry);
   }, [verdictEntry, hasEdf, reference, selectedDate]);
+
+  const dayHistRef = React.useMemo(
+    () => getDayHistoricalReference(reference, selectedDate),
+    [reference, selectedDate]
+  );
+
+  const [upcomingHorizon, setUpcomingHorizon] = useState<3 | 7>(3);
 
   const extraAboTtc = React.useMemo(() => {
     const parsed = parseFrFloat(aboTtcInput);
@@ -555,8 +563,41 @@ export function SuiviEntryView({
     saveStatus === 'local_only' ||
     awaitingExcelForReveal;
 
+  const curTodayIso = todayIso();
   const yestIso = yesterdayIso();
+  const tomorrowIso = addDaysIso(curTodayIso, 1);
+  const afterTomorrowIso = addDaysIso(curTodayIso, 2);
+  const daysFromToday = diffDaysIso(curTodayIso, selectedDate);
   const missingDaysGap = diffDaysIso(latestEnteredIso, yestIso);
+
+  const upcomingRows = React.useMemo(() => {
+    const out: Array<{
+      offset: number;
+      iso: string;
+      dayLabel: string;
+      hist: ReturnType<typeof getDayHistoricalReference>;
+      entry: DayEntry | undefined;
+    }> = [];
+    for (let offset = 0; offset < upcomingHorizon; offset++) {
+      const iso = addDaysIso(curTodayIso, offset);
+      const dayLabel =
+        offset === 0
+          ? 'Aujourd’hui'
+          : offset === 1
+          ? 'Demain'
+          : offset === 2
+          ? 'Après-demain'
+          : `J+${offset}`;
+      out.push({
+        offset,
+        iso,
+        dayLabel,
+        hist: getDayHistoricalReference(reference, iso),
+        entry: entries[iso],
+      });
+    }
+    return out;
+  }, [curTodayIso, upcomingHorizon, reference, entries]);
   const yestEntry = entries[yestIso];
   const yestHasPacPrefill = Boolean(
     yestEntry &&
@@ -742,8 +783,12 @@ export function SuiviEntryView({
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => onChangeDate(yesterdayIso())}
-                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                  onClick={() => onChangeDate(yestIso)}
+                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    selectedDate === yestIso
+                      ? 'border-sky-300 bg-sky-50 text-sky-900 font-semibold'
+                      : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
                   title="Aller à J-1 (hier)"
                 >
                   Hier (J-1)
@@ -751,17 +796,51 @@ export function SuiviEntryView({
                 <button
                   type="button"
                   onClick={() => onChangeDate(latestEnteredIso)}
-                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    selectedDate === latestEnteredIso &&
+                    selectedDate !== yestIso &&
+                    selectedDate !== curTodayIso
+                      ? 'border-sky-300 bg-sky-50 text-sky-900 font-semibold'
+                      : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
                   title="Aller au dernier jour saisi"
                 >
                   Dernier saisi
                 </button>
                 <button
                   type="button"
-                  onClick={() => onChangeDate(todayIso())}
-                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                  onClick={() => onChangeDate(curTodayIso)}
+                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    selectedDate === curTodayIso
+                      ? 'border-sky-300 bg-sky-50 text-sky-900 font-semibold'
+                      : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
                 >
                   Aujourd’hui
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeDate(tomorrowIso)}
+                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    selectedDate === tomorrowIso
+                      ? 'border-sky-300 bg-sky-50 text-sky-900 font-semibold'
+                      : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                  title="Voir les repères N-1 de demain (J+1)"
+                >
+                  Demain
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeDate(afterTomorrowIso)}
+                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    selectedDate === afterTomorrowIso
+                      ? 'border-sky-300 bg-sky-50 text-sky-900 font-semibold'
+                      : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                  title="Voir les repères N-1 d’après-demain (J+2)"
+                >
+                  Après-demain
                 </button>
               </div>
             </div>
@@ -1205,7 +1284,17 @@ export function SuiviEntryView({
             <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-100">
               <div>
                 <p className="text-xs font-medium text-slate-500">
-                  Verdict du {fmtDateFr(selectedDate)}
+                  {hasEdf
+                    ? `Verdict du ${fmtDateFr(selectedDate)}`
+                    : daysFromToday === 0
+                    ? `Aujourd’hui · ${fmtDateFr(selectedDate)}`
+                    : daysFromToday === 1
+                    ? `Demain (J+1) · ${fmtDateFr(selectedDate)}`
+                    : daysFromToday === 2
+                    ? `Après-demain (J+2) · ${fmtDateFr(selectedDate)}`
+                    : daysFromToday > 2
+                    ? `Jour futur (J+${daysFromToday}) · ${fmtDateFr(selectedDate)}`
+                    : `Verdict du ${fmtDateFr(selectedDate)}`}
                 </p>
                 {isVerdictMasked ? (
                   <div className="mt-1 flex items-center gap-2 font-display text-lg font-semibold text-red-700">
@@ -1217,8 +1306,14 @@ export function SuiviEntryView({
                     </span>
                   </div>
                 ) : !hasEdf ? (
-                  <h3 className="mt-1 font-display text-xl font-semibold text-slate-500">
-                    {readOnly ? 'Aucune mesure EDF enregistrée pour cette date' : 'Saisissez l’énergie EDF du jour'}
+                  <h3 className="mt-1 font-display text-xl font-semibold text-slate-800">
+                    {daysFromToday >= 0
+                      ? dayHistRef.n1TotalEur !== null
+                        ? `Conso N-1 du ${fmtDateFr(dayHistRef.n1Date)} : ${frNum(dayHistRef.n1TotalEur, 2)} €`
+                        : 'Repères historiques à venir'
+                      : readOnly
+                      ? 'Aucune mesure EDF enregistrée pour cette date'
+                      : 'Saisissez l’énergie EDF du jour'}
                   </h3>
                 ) : computed?.verdict ? (
                   <div className={`mt-1 flex items-center gap-2 font-display text-xl font-bold ${verdictColor}`}>
@@ -1234,7 +1329,7 @@ export function SuiviEntryView({
 
               <div className="flex flex-wrap items-center gap-2">
                 {readOnly && (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => onChangeDate(addDaysIso(selectedDate, -1))}
@@ -1256,6 +1351,27 @@ export function SuiviEntryView({
                       aria-label="Jour suivant"
                     >
                       <ChevronRight className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeDate(curTodayIso)}
+                      className="h-8 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
+                    >
+                      Aujourd’hui
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeDate(tomorrowIso)}
+                      className="h-8 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
+                    >
+                      Demain
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeDate(afterTomorrowIso)}
+                      className="h-8 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
+                    >
+                      Après-demain
                     </button>
                     <button
                       type="button"
@@ -1311,9 +1427,126 @@ export function SuiviEntryView({
             ) : (
               <>
                 {!hasEdf ? (
-                  <p className="mt-4 text-sm text-slate-600 leading-relaxed">
-                    Le diagnostic compare la dépense EDF du jour à l’an dernier et à la moyenne des années précédentes (gaz + élec, ±{Math.round(reference.params.fen)} jours), ainsi que le COP réel par rapport au seuil de rentabilité gaz ({frNum(model.kpi.cop_rentab, 2)}).
-                  </p>
+                  dayHistRef.n1TotalEur !== null ||
+                  dayHistRef.computed.ref_mean !== null ||
+                  dayHistRef.n1ElecKwh !== null ||
+                  dayHistRef.n1GazKwh !== null ||
+                  dayHistRef.n1Temp !== null ? (
+                    <div className="mt-5 grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
+                      <div>
+                        <div className="text-xs text-slate-500">
+                          Dépense N-1 ({fmtShortDateFr(dayHistRef.n1Date)})
+                        </div>
+                        <div className="mt-0.5 text-xl font-bold font-mono-num text-slate-900">
+                          {dayHistRef.n1TotalEur !== null
+                            ? `${frNum(dayHistRef.n1TotalEur, 2)} €`
+                            : '–'}
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-500 font-mono-num">
+                          {dayHistRef.n1TotalIsExact ? 'Réel N-1' : 'Réf. N-1'}
+                          {dayHistRef.computed.ref_mean !== null
+                            ? ` · moy. ${frNum(dayHistRef.computed.ref_mean, 2)} €`
+                            : ''}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-xs text-slate-500">
+                          Élec N-1 ({fmtShortDateFr(dayHistRef.n1Date)})
+                        </div>
+                        <div className="mt-0.5 text-xl font-bold font-mono-num text-slate-900">
+                          {dayHistRef.n1ElecKwh !== null
+                            ? `${frNum(dayHistRef.n1ElecKwh, 1)} kWh`
+                            : dayHistRef.computed.elec_ref_kwh !== null
+                            ? `${frNum(dayHistRef.computed.elec_ref_kwh, 1)} kWh`
+                            : '–'}
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-500 font-mono-num">
+                          {dayHistRef.n1ElecKwh !== null
+                            ? dayHistRef.computed.elec_ref_kwh !== null
+                              ? `moy. ±${Math.round(reference.params.fen)}j : ${frNum(dayHistRef.computed.elec_ref_kwh, 1)} kWh`
+                              : 'Mesuré Enedis N-1'
+                            : `Moy. ±${Math.round(reference.params.fen)}j (N-1/2/3)`}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-xs text-slate-500">
+                          Gaz N-1 ({fmtShortDateFr(dayHistRef.n1Date)})
+                        </div>
+                        <div className="mt-0.5 text-xl font-bold font-mono-num text-slate-900">
+                          {dayHistRef.n1GazKwh !== null
+                            ? `${frNum(dayHistRef.n1GazKwh, 1)} kWh`
+                            : '–'}
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-500 font-mono-num">
+                          {dayHistRef.n1GazKwh !== null ? 'Chaudière gaz N-1' : 'Sans mesure gaz ce jour'}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-xs text-slate-500">
+                          Température ext. N-1
+                        </div>
+                        <div className="mt-0.5 text-base font-semibold font-mono-num text-slate-900">
+                          {dayHistRef.n1Temp !== null
+                            ? `${frNum(dayHistRef.n1Temp, 1)} °C`
+                            : dayHistRef.computed.temp_ref !== null
+                            ? `${frNum(dayHistRef.computed.temp_ref, 1)} °C`
+                            : '–'}
+                        </div>
+                        {dayHistRef.computed.temp_ref !== null && (
+                          <div className="mt-0.5 text-xs text-slate-500 font-mono-num">
+                            habituel {frNum(dayHistRef.computed.temp_ref, 1)} °C
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <div className="text-xs text-slate-500">
+                          Cible PAC (-{Math.round(reference.params.obj_pct * 100)} %)
+                        </div>
+                        <div className="mt-0.5 text-base font-semibold font-mono-num text-emerald-700">
+                          {dayHistRef.targetEur !== null
+                            ? `${frNum(dayHistRef.targetEur, 2)} €`
+                            : '–'}
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-500">
+                          Seuil pour tenir l’objectif
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-xs text-slate-500">Statut du jour</div>
+                        <div className="mt-0.5 text-sm font-medium text-slate-900 truncate">
+                          {verdictEntry &&
+                          (verdictEntry.pac_conso !== null || verdictEntry.temp !== null)
+                            ? [
+                                verdictEntry.pac_conso !== null
+                                  ? `PAC ${frNum(verdictEntry.pac_conso, 1)} kWh`
+                                  : null,
+                                verdictEntry.temp !== null
+                                  ? `${frNum(verdictEntry.temp, 1)} °C`
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')
+                            : daysFromToday > 0
+                            ? 'À venir · hors saisie'
+                            : 'EDF non saisi'}
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-500">
+                          {daysFromToday > 0
+                            ? 'Comparatif basé sur N-1'
+                            : 'Pré-remplissage ou saisie EDF'}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="mt-4 text-sm text-slate-600 leading-relaxed">
+                      Le diagnostic compare la dépense EDF du jour à l’an dernier et à la moyenne des années précédentes (gaz + élec, ±{Math.round(reference.params.fen)} jours), ainsi que le COP réel par rapport au seuil de rentabilité gaz ({frNum(model.kpi.cop_rentab, 2)}).
+                    </p>
+                  )
                 ) : (
                   <div className="mt-5 grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
                     <div>
@@ -1423,11 +1656,13 @@ export function SuiviEntryView({
                   <div className="md:col-span-8">
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <h4 className="text-sm font-semibold text-slate-900">
-                        Aujourd’hui (EDF) vs références (€)
+                        {hasEdf
+                          ? 'Aujourd’hui (EDF) vs références (€)'
+                          : `Références historiques du ${fmtShortDateFr(selectedDate)} (€)`}
                       </h4>
                       <ChartZoomButton onClick={() => setZoomedChart('comparison')} />
                     </div>
-                    <DayComparisonChart day={computed} model={model} />
+                    <DayComparisonChart day={computed ?? dayHistRef.computed} model={model} />
                   </div>
                   <div className="md:col-span-4">
                     <div className="flex items-center justify-between gap-2 mb-2">
@@ -1444,6 +1679,164 @@ export function SuiviEntryView({
                   </div>
                 </div>
               </>
+            )}
+          </section>
+
+          <section className="rounded-xl border border-slate-200 bg-white p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+              <div>
+                <h3 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
+                  <Calendar className="h-4 w-4 text-sky-600 shrink-0" />
+                  Jours à venir · Historique N-1 (Aujourd’hui, Demain, Après-demain…)
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Consommation constatée l’an dernier à la même date et budget cible (-{Math.round(reference.params.obj_pct * 100)} %). Cliquez sur une ligne pour l’afficher.
+                </p>
+              </div>
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setUpcomingHorizon(3)}
+                  className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
+                    upcomingHorizon === 3
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  3 jours (Auj. → J+2)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUpcomingHorizon(7)}
+                  className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
+                    upcomingHorizon === 7
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  7 jours (Auj. → J+6)
+                </button>
+              </div>
+            </div>
+
+            {!n1Available ? (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-4 py-3 text-xs text-slate-600">
+                <span>
+                  Importez votre fichier Suivi_PAC.xlsx pour voir la consommation N-1 d’aujourd’hui, demain et après-demain.
+                </span>
+                <button
+                  type="button"
+                  onClick={onGoToImport}
+                  className="rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800 transition-colors whitespace-nowrap"
+                >
+                  Importer Suivi_PAC.xlsx
+                </button>
+              </div>
+            ) : (
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-100 text-[11px] font-semibold text-slate-500">
+                      <th className="py-2 pr-3 whitespace-nowrap">Jour</th>
+                      <th className="py-2 px-3 whitespace-nowrap text-right">Dépense N-1</th>
+                      <th className="py-2 px-3 whitespace-nowrap text-right">Élec N-1</th>
+                      <th className="py-2 px-3 whitespace-nowrap text-right">Gaz N-1</th>
+                      <th className="py-2 px-3 whitespace-nowrap text-right">T° N-1</th>
+                      <th className="py-2 pl-3 whitespace-nowrap text-right">Cible PAC</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {upcomingRows.map((row) => {
+                      const isSel = row.iso === selectedDate;
+                      const elecVal =
+                        row.hist.n1ElecKwh ?? row.hist.computed.elec_ref_kwh;
+                      const elecApprox =
+                        row.hist.n1ElecKwh === null &&
+                        row.hist.computed.elec_ref_kwh !== null;
+                      const tempVal =
+                        row.hist.n1Temp ?? row.hist.computed.temp_ref;
+                      const tempApprox =
+                        row.hist.n1Temp === null &&
+                        row.hist.computed.temp_ref !== null;
+                      const hasSavedEdf = Boolean(
+                        row.entry &&
+                          (row.entry.edf_kwh !== null || row.entry.edf_eur !== null)
+                      );
+                      const hasSavedPac = Boolean(
+                        row.entry && row.entry.pac_conso !== null
+                      );
+
+                      return (
+                        <tr
+                          key={row.iso}
+                          onClick={() => onChangeDate(row.iso)}
+                          className={`cursor-pointer transition-colors ${
+                            isSel
+                              ? 'bg-sky-50/80'
+                              : 'hover:bg-slate-50/90'
+                          }`}
+                        >
+                          <td className="py-2.5 pr-3 whitespace-nowrap">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`font-semibold ${
+                                  isSel ? 'text-sky-700' : 'text-slate-900'
+                                }`}
+                              >
+                                {row.dayLabel}
+                              </span>
+                              <span className="font-mono-num text-slate-500">
+                                {fmtShortDateFr(row.iso)}
+                              </span>
+                              {hasSavedEdf ? (
+                                <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                  EDF saisi
+                                </span>
+                              ) : hasSavedPac ? (
+                                <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
+                                  PAC {frNum(row.entry?.pac_conso, 1)} kWh
+                                </span>
+                              ) : null}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono-num whitespace-nowrap">
+                            <span className="font-semibold text-slate-900">
+                              {row.hist.n1TotalEur !== null
+                                ? `${frNum(row.hist.n1TotalEur, 2)} €`
+                                : '–'}
+                            </span>
+                            {row.hist.computed.ref_mean !== null && (
+                              <span className="ml-1.5 text-[10.5px] text-slate-400">
+                                (moy. {frNum(row.hist.computed.ref_mean, 2)})
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono-num text-slate-700 whitespace-nowrap">
+                            {elecVal !== null
+                              ? `${elecApprox ? '~' : ''}${frNum(elecVal, 1)} kWh`
+                              : '–'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono-num text-slate-700 whitespace-nowrap">
+                            {row.hist.n1GazKwh !== null
+                              ? `${frNum(row.hist.n1GazKwh, 1)} kWh`
+                              : '–'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono-num text-slate-700 whitespace-nowrap">
+                            {tempVal !== null
+                              ? `${tempApprox ? '~' : ''}${frNum(tempVal, 1)} °C`
+                              : '–'}
+                          </td>
+                          <td className="py-2.5 pl-3 text-right font-mono-num font-semibold text-emerald-700 whitespace-nowrap">
+                            {row.hist.targetEur !== null
+                              ? `${frNum(row.hist.targetEur, 2)} €`
+                              : '–'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
           </section>
 
@@ -1783,7 +2176,9 @@ export function SuiviEntryView({
           onClose={() => setZoomedChart(null)}
           title={
             zoomedChart === 'comparison'
-              ? `Aujourd’hui (EDF) vs références (€) — ${fmtDateFr(selectedDate)}`
+              ? hasEdf
+                ? `Aujourd’hui (EDF) vs références (€) — ${fmtDateFr(selectedDate)}`
+                : `Références historiques (€) — ${fmtDateFr(selectedDate)}`
               : zoomedChart === 'gauge'
               ? 'Objectif économies de l’année'
               : zoomedChart === 'extra' && extraAnalysis?.ready
@@ -1795,7 +2190,9 @@ export function SuiviEntryView({
               : ''
           }
         >
-          {zoomedChart === 'comparison' && <DayComparisonChart day={computed} model={model} />}
+          {zoomedChart === 'comparison' && (
+            <DayComparisonChart day={computed ?? dayHistRef.computed} model={model} />
+          )}
           {zoomedChart === 'gauge' && (
             <AnnualSavingsGauge
               value={model.kpi.eco_cumul}

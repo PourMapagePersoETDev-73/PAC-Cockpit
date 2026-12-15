@@ -1164,11 +1164,11 @@ export function DashboardView({
                       </div>
                       <div
                         className="text-right font-mono tabular-nums shrink-0"
-                        title="Auto : maintien selon le planning FTC ; Actif : boost ECS forcé"
+                        title="Auto : maintien selon le planning FTC ; Boost actif : eau chaude forcée"
                       >
-                        <div className="text-[9.5px] font-sans text-slate-500">Boost</div>
+                        <div className="text-[9.5px] font-sans text-slate-500">Mode</div>
                         <div className="text-[11px] font-semibold text-slate-700 whitespace-nowrap">
-                          {state.dhw.forcedBoost ? 'Actif' : 'Auto'}
+                          {state.dhw.forcedBoost ? 'Boost actif' : 'Auto'}
                         </div>
                       </div>
                     </div>

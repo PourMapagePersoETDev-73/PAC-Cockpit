@@ -392,6 +392,72 @@ export function computeDay(ref: ReferenceData, dIso: string, e: DayEntry): Compu
   };
 }
 
+const EMPTY_DAY_ENTRY: DayEntry = {
+  temp: null,
+  pac_conso: null,
+  pac_prod: null,
+  cop_aff: null,
+  edf_kwh: null,
+  edf_eur: null,
+  gaz_kwh: null,
+  remarque: null,
+};
+
+export interface DayHistoricalReference {
+  date: string;
+  n1Date: string;
+  computed: ComputedDay;
+  n1TotalEur: number | null;
+  n1TotalIsExact: boolean;
+  n1ElecKwh: number | null;
+  n1GazKwh: number | null;
+  n1Temp: number | null;
+  targetEur: number | null;
+}
+
+export function getDayHistoricalReference(
+  ref: ReferenceData,
+  dIso: string
+): DayHistoricalReference {
+  const n1Date = edateIso(dIso, -12);
+  const computed = computeDay(ref, dIso, EMPTY_DAY_ENTRY);
+  const exactTotal = ref.n1_total[n1Date];
+  const n1TotalIsExact =
+    exactTotal !== undefined && exactTotal !== null && Number.isFinite(exactTotal);
+  const n1TotalEur = n1TotalIsExact ? exactTotal : computed.ref_n1;
+  const exactElec = ref.enedis[n1Date];
+  const n1ElecKwh =
+    exactElec !== undefined && exactElec !== null && Number.isFinite(exactElec)
+      ? exactElec
+      : null;
+  const exactGaz = ref.gaz[n1Date];
+  const n1GazKwh =
+    exactGaz !== undefined && exactGaz !== null && Number.isFinite(exactGaz)
+      ? exactGaz
+      : null;
+  const exactTemp = ref.meteo[n1Date];
+  const n1Temp =
+    exactTemp !== undefined && exactTemp !== null && Number.isFinite(exactTemp)
+      ? exactTemp
+      : null;
+
+  const baselineEur = n1TotalEur ?? computed.ref_mean;
+  const targetEur =
+    baselineEur !== null ? baselineEur * (1 - ref.params.obj_pct) : null;
+
+  return {
+    date: dIso,
+    n1Date,
+    computed,
+    n1TotalEur,
+    n1TotalIsExact,
+    n1ElecKwh,
+    n1GazKwh,
+    n1Temp,
+    targetEur,
+  };
+}
+
 export function n1ForCurve(ref: ReferenceData, dIso: string): number | null {
   const v = ref.n1_total[edateIso(dIso, -12)];
   if (v !== undefined && v !== null) return v;

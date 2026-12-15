@@ -98,7 +98,12 @@ export function DayComparisonChart({
   const pw = W - m.l - m.r;
   const ph = H - m.t - m.b;
 
-  if (!day || day.depense === null) {
+  const hasRefs = Boolean(
+    day && (day.refs.some((x) => x !== null) || day.ref_mean !== null)
+  );
+  const hasDepense = Boolean(day && day.depense !== null);
+
+  if (!day || (!hasDepense && !hasRefs)) {
     return (
       <div
         className={`flex items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 text-sm text-slate-500 ${
@@ -109,8 +114,6 @@ export function DayComparisonChart({
       </div>
     );
   }
-
-  const hasRefs = day.refs.some((x) => x !== null) || day.ref_mean !== null;
 
   const validDays = model.days.filter((d) => d.depense !== null);
   const avgSelf =
@@ -131,7 +134,7 @@ export function DayComparisonChart({
       ];
 
   const allVals = [
-    day.depense,
+    ...(hasDepense ? [day.depense!] : []),
     ...items.map((it) => it.ref).filter((x): x is number => x !== null),
   ];
   const yMax = niceMax(Math.max(...allVals), 10);
@@ -149,10 +152,12 @@ export function DayComparisonChart({
           compact ? 'mb-1.5 gap-3 text-[11px]' : 'mb-2.5 gap-4 text-xs'
         } flex flex-wrap items-center text-slate-600 shrink-0`}
       >
-        <span className="flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: COLORS.pac }} />
-          Aujourd’hui (EDF)
-        </span>
+        {hasDepense && (
+          <span className="flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: COLORS.pac }} />
+            Aujourd’hui (EDF)
+          </span>
+        )}
         <span className="flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: COLORS.ref }} />
           {hasRefs ? 'Référence (gaz + élec)' : 'Moyenne période EDF'}
@@ -190,9 +195,10 @@ export function DayComparisonChart({
 
         {items.map((it, i) => {
           const cx = m.l + groupW * (i + 0.5);
-          const showTodayBar = hasRefs || i === 0;
-          const todayH = Math.max(0, yPos(0) - yPos(day.depense!));
+          const showTodayBar = hasDepense && (hasRefs || i === 0);
+          const todayH = hasDepense ? Math.max(0, yPos(0) - yPos(day.depense!)) : 0;
           const refH = it.ref !== null ? Math.max(0, yPos(0) - yPos(it.ref)) : 0;
+          const pairedWithToday = hasDepense && hasRefs;
 
           return (
             <g
@@ -206,7 +212,15 @@ export function DayComparisonChart({
                   containerWidth: rect.width,
                   title: it.label,
                   lines: [
-                    { label: 'Aujourd’hui EDF', value: `${frNum(day.depense, 2)} €`, color: COLORS.pac },
+                    ...(hasDepense
+                      ? [
+                          {
+                            label: 'EDF du jour',
+                            value: `${frNum(day.depense, 2)} €`,
+                            color: COLORS.pac,
+                          },
+                        ]
+                      : []),
                     {
                       label: hasRefs ? 'Réf. gaz+élec' : 'Moy. EDF',
                       value: it.ref !== null ? `${frNum(it.ref, 2)} €` : 'n/d',
@@ -220,7 +234,7 @@ export function DayComparisonChart({
               {showTodayBar && (
                 <>
                   <rect
-                    x={hasRefs ? cx - barW - 2 : cx - barW / 2}
+                    x={pairedWithToday ? cx - barW - 2 : cx - barW / 2}
                     y={yPos(day.depense!)}
                     width={barW}
                     height={todayH}
@@ -228,7 +242,7 @@ export function DayComparisonChart({
                     fill={COLORS.pac}
                   />
                   <text
-                    x={hasRefs ? cx - barW / 2 - 2 : cx}
+                    x={pairedWithToday ? cx - barW / 2 - 2 : cx}
                     y={yPos(day.depense!) - 5}
                     textAnchor="middle"
                     fontSize={11}
@@ -244,7 +258,7 @@ export function DayComparisonChart({
               {it.ref !== null ? (
                 <>
                   <rect
-                    x={hasRefs ? cx + 2 : cx - barW / 2}
+                    x={pairedWithToday ? cx + 2 : cx - barW / 2}
                     y={yPos(it.ref)}
                     width={barW}
                     height={refH}
@@ -252,7 +266,7 @@ export function DayComparisonChart({
                     fill={COLORS.ref}
                   />
                   <text
-                    x={hasRefs ? cx + barW / 2 + 2 : cx}
+                    x={pairedWithToday ? cx + barW / 2 + 2 : cx}
                     y={yPos(it.ref) - 5}
                     textAnchor="middle"
                     fontSize={11}
@@ -265,7 +279,7 @@ export function DayComparisonChart({
               ) : (
                 hasRefs && (
                   <text
-                    x={cx + barW / 2 + 2}
+                    x={pairedWithToday ? cx + barW / 2 + 2 : cx}
                     y={yPos(0) - 5}
                     textAnchor="middle"
                     fontSize={10}
