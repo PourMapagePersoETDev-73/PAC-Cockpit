@@ -84,9 +84,11 @@ function ChartTooltip({ tip, width }: { tip: TooltipState | null; width: number 
 export function DayComparisonChart({
   day,
   model,
+  compact = false,
 }: {
   day: ComputedDay | null;
   model: PacModel;
+  compact?: boolean;
 }) {
   const expanded = useChartExpanded();
   const [tip, setTip] = useState<TooltipState | null>(null);
@@ -100,7 +102,7 @@ export function DayComparisonChart({
     return (
       <div
         className={`flex items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 text-sm text-slate-500 ${
-          expanded ? 'h-full min-h-[255px]' : 'h-[255px]'
+          expanded ? 'h-full min-h-[255px]' : compact ? 'h-[168px]' : 'h-[255px]'
         }`}
       >
         Saisissez l’énergie EDF du jour pour afficher la comparaison.
@@ -142,7 +144,11 @@ export function DayComparisonChart({
       className={expanded ? 'relative select-none h-full flex flex-col' : 'relative select-none'}
       onMouseLeave={() => setTip(null)}
     >
-      <div className="mb-2.5 flex flex-wrap items-center gap-4 text-xs text-slate-600 shrink-0">
+      <div
+        className={`${
+          compact ? 'mb-1.5 gap-3 text-[11px]' : 'mb-2.5 gap-4 text-xs'
+        } flex flex-wrap items-center text-slate-600 shrink-0`}
+      >
         <span className="flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: COLORS.pac }} />
           Aujourd’hui (EDF)
@@ -154,7 +160,13 @@ export function DayComparisonChart({
       </div>
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className={expanded ? 'w-full flex-1 min-h-0 overflow-visible' : 'w-full h-[255px] overflow-visible'}
+        className={
+          expanded
+            ? 'w-full flex-1 min-h-0 overflow-visible'
+            : compact
+            ? 'w-full h-[168px] overflow-visible'
+            : 'w-full h-[255px] overflow-visible'
+        }
       >
         {[0, 0.25, 0.5, 0.75, 1].map((t, idx) => {
           const val = yMax * t;
@@ -287,10 +299,12 @@ export function AnnualSavingsGauge({
   value,
   target,
   fallbackSpend,
+  compact = false,
 }: {
   value: number | null;
   target: number;
   fallbackSpend: number;
+  compact?: boolean;
 }) {
   const expanded = useChartExpanded();
   const hasSavings = value !== null;
@@ -306,12 +320,20 @@ export function AnnualSavingsGauge({
       className={
         expanded
           ? 'flex flex-col items-center justify-center h-full py-2'
+          : compact
+          ? 'flex flex-col items-center justify-center'
           : 'flex flex-col items-center justify-center py-2'
       }
     >
       <svg
         viewBox="0 0 220 132"
-        className={expanded ? 'w-full flex-1 min-h-0' : 'w-full max-w-[240px] h-[146px]'}
+        className={
+          expanded
+            ? 'w-full flex-1 min-h-0'
+            : compact
+            ? 'w-full max-w-[195px] h-[118px]'
+            : 'w-full max-w-[240px] h-[146px]'
+        }
       >
         <path
           d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
@@ -853,7 +875,13 @@ export function MonthlySavingsChart({ model }: { model: PacModel }) {
   );
 }
 
-export function HeatingYearChart({ model }: { model: PacModel }) {
+export function HeatingYearChart({
+  model,
+  compact = false,
+}: {
+  model: PacModel;
+  compact?: boolean;
+}) {
   const expanded = useChartExpanded();
   const [tip, setTip] = useState<TooltipState | null>(null);
   const yn = model.year_n1;
@@ -861,7 +889,7 @@ export function HeatingYearChart({ model }: { model: PacModel }) {
     return (
       <div
         className={`flex items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 px-6 text-center text-sm text-slate-500 ${
-          expanded ? 'h-full min-h-[230px]' : 'h-[230px]'
+          expanded ? 'h-full min-h-[230px]' : compact ? 'h-[175px]' : 'h-[230px]'
         }`}
       >
         Tableau mensuel « Ref N-1 » non renseigné. Importez votre fichier Excel ou saisissez vos factures N-1 dans Paramètres.
@@ -933,7 +961,7 @@ export function HeatingYearChart({ model }: { model: PacModel }) {
 
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className={expanded ? 'w-full flex-1 min-h-0' : 'w-full h-[230px]'}
+        className={expanded ? 'w-full flex-1 min-h-0' : compact ? 'w-full h-[175px]' : 'w-full h-[230px]'}
       >
         {[0, 0.25, 0.5, 0.75, 1].map((t, idx) => {
           const val = yMax * t;
@@ -1395,6 +1423,7 @@ export function ConsumptionGauge({
   totalPeriodDays,
   projectedOverride,
   projectionLabel,
+  compact = false,
 }: {
   actual: number;
   target: number;
@@ -1407,6 +1436,7 @@ export function ConsumptionGauge({
   totalPeriodDays: number;
   projectedOverride?: number | null;
   projectionLabel?: string | null;
+  compact?: boolean;
 }) {
   const expanded = useChartExpanded();
   const warnClipId = useId();
@@ -1534,7 +1564,13 @@ export function ConsumptionGauge({
 
       <svg
         viewBox="0 0 300 166"
-        className={expanded ? 'w-full flex-1 min-h-0' : 'w-full max-w-[320px] h-[178px]'}
+        className={
+          expanded
+            ? 'w-full flex-1 min-h-0'
+            : compact
+            ? 'w-full max-w-[260px] h-[142px]'
+            : 'w-full max-w-[320px] h-[178px]'
+        }
       >
         {hasSecondary && markerFrac < 0.99 && (
           <defs>
@@ -1711,7 +1747,13 @@ export function ConsumptionGauge({
   );
 }
 
-export function ExtraComparisonChart({ extra }: { extra: DayExtraAnalysis }) {
+export function ExtraComparisonChart({
+  extra,
+  compact = false,
+}: {
+  extra: DayExtraAnalysis;
+  compact?: boolean;
+}) {
   const expanded = useChartExpanded();
   const [tip, setTip] = useState<TooltipState | null>(null);
 
@@ -1784,7 +1826,11 @@ export function ExtraComparisonChart({ extra }: { extra: DayExtraAnalysis }) {
       className={expanded ? 'relative select-none h-full flex flex-col' : 'relative select-none'}
       onMouseLeave={() => setTip(null)}
     >
-      <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 shrink-0">
+      <div
+        className={`${
+          compact ? 'mb-1 gap-x-3 text-[11px]' : 'mb-2 gap-x-4 text-xs'
+        } flex flex-wrap items-center gap-y-1 text-slate-600 shrink-0`}
+      >
         {bars.map((b) => (
           <span key={b.key} className="flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: b.color }} />
@@ -1795,7 +1841,13 @@ export function ExtraComparisonChart({ extra }: { extra: DayExtraAnalysis }) {
 
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className={expanded ? 'w-full flex-1 min-h-0 overflow-visible' : 'w-full h-[220px] overflow-visible'}
+        className={
+          expanded
+            ? 'w-full flex-1 min-h-0 overflow-visible'
+            : compact
+            ? 'w-full h-[168px] overflow-visible'
+            : 'w-full h-[220px] overflow-visible'
+        }
       >
         {[0, 0.25, 0.5, 0.75, 1].map((t, idx) => {
           const val = yMax * t;
@@ -1906,9 +1958,11 @@ export function ExtraComparisonChart({ extra }: { extra: DayExtraAnalysis }) {
 export function SeasonEquivGazChart({
   analysis,
   defaultMode = 'daily',
+  compact = false,
 }: {
   analysis: SeasonEquivGazAnalysis;
   defaultMode?: 'daily' | 'cumul';
+  compact?: boolean;
 }) {
   const expanded = useChartExpanded();
   const [tip, setTip] = useState<TooltipState | null>(null);
@@ -1919,7 +1973,7 @@ export function SeasonEquivGazChart({
     return (
       <div
         className={`flex items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 px-6 text-center text-sm text-slate-500 ${
-          expanded ? 'h-full min-h-[240px]' : 'h-[240px]'
+          expanded ? 'h-full min-h-[240px]' : compact ? 'h-[175px]' : 'h-[240px]'
         }`}
       >
         {analysis.reason || 'Données insuffisantes pour le comparatif équivalent gaz.'}
@@ -2024,7 +2078,7 @@ export function SeasonEquivGazChart({
 
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className={expanded ? 'w-full flex-1 min-h-0' : 'w-full h-[245px]'}
+        className={expanded ? 'w-full flex-1 min-h-0' : compact ? 'w-full h-[175px]' : 'w-full h-[245px]'}
         onMouseMove={(ev) => {
           const rect = ev.currentTarget.getBoundingClientRect();
           const relX = ((ev.clientX - rect.left) / rect.width) * W;

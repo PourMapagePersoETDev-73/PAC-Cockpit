@@ -918,19 +918,17 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* Row 2: Left = Essentiel des Zones + Quote-part & Scénarios | Right = Température extérieure */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
-        {/* Left 7 cols: Zones & Ballon ECS + Chronologie, then Quote-part + Scénarios underneath */}
-        <div className="xl:col-span-7 flex flex-col gap-4">
-          <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-5">
+      {/* Row 2: Left 50% (Essentiel + Quote-part & Scénarios) | Right 50% (Température extérieure demi-hauteur + Suivi en temps réel demi-largeur) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+        {/* Left 6 cols: Essentiel des zones + Quote-part & Scénarios */}
+        <div className="xl:col-span-6 flex flex-col gap-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                  <Thermometer className="w-4 h-4 text-sky-600" />
-                  Essentiel des zones &amp; Ballon ECS aujourd’hui
-                </h2>
-              </div>
-              <div className="flex items-center gap-3">
+              <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                <Thermometer className="w-4 h-4 text-sky-600 shrink-0" />
+                Essentiel des zones &amp; Ballon ECS aujourd’hui
+              </h2>
+              <div className="flex items-center gap-2.5 shrink-0">
                 <span
                   title="Commandes vers la PAC verrouillées pour analyse seule"
                   className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400"
@@ -941,7 +939,7 @@ export function DashboardView({
                 <button
                   type="button"
                   onClick={() => onNavigate('realtime')}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap"
                 >
                   Ouvrir Temps réel
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -974,54 +972,54 @@ export function DashboardView({
               const dhwDelta = formatDelta(state.dhw.tankTemp, state.dhw.targetTankTemp);
 
               return (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   {/* Zone 1 */}
                   <div
-                    className={`border rounded-xl p-3.5 space-y-2.5 transition-colors ${
+                    className={`border rounded-xl p-2.5 sm:p-3 space-y-2 transition-colors ${
                       z1Active
                         ? 'bg-amber-50/40 border-amber-300'
                         : 'bg-slate-50 border-slate-200'
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start justify-between gap-1.5">
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-slate-900 truncate">
+                        <div className="text-[11.5px] font-semibold text-slate-900 truncate">
                           {state.zone1.name}
                         </div>
-                        <div className="text-[11px] text-slate-500">16 radiateurs</div>
+                        <div className="text-[10.5px] text-slate-500">16 radiateurs</div>
                       </div>
                       <span
-                        className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md shrink-0 ${
+                        className={`inline-flex items-center gap-1 text-[9.5px] font-semibold px-1.5 py-0.5 rounded-md shrink-0 ${
                           z1Active
                             ? 'bg-amber-100 text-amber-900'
                             : 'bg-slate-200 text-slate-600'
                         }`}
                       >
-                        <Flame className={`w-3 h-3 ${z1Active ? 'text-amber-600' : 'opacity-50'}`} />
-                        {z1Active ? 'Chauffe active' : 'En veille'}
+                        <Flame className={`w-2.5 h-2.5 ${z1Active ? 'text-amber-600' : 'opacity-50'}`} />
+                        {z1Active ? 'Chauffe' : 'Veille'}
                       </span>
                     </div>
 
-                    <div className="flex items-end justify-between gap-2">
+                    <div className="flex items-end justify-between gap-1.5">
                       <div>
-                        <div className="text-2xl font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
-                          {state.zone1.roomTemp.toFixed(1)} <span className="text-sm font-normal text-slate-500">°C</span>
+                        <div className="text-xl font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                          {state.zone1.roomTemp.toFixed(1)} <span className="text-xs font-normal text-slate-500">°C</span>
                         </div>
-                        <div className={`text-[11px] font-mono font-medium mt-0.5 whitespace-nowrap ${z1Delta.cls}`}>
+                        <div className={`text-[10.5px] font-mono font-medium mt-0.5 whitespace-nowrap ${z1Delta.cls}`}>
                           {z1Delta.text}
                         </div>
                       </div>
                       <div className="text-right font-mono tabular-nums shrink-0">
-                        <div className="text-[10px] font-sans text-slate-500">Départ eau</div>
-                        <div className="text-xs font-semibold text-sky-600 whitespace-nowrap">
+                        <div className="text-[9.5px] font-sans text-slate-500">Départ</div>
+                        <div className="text-[11px] font-semibold text-sky-600 whitespace-nowrap">
                           {state.zone1.flowTemp.toFixed(1)} °C
                         </div>
                       </div>
                     </div>
 
-                    <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums text-slate-500">
+                    <div className="pt-1.5 border-t border-slate-200/70 flex items-center justify-between gap-1 text-[10.5px] font-mono tabular-nums text-slate-500">
                       <div
-                        className="inline-flex items-center gap-1"
+                        className="inline-flex items-center gap-0.5"
                         title="Consigne verrouillée en lecture seule"
                       >
                         <button
@@ -1029,9 +1027,9 @@ export function DashboardView({
                           disabled
                           aria-disabled="true"
                           aria-label={`Baisser consigne ${state.zone1.name} (verrouillé)`}
-                          className="w-6 h-6 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
+                          className="w-5 h-5 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
                         >
-                          <Minus className="w-3 h-3" />
+                          <Minus className="w-2.5 h-2.5" />
                         </button>
                         <span className="font-semibold text-slate-900 px-0.5 whitespace-nowrap">
                           {state.zone1.targetRoomTemp.toFixed(1)} °C
@@ -1041,62 +1039,62 @@ export function DashboardView({
                           disabled
                           aria-disabled="true"
                           aria-label={`Augmenter consigne ${state.zone1.name} (verrouillé)`}
-                          className="w-6 h-6 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
+                          className="w-5 h-5 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
                         >
-                          <Plus className="w-3 h-3" />
+                          <Plus className="w-2.5 h-2.5" />
                         </button>
                       </div>
-                      <span className="whitespace-nowrap">Ret. {state.zone1.returnTemp.toFixed(1)}°</span>
+                      <span className="text-[10px] whitespace-nowrap">Ret.{state.zone1.returnTemp.toFixed(1)}°</span>
                     </div>
                   </div>
 
                   {/* Zone 2 */}
                   <div
-                    className={`border rounded-xl p-3.5 space-y-2.5 transition-colors ${
+                    className={`border rounded-xl p-2.5 sm:p-3 space-y-2 transition-colors ${
                       z2Active
                         ? 'bg-amber-50/40 border-amber-300'
                         : 'bg-slate-50 border-slate-200'
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start justify-between gap-1.5">
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-slate-900 truncate">
+                        <div className="text-[11.5px] font-semibold text-slate-900 truncate">
                           {state.zone2.name}
                         </div>
-                        <div className="text-[11px] text-slate-500">1 radiateur</div>
+                        <div className="text-[10.5px] text-slate-500">1 radiateur</div>
                       </div>
                       <span
-                        className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md shrink-0 ${
+                        className={`inline-flex items-center gap-1 text-[9.5px] font-semibold px-1.5 py-0.5 rounded-md shrink-0 ${
                           z2Active
                             ? 'bg-amber-100 text-amber-900'
                             : 'bg-slate-200 text-slate-600'
                         }`}
                       >
-                        <Flame className={`w-3 h-3 ${z2Active ? 'text-amber-600' : 'opacity-50'}`} />
-                        {z2Active ? 'Chauffe active' : 'En veille'}
+                        <Flame className={`w-2.5 h-2.5 ${z2Active ? 'text-amber-600' : 'opacity-50'}`} />
+                        {z2Active ? 'Chauffe' : 'Veille'}
                       </span>
                     </div>
 
-                    <div className="flex items-end justify-between gap-2">
+                    <div className="flex items-end justify-between gap-1.5">
                       <div>
-                        <div className="text-2xl font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
-                          {state.zone2.roomTemp.toFixed(1)} <span className="text-sm font-normal text-slate-500">°C</span>
+                        <div className="text-xl font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                          {state.zone2.roomTemp.toFixed(1)} <span className="text-xs font-normal text-slate-500">°C</span>
                         </div>
-                        <div className={`text-[11px] font-mono font-medium mt-0.5 whitespace-nowrap ${z2Delta.cls}`}>
+                        <div className={`text-[10.5px] font-mono font-medium mt-0.5 whitespace-nowrap ${z2Delta.cls}`}>
                           {z2Delta.text}
                         </div>
                       </div>
                       <div className="text-right font-mono tabular-nums shrink-0">
-                        <div className="text-[10px] font-sans text-slate-500">Départ eau</div>
-                        <div className="text-xs font-semibold text-sky-600 whitespace-nowrap">
+                        <div className="text-[9.5px] font-sans text-slate-500">Départ</div>
+                        <div className="text-[11px] font-semibold text-sky-600 whitespace-nowrap">
                           {state.zone2.flowTemp.toFixed(1)} °C
                         </div>
                       </div>
                     </div>
 
-                    <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums text-slate-500">
+                    <div className="pt-1.5 border-t border-slate-200/70 flex items-center justify-between gap-1 text-[10.5px] font-mono tabular-nums text-slate-500">
                       <div
-                        className="inline-flex items-center gap-1"
+                        className="inline-flex items-center gap-0.5"
                         title="Consigne verrouillée en lecture seule"
                       >
                         <button
@@ -1104,9 +1102,9 @@ export function DashboardView({
                           disabled
                           aria-disabled="true"
                           aria-label={`Baisser consigne ${state.zone2.name} (verrouillé)`}
-                          className="w-6 h-6 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
+                          className="w-5 h-5 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
                         >
-                          <Minus className="w-3 h-3" />
+                          <Minus className="w-2.5 h-2.5" />
                         </button>
                         <span className="font-semibold text-slate-900 px-0.5 whitespace-nowrap">
                           {state.zone2.targetRoomTemp.toFixed(1)} °C
@@ -1116,65 +1114,68 @@ export function DashboardView({
                           disabled
                           aria-disabled="true"
                           aria-label={`Augmenter consigne ${state.zone2.name} (verrouillé)`}
-                          className="w-6 h-6 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
+                          className="w-5 h-5 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
                         >
-                          <Plus className="w-3 h-3" />
+                          <Plus className="w-2.5 h-2.5" />
                         </button>
                       </div>
-                      <span className="whitespace-nowrap">Ret. {state.zone2.returnTemp.toFixed(1)}°</span>
+                      <span className="text-[10px] whitespace-nowrap">Ret.{state.zone2.returnTemp.toFixed(1)}°</span>
                     </div>
                   </div>
 
                   {/* Eau Chaude Sanitaire */}
                   <div
-                    className={`border rounded-xl p-3.5 space-y-2.5 transition-colors ${
+                    className={`border rounded-xl p-2.5 sm:p-3 space-y-2 transition-colors ${
                       dhwActive
                         ? 'bg-amber-50/40 border-amber-300'
                         : 'bg-slate-50 border-slate-200'
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start justify-between gap-1.5">
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-slate-900 flex items-center gap-1 truncate">
-                          <Droplets className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          <span className="truncate">Eau Chaude Sanitaire</span>
+                        <div className="text-[11.5px] font-semibold text-slate-900 flex items-center gap-1 truncate">
+                          <Droplets className="w-3 h-3 text-emerald-600 shrink-0" />
+                          <span className="truncate">Eau Chaude (ECS)</span>
                         </div>
-                        <div className="text-[11px] text-slate-500 whitespace-nowrap">
-                          Ballon {state.dhw.tankVolumeLiters} L · {state.dhw.mode === 'eco' ? 'Éco' : 'Normal'}
+                        <div className="text-[10.5px] text-slate-500 whitespace-nowrap">
+                          {state.dhw.tankVolumeLiters} L · {state.dhw.mode === 'eco' ? 'Éco' : 'Normal'}
                         </div>
                       </div>
                       <span
-                        className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md shrink-0 ${
+                        className={`inline-flex items-center gap-1 text-[9.5px] font-semibold px-1.5 py-0.5 rounded-md shrink-0 ${
                           dhwActive
                             ? 'bg-amber-100 text-amber-900'
                             : 'bg-slate-200 text-slate-600'
                         }`}
                       >
-                        <Flame className={`w-3 h-3 ${dhwActive ? 'text-amber-600' : 'opacity-50'}`} />
-                        {dhwActive ? 'Chauffe active' : 'En veille'}
+                        <Flame className={`w-2.5 h-2.5 ${dhwActive ? 'text-amber-600' : 'opacity-50'}`} />
+                        {dhwActive ? 'Chauffe' : 'Veille'}
                       </span>
                     </div>
 
-                    <div className="flex items-end justify-between gap-2">
+                    <div className="flex items-end justify-between gap-1.5">
                       <div>
-                        <div className="text-2xl font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
-                          {state.dhw.tankTemp.toFixed(1)} <span className="text-sm font-normal text-slate-500">°C</span>
+                        <div className="text-xl font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                          {state.dhw.tankTemp.toFixed(1)} <span className="text-xs font-normal text-slate-500">°C</span>
                         </div>
-                        <div className={`text-[11px] font-mono font-medium mt-0.5 whitespace-nowrap ${dhwDelta.cls}`}>
+                        <div className={`text-[10.5px] font-mono font-medium mt-0.5 whitespace-nowrap ${dhwDelta.cls}`}>
                           {dhwDelta.text}
                         </div>
                       </div>
-                      <div className="text-right font-mono tabular-nums shrink-0">
-                        <div className="text-[10px] font-sans text-slate-500">Boost</div>
-                        <div className="text-xs font-semibold text-slate-700 whitespace-nowrap">
+                      <div
+                        className="text-right font-mono tabular-nums shrink-0"
+                        title="Auto : maintien selon le planning FTC ; Actif : boost ECS forcé"
+                      >
+                        <div className="text-[9.5px] font-sans text-slate-500">Boost</div>
+                        <div className="text-[11px] font-semibold text-slate-700 whitespace-nowrap">
                           {state.dhw.forcedBoost ? 'Actif' : 'Auto'}
                         </div>
                       </div>
                     </div>
 
-                    <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums text-slate-500">
+                    <div className="pt-1.5 border-t border-slate-200/70 flex items-center justify-between gap-1 text-[10.5px] font-mono tabular-nums text-slate-500">
                       <div
-                        className="inline-flex items-center gap-1"
+                        className="inline-flex items-center gap-0.5"
                         title="Consigne ECS verrouillée en lecture seule"
                       >
                         <button
@@ -1182,9 +1183,9 @@ export function DashboardView({
                           disabled
                           aria-disabled="true"
                           aria-label="Baisser consigne ballon ECS (verrouillé)"
-                          className="w-6 h-6 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
+                          className="w-5 h-5 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
                         >
-                          <Minus className="w-3 h-3" />
+                          <Minus className="w-2.5 h-2.5" />
                         </button>
                         <span className="font-semibold text-slate-900 px-0.5 whitespace-nowrap">
                           {state.dhw.targetTankTemp.toFixed(0)} °C
@@ -1194,12 +1195,12 @@ export function DashboardView({
                           disabled
                           aria-disabled="true"
                           aria-label="Augmenter consigne ballon ECS (verrouillé)"
-                          className="w-6 h-6 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
+                          className="w-5 h-5 inline-flex items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed shrink-0"
                         >
-                          <Plus className="w-3 h-3" />
+                          <Plus className="w-2.5 h-2.5" />
                         </button>
                       </div>
-                      <span className="whitespace-nowrap">{dhwActive ? 'Charge ECS' : 'Maintien'}</span>
+                      <span className="text-[10px] whitespace-nowrap">{dhwActive ? 'Charge ECS' : 'Maintien'}</span>
                     </div>
                   </div>
                 </div>
@@ -1207,15 +1208,15 @@ export function DashboardView({
             })()}
 
             {/* Mini timeline 00h -> now */}
-            <div className="pt-2 border-t border-slate-100 space-y-2">
+            <div className="pt-2 border-t border-slate-100 space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-slate-800">
                   Chronologie du jour (00h00 → maintenant)
                 </span>
-                <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+                <div className="flex flex-wrap items-center gap-2.5 text-[10.5px] text-slate-500">
                   {(['heating_z1', 'heating_z2', 'heating_both', 'dhw', 'idle'] as ZoneStatRegime[]).map(
                     (r) => (
-                      <span key={r} className="inline-flex items-center gap-1">
+                      <span key={r} className="inline-flex items-center gap-1 whitespace-nowrap">
                         <span className={`w-2 h-2 rounded-xs ${REGIME_COLORS[r].dot}`} />
                         {REGIME_COLORS[r].label}
                       </span>
@@ -1227,8 +1228,8 @@ export function DashboardView({
               {timeline.length > 0 ? (
                 <>
                   <svg
-                    viewBox="0 0 800 28"
-                    className="w-full h-7 rounded-md overflow-hidden border border-slate-200 bg-slate-100"
+                    viewBox="0 0 800 26"
+                    className="w-full h-6 rounded-md overflow-hidden border border-slate-200 bg-slate-100"
                     role="img"
                     aria-label="Chronologie simplifiée de la journée"
                   >
@@ -1244,21 +1245,21 @@ export function DashboardView({
                             x={x}
                             y={0}
                             width={Math.max(1.5, w)}
-                            height={28}
+                            height={26}
                             fill={REGIME_COLORS[seg.regime]?.hex ?? '#CBD5E1'}
                           />
                         );
                       });
                     })()}
                   </svg>
-                  <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                  <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-400">
                     <span>{timeline[0].startLabel}</span>
                     <span>{timeline[Math.floor(timeline.length / 2)]?.startLabel ?? ''}</span>
                     <span>{timeline[timeline.length - 1].endLabel}</span>
                   </div>
                 </>
               ) : (
-                <div className="text-xs text-slate-500 py-2">
+                <div className="text-xs text-slate-500 py-1.5">
                   Chronologie disponible après réception des premiers intervalles du jour.
                 </div>
               )}
@@ -1266,11 +1267,11 @@ export function DashboardView({
           </div>
 
           {/* Quote-part du jour + Scénarios, réglages & pistes d'économies below Essentiel */}
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch flex-1">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
             {/* Quote-part Compact Card */}
-            <div className="md:col-span-7 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-3">
+            <div className="md:col-span-7 bg-white border border-slate-200 rounded-xl p-4 space-y-3 flex flex-col justify-between">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
                   <PieChart className="w-4 h-4 text-sky-600 shrink-0" />
                   Quote-part du jour
                 </h2>
@@ -1284,9 +1285,8 @@ export function DashboardView({
                 </button>
               </div>
 
-              <div className="flex flex-col sm:flex-row items-center gap-4 my-auto">
-                {/* Compact Donut */}
-                <svg viewBox="0 0 140 140" className="w-24 h-24 shrink-0" role="img" aria-label="Quote-part du jour">
+              <div className="flex items-center gap-3.5 my-auto">
+                <svg viewBox="0 0 140 140" className="w-20 h-20 shrink-0" role="img" aria-label="Quote-part du jour">
                   {nonZeroPie.length === 0 ? (
                     <circle
                       cx="70"
@@ -1349,16 +1349,16 @@ export function DashboardView({
                   </text>
                 </svg>
 
-                <div className="flex-1 w-full space-y-1.5 text-xs min-w-0">
+                <div className="flex-1 w-full space-y-1 text-[11.5px] min-w-0">
                   {pieSlices.map((s) => {
                     const pct = totalPieKwh > 0.01 ? (s.kwh / totalPieKwh) * 100 : 0;
                     return (
                       <div
                         key={s.regime}
-                        className="flex items-center justify-between gap-2 font-mono tabular-nums"
+                        className="flex items-center justify-between gap-1.5 font-mono tabular-nums"
                       >
                         <span className="inline-flex items-center gap-1.5 font-sans text-slate-700 truncate">
-                          <span className={`w-2.5 h-2.5 rounded-xs shrink-0 ${s.dot}`} />
+                          <span className={`w-2 h-2 rounded-xs shrink-0 ${s.dot}`} />
                           {s.label}
                         </span>
                         <span className="text-slate-900 font-semibold whitespace-nowrap shrink-0">
@@ -1375,22 +1375,22 @@ export function DashboardView({
             <button
               type="button"
               onClick={() => onNavigate('optimizer')}
-              className="md:col-span-5 w-full h-full bg-white border border-slate-200 hover:border-sky-300 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-3 text-left transition-colors group"
+              className="md:col-span-5 w-full h-full bg-white border border-slate-200 hover:border-sky-300 rounded-xl p-4 flex flex-col justify-between gap-2.5 text-left transition-colors group"
             >
               <div className="flex items-center justify-between gap-2 w-full">
-                <span className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
+                <span className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
                   <Compass className="w-4 h-4 text-emerald-600" />
                 </span>
                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 whitespace-nowrap">
                   Ouvrir
-                  <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+                  <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
                 </span>
               </div>
               <div className="space-y-1">
-                <div className="text-sm font-semibold text-slate-900 leading-snug">
+                <div className="text-xs sm:text-[13px] font-semibold text-slate-900 leading-snug">
                   Scénarios, réglages &amp; pistes d’économies
                 </div>
-                <div className="text-xs text-slate-500 leading-relaxed">
+                <div className="text-[11.5px] text-slate-500 leading-snug">
                   Simuler vos consignes et comparer l’impact €/jour
                 </div>
               </div>
@@ -1398,124 +1398,120 @@ export function DashboardView({
           </div>
         </div>
 
-        {/* Right 5 cols: Température extérieure · Aujourd'hui vs Hier */}
-        {(() => {
-          const todayVals = todayOut24.filter((v): v is number => v !== null);
-          const yestVals = yestOut24.filter((v): v is number => v !== null);
-          const todayAvg =
-            typeof todayStats?.outdoorAvg === 'number'
-              ? todayStats.outdoorAvg
-              : todayVals.length > 0
-              ? todayVals.reduce((a, b) => a + b, 0) / todayVals.length
-              : state.telemetry.outdoorTemp;
-          const todayMin =
-            typeof todayStats?.outdoorMin === 'number'
-              ? todayStats.outdoorMin
-              : todayVals.length > 0
-              ? Math.min(...todayVals)
-              : state.telemetry.outdoorTemp;
-          const todayMax =
-            typeof todayStats?.outdoorMax === 'number'
-              ? todayStats.outdoorMax
-              : todayVals.length > 0
-              ? Math.max(...todayVals)
-              : state.telemetry.outdoorTemp;
+        {/* Right 6 cols (moitié de page): Température extérieure (réduite de moitié en hauteur) + Suivi en temps réel */}
+        <div className="xl:col-span-6 flex flex-col gap-4">
+          {/* Température extérieure : Aujourd'hui vs Hier — compact (demi-hauteur) */}
+          {(() => {
+            const todayVals = todayOut24.filter((v): v is number => v !== null);
+            const yestVals = yestOut24.filter((v): v is number => v !== null);
+            const todayAvg =
+              typeof todayStats?.outdoorAvg === 'number'
+                ? todayStats.outdoorAvg
+                : todayVals.length > 0
+                ? todayVals.reduce((a, b) => a + b, 0) / todayVals.length
+                : state.telemetry.outdoorTemp;
+            const todayMin =
+              typeof todayStats?.outdoorMin === 'number'
+                ? todayStats.outdoorMin
+                : todayVals.length > 0
+                ? Math.min(...todayVals)
+                : state.telemetry.outdoorTemp;
+            const todayMax =
+              typeof todayStats?.outdoorMax === 'number'
+                ? todayStats.outdoorMax
+                : todayVals.length > 0
+                ? Math.max(...todayVals)
+                : state.telemetry.outdoorTemp;
 
-          const yestStats = state.yesterdayZoneStats;
-          const yestAvg =
-            typeof yestStats?.outdoorAvg === 'number'
-              ? yestStats.outdoorAvg
-              : yestVals.length > 0
-              ? yestVals.reduce((a, b) => a + b, 0) / yestVals.length
-              : null;
-          const yestMin =
-            typeof yestStats?.outdoorMin === 'number'
-              ? yestStats.outdoorMin
-              : yestVals.length > 0
-              ? Math.min(...yestVals)
-              : null;
-          const yestMax =
-            typeof yestStats?.outdoorMax === 'number'
-              ? yestStats.outdoorMax
-              : yestVals.length > 0
-              ? Math.max(...yestVals)
-              : null;
+            const yestStats = state.yesterdayZoneStats;
+            const yestAvg =
+              typeof yestStats?.outdoorAvg === 'number'
+                ? yestStats.outdoorAvg
+                : yestVals.length > 0
+                ? yestVals.reduce((a, b) => a + b, 0) / yestVals.length
+                : null;
+            const yestMin =
+              typeof yestStats?.outdoorMin === 'number'
+                ? yestStats.outdoorMin
+                : yestVals.length > 0
+                ? Math.min(...yestVals)
+                : null;
+            const yestMax =
+              typeof yestStats?.outdoorMax === 'number'
+                ? yestStats.outdoorMax
+                : yestVals.length > 0
+                ? Math.max(...yestVals)
+                : null;
 
-          const yestSameHour = yestOut24[currentParisHour];
-          const deltaNowVsYest =
-            yestSameHour !== null ? state.telemetry.outdoorTemp - yestSameHour : null;
+            const yestSameHour = yestOut24[currentParisHour];
+            const deltaNowVsYest =
+              yestSameHour !== null ? state.telemetry.outdoorTemp - yestSameHour : null;
 
-          const allVals = [...todayVals, ...yestVals, state.telemetry.outdoorTemp];
-          const rawMin = allVals.length > 0 ? Math.min(...allVals) : 0;
-          const rawMax = allVals.length > 0 ? Math.max(...allVals) : 10;
-          const yMin = Math.floor(rawMin - 1);
-          const yMax = Math.max(yMin + 4, Math.ceil(rawMax + 1));
-          const yMid = Math.round((yMin + yMax) / 2);
+            const allVals = [...todayVals, ...yestVals, state.telemetry.outdoorTemp];
+            const rawMin = allVals.length > 0 ? Math.min(...allVals) : 0;
+            const rawMax = allVals.length > 0 ? Math.max(...allVals) : 10;
+            const yMin = Math.floor(rawMin - 1);
+            const yMax = Math.max(yMin + 4, Math.ceil(rawMax + 1));
+            const yMid = Math.round((yMin + yMax) / 2);
 
-          const svgW = 520;
-          const svgH = 188;
-          const padL = 34;
-          const padR = 12;
-          const padT = 12;
-          const padB = 24;
-          const plotW = svgW - padL - padR;
-          const plotH = svgH - padT - padB;
-          const baseY = padT + plotH;
+            const svgW = 540;
+            const svgH = 104;
+            const padL = 32;
+            const padR = 10;
+            const padT = 8;
+            const padB = 18;
+            const plotW = svgW - padL - padR;
+            const plotH = svgH - padT - padB;
+            const baseY = padT + plotH;
 
-          const xForHour = (h: number) => padL + (h / 23) * plotW;
-          const yForTemp = (t: number) => padT + plotH - ((t - yMin) / (yMax - yMin)) * plotH;
+            const xForHour = (h: number) => padL + (h / 23) * plotW;
+            const yForTemp = (t: number) => padT + plotH - ((t - yMin) / (yMax - yMin)) * plotH;
 
-          const buildRuns = (arr: (number | null)[]) => {
-            const runs: Array<{ line: string; area: string; pts: Array<{ h: number; x: number; y: number; v: number }> }> = [];
-            let cur: Array<{ h: number; x: number; y: number; v: number }> = [];
-            const flush = () => {
-              if (cur.length === 0) return;
-              const line =
-                cur.length >= 2
-                  ? cur.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
-                  : `${cur[0].x.toFixed(1)},${cur[0].y.toFixed(1)} ${(cur[0].x + 3).toFixed(1)},${cur[0].y.toFixed(1)}`;
-              const first = cur[0];
-              const last = cur[cur.length - 1];
-              const area = `${first.x.toFixed(1)},${baseY.toFixed(1)} ${line} ${last.x.toFixed(1)},${baseY.toFixed(1)}`;
-              runs.push({ line, area, pts: cur });
-              cur = [];
+            const buildRuns = (arr: (number | null)[]) => {
+              const runs: Array<{ line: string; area: string; pts: Array<{ h: number; x: number; y: number; v: number }> }> = [];
+              let cur: Array<{ h: number; x: number; y: number; v: number }> = [];
+              const flush = () => {
+                if (cur.length === 0) return;
+                const line =
+                  cur.length >= 2
+                    ? cur.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
+                    : `${cur[0].x.toFixed(1)},${cur[0].y.toFixed(1)} ${(cur[0].x + 3).toFixed(1)},${cur[0].y.toFixed(1)}`;
+                const first = cur[0];
+                const last = cur[cur.length - 1];
+                const area = `${first.x.toFixed(1)},${baseY.toFixed(1)} ${line} ${last.x.toFixed(1)},${baseY.toFixed(1)}`;
+                runs.push({ line, area, pts: cur });
+                cur = [];
+              };
+              arr.forEach((v, h) => {
+                if (v !== null && Number.isFinite(v)) {
+                  cur.push({ h, x: xForHour(h), y: yForTemp(v), v });
+                } else {
+                  flush();
+                }
+              });
+              flush();
+              return runs;
             };
-            arr.forEach((v, h) => {
-              if (v !== null && Number.isFinite(v)) {
-                cur.push({ h, x: xForHour(h), y: yForTemp(v), v });
-              } else {
-                flush();
-              }
-            });
-            flush();
-            return runs;
-          };
 
-          const todayRuns = buildRuns(todayOut24);
-          const yestRuns = buildRuns(yestOut24);
-          const lastTodayPt = todayRuns.length > 0 ? todayRuns[todayRuns.length - 1].pts.slice(-1)[0] : null;
+            const todayRuns = buildRuns(todayOut24);
+            const yestRuns = buildRuns(yestOut24);
+            const lastTodayPt = todayRuns.length > 0 ? todayRuns[todayRuns.length - 1].pts.slice(-1)[0] : null;
 
-          const activeHour = hoveredOutHour;
-          const activeTodayVal = activeHour !== null ? todayOut24[activeHour] : null;
-          const activeYestVal = activeHour !== null ? yestOut24[activeHour] : null;
-          const activeHourDelta =
-            activeTodayVal !== null && activeYestVal !== null
-              ? activeTodayVal - activeYestVal
-              : null;
+            const activeHour = hoveredOutHour;
+            const activeTodayVal = activeHour !== null ? todayOut24[activeHour] : null;
+            const activeYestVal = activeHour !== null ? yestOut24[activeHour] : null;
+            const activeHourDelta =
+              activeTodayVal !== null && activeYestVal !== null
+                ? activeTodayVal - activeYestVal
+                : null;
 
-          return (
-            <div className="xl:col-span-5 bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-4">
-              <div className="space-y-4 flex-1 flex flex-col">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="w-2.5 h-2.5 rounded-full bg-sky-500 shrink-0" />
-                    <div className="min-w-0">
-                      <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-                        <Thermometer className="w-4 h-4 text-sky-600 shrink-0" />
-                        <span>Température extérieure · Aujourd’hui vs Hier</span>
-                      </h2>
-                    </div>
-                  </div>
+            return (
+              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                    <Thermometer className="w-4 h-4 text-sky-600 shrink-0" />
+                    <span>Température extérieure · Aujourd’hui vs Hier</span>
+                  </h2>
                   <div className="flex items-center gap-3 text-[11px] font-medium text-slate-600 shrink-0">
                     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                       <span className="w-3 h-0.5 bg-sky-500 rounded-full" />
@@ -1528,50 +1524,50 @@ export function DashboardView({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 sm:p-3 space-y-0.5 min-w-0">
-                    <div className="text-[10.5px] font-semibold text-slate-500 whitespace-nowrap">
-                      Actuelle
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 flex items-baseline justify-between gap-1.5 min-w-0">
+                    <div className="min-w-0">
+                      <div className="text-[10.5px] font-semibold text-slate-500 whitespace-nowrap">Actuelle</div>
+                      <div className="text-[10px] font-mono text-slate-500 whitespace-nowrap truncate">
+                        {deltaNowVsYest !== null
+                          ? `${deltaNowVsYest >= 0 ? '+' : ''}${deltaNowVsYest.toFixed(1)}° vs ${String(currentParisHour).padStart(2, '0')}h`
+                          : 'Direct'}
+                      </div>
                     </div>
-                    <div className="text-lg font-mono font-semibold tabular-nums text-sky-600 whitespace-nowrap">
+                    <div className="text-base sm:text-lg font-mono font-semibold tabular-nums text-sky-600 whitespace-nowrap shrink-0">
                       {state.telemetry.outdoorTemp.toFixed(1)} °C
                     </div>
-                    <div className="text-[10px] font-mono text-slate-500 whitespace-nowrap truncate">
-                      {deltaNowVsYest !== null
-                        ? `${deltaNowVsYest >= 0 ? '+' : ''}${deltaNowVsYest.toFixed(1)}° vs hier ${String(currentParisHour).padStart(2, '0')}h`
-                        : 'En direct'}
-                    </div>
                   </div>
 
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 sm:p-3 space-y-0.5 min-w-0">
-                    <div className="text-[10.5px] font-semibold text-slate-500 whitespace-nowrap">
-                      Moy. aujourd’hui
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 flex items-baseline justify-between gap-1.5 min-w-0">
+                    <div className="min-w-0">
+                      <div className="text-[10.5px] font-semibold text-slate-500 whitespace-nowrap">Moy. auj.</div>
+                      <div className="text-[10px] font-mono text-slate-500 whitespace-nowrap truncate">
+                        {todayMin.toFixed(1)}° / {todayMax.toFixed(1)}°
+                      </div>
                     </div>
-                    <div className="text-lg font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                    <div className="text-base sm:text-lg font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap shrink-0">
                       {todayAvg.toFixed(1)} °C
                     </div>
-                    <div className="text-[10px] font-mono text-slate-500 whitespace-nowrap truncate">
-                      {todayMin.toFixed(1)}° / {todayMax.toFixed(1)}°
-                    </div>
                   </div>
 
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 sm:p-3 space-y-0.5 min-w-0">
-                    <div className="text-[10.5px] font-semibold text-slate-500 whitespace-nowrap">
-                      Moy. hier
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 flex items-baseline justify-between gap-1.5 min-w-0">
+                    <div className="min-w-0">
+                      <div className="text-[10.5px] font-semibold text-slate-500 whitespace-nowrap">Moy. hier</div>
+                      <div className="text-[10px] font-mono text-slate-500 whitespace-nowrap truncate">
+                        {yestMin !== null && yestMax !== null
+                          ? `${yestMin.toFixed(1)}° / ${yestMax.toFixed(1)}°`
+                          : '—'}
+                      </div>
                     </div>
-                    <div className="text-lg font-mono font-semibold tabular-nums text-slate-600 whitespace-nowrap">
+                    <div className="text-base sm:text-lg font-mono font-semibold tabular-nums text-slate-600 whitespace-nowrap shrink-0">
                       {yestAvg !== null ? `${yestAvg.toFixed(1)} °C` : '—'}
-                    </div>
-                    <div className="text-[10px] font-mono text-slate-500 whitespace-nowrap truncate">
-                      {yestMin !== null && yestMax !== null
-                        ? `${yestMin.toFixed(1)}° / ${yestMax.toFixed(1)}°`
-                        : 'Indisponible'}
                     </div>
                   </div>
                 </div>
 
-                <div className="space-y-1.5 flex-1 flex flex-col justify-end">
-                  <div className="h-5 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
+                <div className="space-y-1">
+                  <div className="h-4 flex items-center justify-between text-[10.5px] font-mono tabular-nums text-slate-500">
                     {activeHour !== null ? (
                       <>
                         <span className="font-semibold text-slate-800 whitespace-nowrap">
@@ -1602,7 +1598,7 @@ export function DashboardView({
 
                   <svg
                     viewBox={`0 0 ${svgW} ${svgH}`}
-                    className="w-full flex-1 min-h-[175px] max-h-[250px] select-none overflow-visible"
+                    className="w-full h-[94px] select-none overflow-visible"
                     role="img"
                     aria-label="Comparaison des températures extérieures aujourd’hui et hier"
                     onMouseLeave={() => setHoveredOutHour(null)}
@@ -1628,10 +1624,10 @@ export function DashboardView({
                             strokeDasharray="3 3"
                           />
                           <text
-                            x={padL - 6}
+                            x={padL - 5}
                             y={y + 3.5}
                             textAnchor="end"
-                            className="fill-slate-400 text-[10px] font-mono"
+                            className="fill-slate-400 text-[9.5px] font-mono"
                           >
                             {tVal}°
                           </text>
@@ -1656,9 +1652,9 @@ export function DashboardView({
                       <text
                         key={hTick}
                         x={xForHour(hTick)}
-                        y={svgH - 4}
+                        y={svgH - 3}
                         textAnchor={hTick === 0 ? 'start' : hTick === 23 ? 'end' : 'middle'}
-                        className="fill-slate-400 text-[10px] font-mono"
+                        className="fill-slate-400 text-[9.5px] font-mono"
                       >
                         {String(hTick).padStart(2, '0')}h
                       </text>
@@ -1683,7 +1679,7 @@ export function DashboardView({
                         points={run.line}
                         fill="none"
                         stroke="#94A3B8"
-                        strokeWidth="1.9"
+                        strokeWidth="1.8"
                         strokeDasharray="4 3"
                         strokeLinecap="round"
                         strokeLinejoin="round"
@@ -1697,7 +1693,7 @@ export function DashboardView({
                           points={run.line}
                           fill="none"
                           stroke="#0EA5E9"
-                          strokeWidth="2.4"
+                          strokeWidth="2.2"
                           strokeLinecap="round"
                           strokeLinejoin="round"
                         />
@@ -1708,10 +1704,10 @@ export function DashboardView({
                       <circle
                         cx={lastTodayPt.x}
                         cy={lastTodayPt.y}
-                        r="3.5"
+                        r="3"
                         fill="#0EA5E9"
                         stroke="var(--chart-dot-stroke)"
-                        strokeWidth="1.4"
+                        strokeWidth="1.2"
                       />
                     )}
 
@@ -1730,20 +1726,20 @@ export function DashboardView({
                           <circle
                             cx={xForHour(activeHour)}
                             cy={yForTemp(activeYestVal)}
-                            r="3.5"
+                            r="3"
                             fill="#94A3B8"
                             stroke="var(--chart-dot-stroke)"
-                            strokeWidth="1.3"
+                            strokeWidth="1.2"
                           />
                         )}
                         {activeTodayVal !== null && (
                           <circle
                             cx={xForHour(activeHour)}
                             cy={yForTemp(activeTodayVal)}
-                            r="4"
+                            r="3.5"
                             fill="#0EA5E9"
                             stroke="var(--chart-dot-stroke)"
-                            strokeWidth="1.5"
+                            strokeWidth="1.4"
                           />
                         )}
                       </g>
@@ -1768,441 +1764,435 @@ export function DashboardView({
                     })}
                   </svg>
                 </div>
+
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-600 font-mono tabular-nums whitespace-nowrap">
+                    {yestAvg !== null
+                      ? `Écart moyen : ${todayAvg - yestAvg >= 0 ? '+' : ''}${(todayAvg - yestAvg).toFixed(1)} °C vs hier`
+                      : 'Comparaison complète dès J-1'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('history')}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap shrink-0"
+                  >
+                    Historique complet
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Suivi en temps réel · Puissance électrique & thermique (moitié de page en largeur, ratio hauteur/largeur conservé) */}
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                  <Activity className="w-4 h-4 text-sky-600 shrink-0" />
+                  Suivi en temps réel · Puissance électrique &amp; thermique
+                </h2>
+                <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                  Toutes les {state.connection.pollingIntervalSec}s ·{' '}
+                  {state.tariff.plan === 'base'
+                    ? `Tarif Base (${state.tariff.basePriceEur.toFixed(4)} €/kWh)`
+                    : 'Zones bleutées = Heures Creuses'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('realtime')}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap shrink-0"
+              >
+                Ouvrir Temps réel
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <RealtimePowerChart samples={state.realtimeSeries} compact />
+          </div>
+        </div>
+      </div>
+
+      {/* Row 3: Résumés compacts Saisie & J-1 (50%) + Objectifs annuels (50%) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+        {/* Left 6 cols: Saisie & J-1 · Verdict & Comparatif (résumé compact) */}
+        {(() => {
+          const effectiveCompMode =
+            dayCompMode === 'extra' && verdictDayExtra?.ready ? 'extra' : 'refs';
+          const verdictColor =
+            verdictDay?.verdict === "Moins cher que d'habitude"
+              ? 'bg-emerald-100 text-emerald-800'
+              : verdictDay?.verdict === "Plus cher que d'habitude"
+              ? 'bg-red-100 text-red-700'
+              : 'bg-amber-100 text-amber-900';
+          const VerdictIcon =
+            verdictDay?.verdict === "Moins cher que d'habitude"
+              ? TrendingDown
+              : verdictDay?.verdict === "Plus cher que d'habitude"
+              ? TrendingUp
+              : Minus;
+
+          return (
+            <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-3">
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                        <CalendarPlus className="w-4 h-4 text-emerald-600 shrink-0" />
+                        Saisie &amp; J-1 · Verdict &amp; Comparatif
+                      </h2>
+                      <p className="text-xs text-slate-500 truncate">
+                        {yestHasEdf
+                          ? `Hier (${fmtDateFr(yestIso)}) complet`
+                          : yestHasPacOnly
+                          ? `Hier (${fmtDateFr(yestIso)}) PAC seul · EDF à saisir`
+                          : `Hier (${fmtDateFr(yestIso)}) non saisi`}
+                        {verdictDay ? ` · Relevé du ${fmtDateFr(verdictDay.date)}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {verdictDay?.verdict && (
+                      <span
+                        className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md whitespace-nowrap ${verdictColor}`}
+                      >
+                        <VerdictIcon className="w-3 h-3 shrink-0" />
+                        {verdictDay.verdict}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectSuiviDate?.(yestIso);
+                        onNavigate('suivi_entry');
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        !yestHasEdf
+                          ? 'bg-sky-700 text-white hover:bg-sky-800'
+                          : 'border border-slate-200 text-emerald-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {!yestHasEdf ? 'Compléter J-1' : 'Saisie & J-1'}
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {cloudConfigured &&
+                  !cloudConnected &&
+                  onConnectCloud &&
+                  (!hasN1Ref || (latestEntryDate && latestEntryDate <= '2026-11-18')) && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+                      <span className="leading-snug">
+                        Local au <strong>{latestEntryDate ? fmtDateFr(latestEntryDate) : '18/11/2026'}</strong> · synchronisez Firebase.
+                      </span>
+                      <button
+                        type="button"
+                        disabled={cloudSyncing}
+                        onClick={() => void onConnectCloud()}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-teal-700 px-2 py-1 text-[11px] font-semibold text-white hover:bg-teal-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        {cloudSyncing ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Cloud className="w-3 h-3" />
+                        )}
+                        Synchroniser
+                      </button>
+                    </div>
+                  )}
+
+                {cloudError && (
+                  <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[11px] text-red-700">
+                    {cloudError}
+                  </div>
+                )}
+
+                {verdictDay ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-center">
+                    <div className="sm:col-span-5 space-y-1.5">
+                      <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-600 whitespace-nowrap">Dépense EDF</div>
+                          <div
+                            className={`text-[10.5px] font-mono whitespace-nowrap truncate ${
+                              verdictDay.eco_n1 === null
+                                ? 'text-slate-500'
+                                : verdictDay.eco_n1 >= 0
+                                ? 'text-emerald-700'
+                                : 'text-red-700'
+                            }`}
+                          >
+                            {verdictDay.eco_n1 !== null
+                              ? `${frNum(-verdictDay.eco_n1, 2, true)} € vs N-1`
+                              : `${verdictDay.entry.edf_kwh !== null ? `${frNum(verdictDay.entry.edf_kwh, 1)} kWh` : '—'}`}
+                          </div>
+                        </div>
+                        <div className="text-base font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap shrink-0">
+                          {frNum(verdictDay.depense, 2)} €
+                        </div>
+                      </div>
+
+                      <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-600 whitespace-nowrap">Réf. N-1</div>
+                          <div
+                            className={`text-[10.5px] font-mono whitespace-nowrap truncate ${
+                              verdictDay.benef_n1 === null
+                                ? 'text-slate-500'
+                                : verdictDay.benef_n1 >= 0
+                                ? 'text-emerald-700'
+                                : 'text-red-700'
+                            }`}
+                          >
+                            {verdictDay.benef_n1 !== null
+                              ? `${frNum(-verdictDay.benef_n1 * 100, 0, true)} % vs N-1`
+                              : 'Gaz + élec'}
+                          </div>
+                        </div>
+                        <div className="text-base font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap shrink-0">
+                          {verdictDay.ref_n1 !== null ? `${frNum(verdictDay.ref_n1, 2)} €` : '—'}
+                        </div>
+                      </div>
+
+                      <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-600 whitespace-nowrap">COP réel</div>
+                          <div className="text-[10.5px] font-mono text-slate-500 whitespace-nowrap truncate">
+                            Cible {frNum(reference.params.cop_cible, 1)} · Gaz {frNum(suiviModel.kpi.cop_rentab, 2)}
+                          </div>
+                        </div>
+                        <div
+                          className={`text-base font-mono font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                            verdictDay.cop === null
+                              ? 'text-slate-400'
+                              : verdictDay.cop >= reference.params.cop_cible
+                              ? 'text-emerald-600'
+                              : verdictDay.cop >= suiviModel.kpi.cop_rentab
+                              ? 'text-amber-600'
+                              : 'text-red-600'
+                          }`}
+                        >
+                          {frNum(verdictDay.cop, 2)}
+                        </div>
+                      </div>
+
+                      <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-600 whitespace-nowrap">T° ext.</div>
+                          <div className="text-[10.5px] font-mono text-slate-500 whitespace-nowrap truncate">
+                            {verdictDay.temp_ref !== null
+                              ? `Hab. ${frNum(verdictDay.temp_ref, 1)} °C`
+                              : 'Moy. jour'}
+                          </div>
+                        </div>
+                        <div className="text-base font-mono font-semibold tabular-nums text-sky-600 whitespace-nowrap shrink-0">
+                          {verdictDay.entry.temp !== null ? `${frNum(verdictDay.entry.temp, 1)} °C` : '—'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="sm:col-span-7 space-y-1.5 min-w-0">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[11px] font-semibold text-slate-700 truncate">
+                          {effectiveCompMode === 'extra' && verdictDayExtra?.ready
+                            ? `À ${frNum(verdictDayExtra.tempToday, 1)} °C (€ TTC)`
+                            : 'EDF vs références (€)'}
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {verdictDayExtra?.ready && (
+                            <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[10.5px] font-medium">
+                              <button
+                                type="button"
+                                onClick={() => setDayCompMode('extra')}
+                                className={`rounded px-1.5 py-0.5 transition whitespace-nowrap ${
+                                  effectiveCompMode === 'extra'
+                                    ? 'bg-white text-slate-900 shadow-xs'
+                                    : 'text-slate-500 hover:text-slate-800'
+                                }`}
+                              >
+                                À T° =
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDayCompMode('refs')}
+                                className={`rounded px-1.5 py-0.5 transition whitespace-nowrap ${
+                                  effectiveCompMode === 'refs'
+                                    ? 'bg-white text-slate-900 shadow-xs'
+                                    : 'text-slate-500 hover:text-slate-800'
+                                }`}
+                              >
+                                N-1/2/3
+                              </button>
+                            </div>
+                          )}
+                          <ChartZoomButton
+                            onClick={() =>
+                              setZoomedChart(
+                                effectiveCompMode === 'extra' && verdictDayExtra?.ready
+                                  ? 'day_extra'
+                                  : 'day_comp'
+                              )
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      {effectiveCompMode === 'extra' && verdictDayExtra?.ready ? (
+                        <ExtraComparisonChart extra={verdictDayExtra} compact />
+                      ) : (
+                        <DayComparisonChart day={verdictDay} model={suiviModel} compact />
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 p-4 text-center text-xs text-slate-500">
+                    Aucune journée avec énergie EDF saisie pour l’instant.
+                  </div>
+                )}
               </div>
 
-              <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="text-slate-600 font-mono tabular-nums whitespace-nowrap">
-                  {yestAvg !== null
-                    ? `Écart moyen : ${todayAvg - yestAvg >= 0 ? '+' : ''}${(todayAvg - yestAvg).toFixed(1)} °C vs hier`
-                    : 'Comparaison complète dès J-1'}
+              <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+                <span className="text-slate-500 font-mono tabular-nums whitespace-nowrap">
+                  {entriesCount} journée(s) · {suiviModel.params.pe.toFixed(4)} €/kWh
                 </span>
                 <button
                   type="button"
-                  onClick={() => onNavigate('history')}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap shrink-0"
+                  onClick={() => onNavigate('suivi_journal')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline whitespace-nowrap shrink-0"
                 >
-                  Historique complet
+                  Journal complet
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
           );
         })()}
-      </div>
 
-      {/* Row 3: Suivi en temps réel · Puissance électrique & thermique */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-2 mb-4">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-              <Activity className="w-4 h-4 text-sky-600" />
-              Suivi en temps réel · Puissance électrique &amp; thermique
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Échantillonnage continu toutes les {state.connection.pollingIntervalSec} secondes ·{' '}
-              {state.tariff.plan === 'base'
-                ? `Tarif Base (${state.tariff.basePriceEur.toFixed(4)} €/kWh)`
-                : 'Les zones bleutées indiquent les Heures Creuses'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('realtime')}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap"
-          >
-            Ouvrir Temps réel
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-        <RealtimePowerChart samples={state.realtimeSeries} />
-      </div>
+        {/* Right 6 cols: Objectifs · Économies & Bénéfice N-1 (résumé compact) */}
+        {(() => {
+          const k = suiviModel.kpi;
+          const ecoProgress =
+            k.eco_cumul !== null && k.obj_eur > 0
+              ? Math.max(0, Math.min(100, (k.eco_cumul / k.obj_eur) * 100))
+              : 0;
+          const benProgress =
+            k.benef_cumul !== null && k.obj_pct > 0
+              ? Math.max(0, Math.min(100, (k.benef_cumul / k.obj_pct) * 100))
+              : 0;
 
-      {/* Row 4: Saisie & J-1 · Verdict & Comparatif (pleine largeur pour éviter tout renvoi à la ligne) */}
-      {(() => {
-        const effectiveCompMode =
-          dayCompMode === 'extra' && verdictDayExtra?.ready ? 'extra' : 'refs';
-        const verdictColor =
-          verdictDay?.verdict === "Moins cher que d'habitude"
-            ? 'bg-emerald-100 text-emerald-800'
-            : verdictDay?.verdict === "Plus cher que d'habitude"
-            ? 'bg-red-100 text-red-700'
-            : 'bg-amber-100 text-amber-900';
-        const VerdictIcon =
-          verdictDay?.verdict === "Moins cher que d'habitude"
-            ? TrendingDown
-            : verdictDay?.verdict === "Plus cher que d'habitude"
-            ? TrendingUp
-            : Minus;
-
-        return (
-          <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
-                <div className="min-w-0">
-                  <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                    <CalendarPlus className="w-4 h-4 text-emerald-600 shrink-0" />
-                    Saisie &amp; J-1 · Verdict &amp; Comparatif
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    {yestHasEdf
-                      ? `Hier (${fmtDateFr(yestIso)}) complet`
-                      : yestHasPacOnly
-                      ? `Hier (${fmtDateFr(yestIso)}) pré-rempli PAC · EDF à saisir`
-                      : `Hier (${fmtDateFr(yestIso)}) non saisi`}
-                    {verdictDay ? ` · Verdict du ${fmtDateFr(verdictDay.date)}` : ''}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2.5 shrink-0">
-                {verdictDay?.verdict && (
-                  <span
-                    className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-md whitespace-nowrap ${verdictColor}`}
-                  >
-                    <VerdictIcon className="w-3.5 h-3.5 shrink-0" />
-                    {verdictDay.verdict}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSelectSuiviDate?.(yestIso);
-                    onNavigate('suivi_entry');
-                  }}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                    !yestHasEdf
-                      ? 'bg-sky-700 text-white hover:bg-sky-800'
-                      : 'border border-slate-200 text-emerald-700 hover:bg-slate-50'
-                  }`}
-                >
-                  {!yestHasEdf ? 'Compléter J-1' : 'Saisie & J-1'}
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {cloudConfigured &&
-              !cloudConnected &&
-              onConnectCloud &&
-              (!hasN1Ref || (latestEntryDate && latestEntryDate <= '2026-11-18')) && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
-                  <span className="leading-snug">
-                    Données locales au <strong>{latestEntryDate ? fmtDateFr(latestEntryDate) : '18/11/2026'}</strong> · synchronisez Google Firebase.
-                  </span>
-                  <button
-                    type="button"
-                    disabled={cloudSyncing}
-                    onClick={() => void onConnectCloud()}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-teal-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    {cloudSyncing ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Cloud className="w-3.5 h-3.5" />
-                    )}
-                    Synchroniser Google
-                  </button>
-                </div>
-              )}
-
-            {cloudError && (
-              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700">
-                {cloudError}
-              </div>
-            )}
-
-            {verdictDay ? (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                {/* Left 5 cols: 2x2 non-wrapping KPI cards */}
-                <div className="lg:col-span-5 space-y-3">
-                  <div className="text-xs font-medium text-slate-600">
-                    Relevé du <strong className="font-mono-num text-slate-900">{fmtDateFr(verdictDay.date)}</strong>
-                    {cloudConnected && cloudUserEmail ? (
-                      <span className="text-slate-400"> · Cloud actif</span>
-                    ) : null}
+          return (
+            <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-3">
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                      <Target className="w-4 h-4 text-emerald-600 shrink-0" />
+                      Objectifs · Économies &amp; Bénéfice N-1
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Gain annuel € et % vs année N-1
+                    </p>
                   </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-0.5 min-w-0">
-                      <div className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
-                        Dépense EDF
-                      </div>
-                      <div className="text-xl font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
-                        {frNum(verdictDay.depense, 2)} €
-                      </div>
-                      <div
-                        className={`text-[11px] font-mono whitespace-nowrap truncate ${
-                          verdictDay.eco_n1 === null
-                            ? 'text-slate-500'
-                            : verdictDay.eco_n1 >= 0
-                            ? 'text-emerald-700'
-                            : 'text-red-700'
-                        }`}
-                      >
-                        {verdictDay.eco_n1 !== null
-                          ? `${frNum(-verdictDay.eco_n1, 2, true)} € vs N-1`
-                          : `${verdictDay.entry.edf_kwh !== null ? `${frNum(verdictDay.entry.edf_kwh, 1)} kWh` : '—'}`}
-                      </div>
-                    </div>
-
-                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-0.5 min-w-0">
-                      <div className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
-                        Réf. N-1
-                      </div>
-                      <div className="text-xl font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
-                        {verdictDay.ref_n1 !== null ? `${frNum(verdictDay.ref_n1, 2)} €` : '—'}
-                      </div>
-                      <div
-                        className={`text-[11px] font-mono whitespace-nowrap truncate ${
-                          verdictDay.benef_n1 === null
-                            ? 'text-slate-500'
-                            : verdictDay.benef_n1 >= 0
-                            ? 'text-emerald-700'
-                            : 'text-red-700'
-                        }`}
-                      >
-                        {verdictDay.benef_n1 !== null
-                          ? `${frNum(-verdictDay.benef_n1 * 100, 0, true)} % vs N-1`
-                          : 'Gaz + élec'}
-                      </div>
-                    </div>
-
-                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-0.5 min-w-0">
-                      <div className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
-                        COP réel
-                      </div>
-                      <div
-                        className={`text-xl font-mono font-semibold tabular-nums whitespace-nowrap ${
-                          verdictDay.cop === null
-                            ? 'text-slate-400'
-                            : verdictDay.cop >= reference.params.cop_cible
-                            ? 'text-emerald-600'
-                            : verdictDay.cop >= suiviModel.kpi.cop_rentab
-                            ? 'text-amber-600'
-                            : 'text-red-600'
-                        }`}
-                      >
-                        {frNum(verdictDay.cop, 2)}
-                      </div>
-                      <div className="text-[11px] font-mono text-slate-500 whitespace-nowrap truncate">
-                        Cible {frNum(reference.params.cop_cible, 1)} · Gaz {frNum(suiviModel.kpi.cop_rentab, 2)}
-                      </div>
-                    </div>
-
-                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-0.5 min-w-0">
-                      <div className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
-                        T° ext.
-                      </div>
-                      <div className="text-xl font-mono font-semibold tabular-nums text-sky-600 whitespace-nowrap">
-                        {verdictDay.entry.temp !== null ? `${frNum(verdictDay.entry.temp, 1)} °C` : '—'}
-                      </div>
-                      <div className="text-[11px] font-mono text-slate-500 whitespace-nowrap truncate">
-                        {verdictDay.temp_ref !== null
-                          ? `Hab. ${frNum(verdictDay.temp_ref, 1)} °C`
-                          : 'Moy. jour'}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Right 7 cols: Comparison chart */}
-                <div className="lg:col-span-7 space-y-2 min-w-0">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-800">
-                      {effectiveCompMode === 'extra' && verdictDayExtra?.ready
-                        ? `Comparatif à ${frNum(verdictDayExtra.tempToday, 1)} °C (€ TTC)`
-                        : 'Jour saisi (EDF) vs références (€)'}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      {verdictDayExtra?.ready && (
-                        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-medium">
-                          <button
-                            type="button"
-                            onClick={() => setDayCompMode('extra')}
-                            className={`rounded-md px-2 py-0.5 transition whitespace-nowrap ${
-                              effectiveCompMode === 'extra'
-                                ? 'bg-white text-slate-900 shadow-xs'
-                                : 'text-slate-500 hover:text-slate-800'
-                            }`}
-                          >
-                            À T° égale
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDayCompMode('refs')}
-                            className={`rounded-md px-2 py-0.5 transition whitespace-nowrap ${
-                              effectiveCompMode === 'refs'
-                                ? 'bg-white text-slate-900 shadow-xs'
-                                : 'text-slate-500 hover:text-slate-800'
-                            }`}
-                          >
-                            N-1 / N-2 / N-3
-                          </button>
-                        </div>
-                      )}
-                      <ChartZoomButton
-                        onClick={() =>
-                          setZoomedChart(
-                            effectiveCompMode === 'extra' && verdictDayExtra?.ready
-                              ? 'day_extra'
-                              : 'day_comp'
-                          )
-                        }
-                      />
-                    </div>
-                  </div>
-
-                  {effectiveCompMode === 'extra' && verdictDayExtra?.ready ? (
-                    <ExtraComparisonChart extra={verdictDayExtra} />
-                  ) : (
-                    <DayComparisonChart day={verdictDay} model={suiviModel} />
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 p-6 text-center text-xs text-slate-500">
-                Aucune journée avec énergie EDF saisie pour l’instant.
-              </div>
-            )}
-
-            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="text-slate-500 font-mono tabular-nums whitespace-nowrap">
-                {entriesCount} journée(s) enregistrée(s) · {suiviModel.params.pe.toFixed(4)} €/kWh
-              </span>
-              <button
-                type="button"
-                onClick={() => onNavigate('suivi_journal')}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline whitespace-nowrap shrink-0"
-              >
-                Journal complet
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* Row 5: Objectifs annuels + Objectifs & comparatifs (pleine largeur chacun pour zéro retour à la ligne) */}
-      {(() => {
-        const k = suiviModel.kpi;
-        const ecoProgress =
-          k.eco_cumul !== null && k.obj_eur > 0
-            ? Math.max(0, Math.min(100, (k.eco_cumul / k.obj_eur) * 100))
-            : 0;
-        const benProgress =
-          k.benef_cumul !== null && k.obj_pct > 0
-            ? Math.max(0, Math.min(100, (k.benef_cumul / k.obj_pct) * 100))
-            : 0;
-
-        const activeTarget = getGoalTarget(goalPeriod, goalMetric, selectedYm);
-        const activeActual = periodStats[goalMetric].actual;
-        const activeDays = periodStats[goalMetric].days;
-
-        return (
-          <div className="space-y-6">
-            {/* Objectifs annuels & bénéfice N-1 */}
-            <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                    <Target className="w-4 h-4 text-emerald-600" />
-                    Objectifs · Économies &amp; Bénéfice N-1
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Suivi annuel du gain € et du % par rapport à N-1
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <ChartZoomButton
-                    onClick={() => setZoomedChart('annual_gauge')}
-                    title="Agrandir la jauge objectif annuel"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('suivi_dashboard')}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline whitespace-nowrap"
-                  >
-                    Suivi N-1
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-                <div className="lg:col-span-4">
-                  <AnnualSavingsGauge
-                    value={k.eco_cumul}
-                    target={k.obj_eur}
-                    fallbackSpend={seasonTotals.totalSpend}
-                  />
-                </div>
-
-                <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2 min-w-0">
-                    <div className="text-xs font-semibold text-slate-500 whitespace-nowrap">
-                      Économie cumulée vs N-1
-                    </div>
-                    <div
-                      className={`text-2xl font-mono font-semibold tabular-nums whitespace-nowrap ${
-                        k.eco_cumul === null
-                          ? 'text-slate-900'
-                          : k.eco_cumul >= 0
-                          ? 'text-emerald-700'
-                          : 'text-red-700'
-                      }`}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <ChartZoomButton
+                      onClick={() => setZoomedChart('annual_gauge')}
+                      title="Agrandir la jauge objectif annuel"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('suivi_dashboard')}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline whitespace-nowrap"
                     >
-                      {k.eco_cumul !== null
-                        ? `${frNum(k.eco_cumul, 0, true)} €`
-                        : `${frNum(seasonTotals.totalSpend, 0)} €`}
-                    </div>
-                    <div className="text-xs font-mono text-slate-500 whitespace-nowrap">
-                      Mois : {k.eco_mois !== null ? `${frNum(k.eco_mois, 0, true)} €` : '–'} · Jour :{' '}
-                      {k.eco_jour !== null ? `${frNum(k.eco_jour, 2, true)} €` : '–'}
-                    </div>
-                    <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
-                      <div
-                        className="h-full bg-emerald-600 transition-all"
-                        style={{ width: `${ecoProgress}%` }}
-                      />
-                    </div>
-                    <div className="text-[11px] font-mono text-slate-500 whitespace-nowrap">
-                      Objectif {frNum(k.obj_eur, 0)} € ({frNum(ecoProgress, 0)} %)
-                    </div>
+                      Suivi N-1
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
+                  <div className="sm:col-span-5">
+                    <AnnualSavingsGauge
+                      value={k.eco_cumul}
+                      target={k.obj_eur}
+                      fallbackSpend={seasonTotals.totalSpend}
+                      compact
+                    />
                   </div>
 
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2 min-w-0">
-                    <div className="text-xs font-semibold text-slate-500 whitespace-nowrap">
-                      Bénéfice vs N-1
+                  <div className="sm:col-span-7 space-y-2.5">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-600 whitespace-nowrap">
+                          Économie cumulée vs N-1
+                        </span>
+                        <span
+                          className={`text-lg font-mono font-semibold tabular-nums whitespace-nowrap ${
+                            k.eco_cumul === null
+                              ? 'text-slate-900'
+                              : k.eco_cumul >= 0
+                              ? 'text-emerald-700'
+                              : 'text-red-700'
+                          }`}
+                        >
+                          {k.eco_cumul !== null
+                            ? `${frNum(k.eco_cumul, 0, true)} €`
+                            : `${frNum(seasonTotals.totalSpend, 0)} €`}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-500 whitespace-nowrap">
+                        <span>
+                          Mois : {k.eco_mois !== null ? `${frNum(k.eco_mois, 0, true)} €` : '–'} · Jour :{' '}
+                          {k.eco_jour !== null ? `${frNum(k.eco_jour, 2, true)} €` : '–'}
+                        </span>
+                        <span>Obj. {frNum(k.obj_eur, 0)} €</span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-600 transition-all"
+                          style={{ width: `${ecoProgress}%` }}
+                        />
+                      </div>
                     </div>
-                    <div
-                      className={`text-2xl font-mono font-semibold tabular-nums whitespace-nowrap ${
-                        k.benef_cumul === null
-                          ? 'text-slate-900'
-                          : k.benef_cumul >= 0
-                          ? 'text-emerald-700'
-                          : 'text-red-700'
-                      }`}
-                    >
-                      {k.benef_cumul !== null ? `${frNum(k.benef_cumul * 100, 0, true)} %` : '–'}
-                    </div>
-                    <div className="text-xs font-mono text-slate-500 whitespace-nowrap">
-                      Mois : {k.benef_mois !== null ? `${frNum(k.benef_mois * 100, 0, true)} %` : '–'} · Jour :{' '}
-                      {k.benef_jour !== null ? `${frNum(k.benef_jour * 100, 0, true)} %` : '–'}
-                    </div>
-                    <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
-                      <div
-                        className="h-full bg-teal-700 transition-all"
-                        style={{ width: `${benProgress}%` }}
-                      />
-                    </div>
-                    <div className="text-[11px] font-mono text-slate-500 whitespace-nowrap">
-                      Objectif -{frNum(k.obj_pct * 100, 0)} % ({frNum(benProgress, 0)} %)
+
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-600 whitespace-nowrap">
+                          Bénéfice vs N-1
+                        </span>
+                        <span
+                          className={`text-lg font-mono font-semibold tabular-nums whitespace-nowrap ${
+                            k.benef_cumul === null
+                              ? 'text-slate-900'
+                              : k.benef_cumul >= 0
+                              ? 'text-emerald-700'
+                              : 'text-red-700'
+                          }`}
+                        >
+                          {k.benef_cumul !== null ? `${frNum(k.benef_cumul * 100, 0, true)} %` : '–'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-500 whitespace-nowrap">
+                        <span>
+                          Mois : {k.benef_mois !== null ? `${frNum(k.benef_mois * 100, 0, true)} %` : '–'} · Jour :{' '}
+                          {k.benef_jour !== null ? `${frNum(k.benef_jour * 100, 0, true)} %` : '–'}
+                        </span>
+                        <span>Obj. -{frNum(k.obj_pct * 100, 0)} %</span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                        <div
+                          className="h-full bg-teal-700 transition-all"
+                          style={{ width: `${benProgress}%` }}
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+              <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-500">
                 <span className="whitespace-nowrap">Saison : {fmtDateFr(k.hy0)} → {fmtDateFr(k.hy1)}</span>
                 <button
                   type="button"
@@ -2213,364 +2203,381 @@ export function DashboardView({
                 </button>
               </div>
             </div>
+          );
+        })()}
+      </div>
 
-            {/* Objectifs & comparatifs : Budget € par période + Comparaison DJU */}
-            <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                    <BarChart3 className="w-4 h-4 text-teal-700" />
-                    Objectifs &amp; comparatifs · Budget € par période
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Suivi mensuel / annuel vs N-1, projection météo et correction DJU
-                  </p>
-                </div>
+      {/* Row 4: Objectifs & comparatifs · Budget € par période (bandeau compact 3 colonnes) */}
+      {(() => {
+        const activeTarget = getGoalTarget(goalPeriod, goalMetric, selectedYm);
+        const activeActual = periodStats[goalMetric].actual;
+        const activeDays = periodStats[goalMetric].days;
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setGoalPeriod('monthly')}
-                      className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
-                        goalPeriod === 'monthly'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Mensuel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setGoalPeriod('annual')}
-                      className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
-                        goalPeriod === 'annual'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Annuel
-                    </button>
-                  </div>
-
-                  {goalPeriod === 'monthly' && monthOptions.length > 0 && (
-                    <select
-                      value={selectedYm}
-                      onChange={(ev) => {
-                        userPickedMonthRef.current = true;
-                        setSelectedYm(ev.target.value);
-                      }}
-                      aria-label="Mois de référence"
-                      className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-xs font-mono-num font-medium text-slate-800 focus:border-teal-700 focus:outline-none"
-                    >
-                      {monthOptions.map((o) => (
-                        <option key={o.ym} value={o.ym}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-
-                  <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-[11px]">
-                    {(['edf_eur', 'edf_kwh', 'pac_kwh'] as const).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setGoalMetric(m)}
-                        className={`rounded-md px-2 py-1 font-medium transition-colors whitespace-nowrap ${
-                          goalMetric === m
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {GOAL_METRIC_META[m].short}
-                      </button>
-                    ))}
-                  </div>
-
-                  <ChartZoomButton
-                    onClick={() => setZoomedChart('budget_gauge')}
-                    title="Agrandir la jauge budget"
-                  />
-                </div>
+        return (
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                  <BarChart3 className="w-4 h-4 text-teal-700 shrink-0" />
+                  Objectifs &amp; comparatifs · Budget € par période
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Budget mensuel / annuel vs N-1, projection météo et correction DJU
+                </p>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                <div className="lg:col-span-5 space-y-3">
-                  <ConsumptionGauge
-                    actual={activeActual}
-                    target={activeTarget}
-                    secondaryTarget={secondaryEuroTarget}
-                    secondaryLabel="N-1"
-                    unit={GOAL_METRIC_META[goalMetric].unit}
-                    label={GOAL_METRIC_META[goalMetric].label}
-                    periodLabel={periodStats.periodLabel}
-                    daysCount={activeDays}
-                    totalPeriodDays={periodStats.totalPeriodDays}
-                    projectedOverride={
-                      goalMetric === 'edf_eur' ? budgetAnalysis.projectedEur : undefined
-                    }
-                    projectionLabel={
-                      goalMetric === 'edf_eur'
-                        ? budgetAnalysis.projectionMethod === 'meteo'
-                          ? 'Proj. météo'
-                          : budgetAnalysis.projectionMethod === 'saison_n1'
-                          ? 'Proj. saison N-1'
-                          : 'Proj. prorata'
-                        : undefined
-                    }
-                  />
-                  {goalMetric === 'edf_eur' && budgetAnalysis.projectionHint && (
-                    <div className="rounded-lg border border-slate-200/80 bg-slate-50/80 px-3 py-2 text-[11px] text-slate-600">
-                      <div className="flex flex-wrap items-center justify-between gap-2 font-medium text-slate-800">
-                        <span className="whitespace-nowrap">
-                          Extrapolation ({budgetAnalysis.daysEnteredEur}/{budgetAnalysis.totalPeriodDays} j)
-                        </span>
-                        {budgetAnalysis.n1FullPeriodEur !== null && (
-                          <span className="font-mono-num whitespace-nowrap">
-                            N-1 complet : <strong>{frNum(budgetAnalysis.n1FullPeriodEur, 0)} €</strong>
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-0.5 text-slate-500">{budgetAnalysis.projectionHint}</p>
-                    </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setGoalPeriod('monthly')}
+                    className={`rounded-md px-2 py-0.5 font-medium transition-colors whitespace-nowrap ${
+                      goalPeriod === 'monthly'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Mensuel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGoalPeriod('annual')}
+                    className={`rounded-md px-2 py-0.5 font-medium transition-colors whitespace-nowrap ${
+                      goalPeriod === 'annual'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Annuel
+                  </button>
+                </div>
+
+                {goalPeriod === 'monthly' && monthOptions.length > 0 && (
+                  <select
+                    value={selectedYm}
+                    onChange={(ev) => {
+                      userPickedMonthRef.current = true;
+                      setSelectedYm(ev.target.value);
+                    }}
+                    aria-label="Mois de référence"
+                    className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-xs font-mono-num font-medium text-slate-800 focus:border-teal-700 focus:outline-none"
+                  >
+                    {monthOptions.map((o) => (
+                      <option key={o.ym} value={o.ym}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-[11px]">
+                  {(['edf_eur', 'edf_kwh', 'pac_kwh'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setGoalMetric(m)}
+                      className={`rounded-md px-2 py-0.5 font-medium transition-colors whitespace-nowrap ${
+                        goalMetric === m
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {GOAL_METRIC_META[m].short}
+                    </button>
+                  ))}
+                </div>
+
+                <ChartZoomButton
+                  onClick={() => setZoomedChart('budget_gauge')}
+                  title="Agrandir la jauge budget"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+              {/* Col 1: Jauge compacte */}
+              <div className="lg:col-span-4">
+                <ConsumptionGauge
+                  actual={activeActual}
+                  target={activeTarget}
+                  secondaryTarget={secondaryEuroTarget}
+                  secondaryLabel="N-1"
+                  unit={GOAL_METRIC_META[goalMetric].unit}
+                  label={GOAL_METRIC_META[goalMetric].label}
+                  periodLabel={periodStats.periodLabel}
+                  daysCount={activeDays}
+                  totalPeriodDays={periodStats.totalPeriodDays}
+                  projectedOverride={
+                    goalMetric === 'edf_eur' ? budgetAnalysis.projectedEur : undefined
+                  }
+                  projectionLabel={
+                    goalMetric === 'edf_eur'
+                      ? budgetAnalysis.projectionMethod === 'meteo'
+                        ? 'Proj. météo'
+                        : budgetAnalysis.projectionMethod === 'saison_n1'
+                        ? 'Proj. N-1'
+                        : 'Proj. prorata'
+                      : undefined
+                  }
+                  compact
+                />
+              </div>
+
+              {/* Col 2: Comparatif & effet T° (DJU) */}
+              <div className="lg:col-span-4 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-slate-800 flex items-center gap-1.5 whitespace-nowrap">
+                    <Thermometer className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                    Comparatif &amp; effet T° ({periodStats.periodLabel})
+                  </span>
+                  {budgetAnalysis.deltaTemp !== null && (
+                    <span
+                      className={`text-[11px] font-semibold font-mono-num whitespace-nowrap ${
+                        budgetAnalysis.deltaTemp >= 0 ? 'text-amber-700' : 'text-sky-700'
+                      }`}
+                    >
+                      {frNum(budgetAnalysis.deltaTemp, 1, true)} °C{' '}
+                      {budgetAnalysis.deltaTemp >= 0 ? 'plus doux' : 'plus froid'}
+                    </span>
                   )}
                 </div>
 
-                <div className="lg:col-span-7 space-y-4">
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-slate-800 flex items-center gap-1.5">
-                        <Thermometer className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                        Comparatif &amp; effet T° ({periodStats.periodLabel})
-                      </span>
-                      {budgetAnalysis.deltaTemp !== null && (
-                        <span
-                          className={`text-[11px] font-semibold font-mono-num whitespace-nowrap ${
-                            budgetAnalysis.deltaTemp >= 0 ? 'text-amber-700' : 'text-sky-700'
-                          }`}
-                        >
-                          {frNum(budgetAnalysis.deltaTemp, 1, true)} °C{' '}
-                          {budgetAnalysis.deltaTemp >= 0 ? 'plus doux' : 'plus froid'}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                      <div className="rounded-lg bg-white border border-slate-200/80 px-3.5 py-2.5 space-y-0.5 min-w-0">
-                        <div className="text-[11px] text-slate-500 whitespace-nowrap">Payé réel vs N-1</div>
-                        {budgetAnalysis.n1SameDaysEur !== null ? (
-                          <>
-                            <div className="font-mono-num font-semibold text-slate-900 whitespace-nowrap">
-                              {frNum(budgetAnalysis.n1SameDaysMatchedActualEur, 1)} €{' '}
-                              <span className="font-normal text-slate-400">vs</span>{' '}
-                              {frNum(budgetAnalysis.n1SameDaysEur, 1)} €
-                            </div>
-                            <div
-                              className={`text-[11px] font-mono-num font-medium whitespace-nowrap ${
-                                (budgetAnalysis.savingsSameDaysEur ?? 0) >= 0
-                                  ? 'text-emerald-700'
-                                  : 'text-red-700'
-                              }`}
-                            >
-                              Éco. : {frNum(budgetAnalysis.savingsSameDaysEur, 1, true)} € (
-                              {budgetAnalysis.savingsSameDaysPct !== null
-                                ? `${frNum(budgetAnalysis.savingsSameDaysPct * 100, 0, true)} %`
-                                : '–'}
-                              )
-                            </div>
-                          </>
-                        ) : (
-                          <div className="font-mono-num text-slate-500 whitespace-nowrap">
-                            {frNum(budgetAnalysis.actualEur, 2)} € saisis
-                          </div>
-                        )}
+                <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="text-[11px] text-slate-500 whitespace-nowrap">Payé réel vs N-1</div>
+                    {budgetAnalysis.n1SameDaysEur !== null ? (
+                      <div
+                        className={`text-[11px] font-mono-num font-medium whitespace-nowrap ${
+                          (budgetAnalysis.savingsSameDaysEur ?? 0) >= 0
+                            ? 'text-emerald-700'
+                            : 'text-red-700'
+                        }`}
+                      >
+                        Éco. : {frNum(budgetAnalysis.savingsSameDaysEur, 1, true)} € (
+                        {budgetAnalysis.savingsSameDaysPct !== null
+                          ? `${frNum(budgetAnalysis.savingsSameDaysPct * 100, 0, true)} %`
+                          : '–'}
+                        )
                       </div>
-
-                      <div className="rounded-lg bg-white border border-slate-200/80 px-3.5 py-2.5 space-y-0.5 min-w-0">
-                        <div className="text-[11px] text-slate-500 whitespace-nowrap">À météo N-1 (DJU)</div>
-                        {budgetAnalysis.avgTempActual !== null ? (
-                          <>
-                            <div className="font-mono-num font-semibold text-slate-900 whitespace-nowrap">
-                              {frNum(budgetAnalysis.avgTempActual, 1)} °C
-                              {budgetAnalysis.avgTempRef !== null && (
-                                <span className="font-normal text-slate-500">
-                                  {' '}
-                                  (N-1 {frNum(budgetAnalysis.avgTempRef, 1)}°)
-                                </span>
-                              )}
-                            </div>
-                            {budgetAnalysis.climateNormalizedEur !== null ? (
-                              <div className="text-[11px] font-mono-num text-slate-700 whitespace-nowrap">
-                                Équiv. : <strong>{frNum(budgetAnalysis.climateNormalizedEur, 0)} €</strong>
-                                {budgetAnalysis.climateNormalizedSavingsPct !== null && (
-                                  <span
-                                    className={
-                                      budgetAnalysis.climateNormalizedSavingsPct >= 0
-                                        ? ' text-emerald-700 font-medium'
-                                        : ' text-red-700 font-medium'
-                                    }
-                                  >
-                                    {' '}
-                                    ({frNum(budgetAnalysis.climateNormalizedSavingsPct * 100, 0, true)} %)
-                                  </span>
-                                )}
-                              </div>
-                            ) : (
-                              <div className="text-[11px] text-slate-500 whitespace-nowrap">DJU en cours</div>
-                            )}
-                          </>
-                        ) : (
-                          <div className="text-[11px] text-slate-500 whitespace-nowrap">Pas de T° saisie</div>
-                        )}
-                      </div>
-                    </div>
+                    ) : (
+                      <div className="text-[11px] text-slate-500 whitespace-nowrap">Saisie en cours</div>
+                    )}
                   </div>
-
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-medium text-slate-500">
-                      Vue d’ensemble des objectifs ({periodStats.periodLabel})
-                    </div>
-                    {(['edf_eur', 'edf_kwh', 'pac_kwh'] as const).map((m) => {
-                      const meta = GOAL_METRIC_META[m];
-                      const act = periodStats[m].actual;
-                      const tgt = getGoalTarget(goalPeriod, m, selectedYm);
-                      const secTgt =
-                        m === 'edf_eur' && budgetAnalysis.n1FullPeriodEur !== null
-                          ? Math.round(budgetAnalysis.n1FullPeriodEur)
-                          : null;
-                      const hasSec =
-                        secTgt !== null && secTgt > 0 && Math.abs(secTgt - tgt) >= 1;
-                      const scaleMax = hasSec ? Math.max(tgt, secTgt!) : tgt;
-                      const ratio = tgt > 0 ? act / tgt : 0;
-                      const pct =
-                        scaleMax > 0 ? Math.min(100, Math.max(0, (act / scaleMax) * 100)) : 0;
-                      const markerPct =
-                        hasSec && scaleMax > 0
-                          ? Math.min(100, Math.max(0, (Math.min(tgt, secTgt!) / scaleMax) * 100))
-                          : null;
-                      const barColor = hasSec
-                        ? act > Math.max(tgt, secTgt!)
-                          ? 'bg-red-600'
-                          : act > Math.min(tgt, secTgt!)
-                          ? 'bg-amber-500'
-                          : 'bg-emerald-600'
-                        : ratio > 1
-                        ? 'bg-red-600'
-                        : ratio >= 0.8
-                        ? 'bg-amber-500'
-                        : 'bg-emerald-600';
-                      const isSelected = goalMetric === m;
-
-                      return (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => setGoalMetric(m)}
-                          className={`w-full text-left rounded-lg px-3 py-2 transition-colors ${
-                            isSelected ? 'bg-slate-100/90' : 'hover:bg-slate-50'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-3 text-xs mb-1.5">
-                            <span
-                              className={`font-medium whitespace-nowrap ${
-                                isSelected ? 'text-slate-900' : 'text-slate-700'
-                              }`}
-                            >
-                              {meta.label}
-                            </span>
-                            <span className="font-mono-num text-slate-700 whitespace-nowrap">
-                              <strong className="text-slate-900">
-                                {frNum(act, m === 'edf_eur' ? 2 : 0)}
-                              </strong>{' '}
-                              / {frNum(tgt, 0)} {meta.unit}
-                              {hasSec ? ` · N-1 ${frNum(secTgt!, 0)} ${meta.unit}` : ''}{' '}
-                              <span className="text-slate-500">({frNum(ratio * 100, 0)} %)</span>
-                            </span>
-                          </div>
-                          <div className="relative h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
-                            <div
-                              className={`h-full transition-all ${barColor}`}
-                              style={{ width: `${pct}%` }}
-                            />
-                            {markerPct !== null && markerPct > 2 && markerPct < 98 && (
-                              <span
-                                aria-hidden="true"
-                                className="absolute top-0 bottom-0 w-0.5 bg-slate-700/80"
-                                style={{ left: `${markerPct}%` }}
-                              />
-                            )}
-                          </div>
-                        </button>
-                      );
-                    })}
+                  <div className="font-mono-num font-semibold text-slate-900 whitespace-nowrap shrink-0">
+                    {budgetAnalysis.n1SameDaysEur !== null ? (
+                      <>
+                        {frNum(budgetAnalysis.n1SameDaysMatchedActualEur, 1)} €{' '}
+                        <span className="font-normal text-slate-400">/</span>{' '}
+                        {frNum(budgetAnalysis.n1SameDaysEur, 1)} €
+                      </>
+                    ) : (
+                      `${frNum(budgetAnalysis.actualEur, 2)} €`
+                    )}
                   </div>
                 </div>
+
+                <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="text-[11px] text-slate-500 whitespace-nowrap">À météo N-1 (DJU)</div>
+                    {budgetAnalysis.avgTempActual !== null ? (
+                      budgetAnalysis.climateNormalizedEur !== null ? (
+                        <div className="text-[11px] font-mono-num text-slate-700 whitespace-nowrap">
+                          Équiv. : <strong>{frNum(budgetAnalysis.climateNormalizedEur, 0)} €</strong>
+                          {budgetAnalysis.climateNormalizedSavingsPct !== null && (
+                            <span
+                              className={
+                                budgetAnalysis.climateNormalizedSavingsPct >= 0
+                                  ? ' text-emerald-700 font-medium'
+                                  : ' text-red-700 font-medium'
+                              }
+                            >
+                              {' '}
+                              ({frNum(budgetAnalysis.climateNormalizedSavingsPct * 100, 0, true)} %)
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-slate-500 whitespace-nowrap">DJU en cours</div>
+                      )
+                    ) : (
+                      <div className="text-[11px] text-slate-500 whitespace-nowrap">Pas de T° saisie</div>
+                    )}
+                  </div>
+                  <div className="font-mono-num font-semibold text-slate-900 whitespace-nowrap shrink-0 text-right">
+                    {budgetAnalysis.avgTempActual !== null ? (
+                      <>
+                        {frNum(budgetAnalysis.avgTempActual, 1)} °C
+                        {budgetAnalysis.avgTempRef !== null && (
+                          <span className="text-[11px] font-normal text-slate-500">
+                            {' '}
+                            (N-1 {frNum(budgetAnalysis.avgTempRef, 1)}°)
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      '—'
+                    )}
+                  </div>
+                </div>
+
+                {goalMetric === 'edf_eur' && budgetAnalysis.n1FullPeriodEur !== null && (
+                  <div className="text-[11px] font-mono-num text-slate-500 flex items-center justify-between gap-2 px-1">
+                    <span className="whitespace-nowrap">
+                      Extrapolation ({budgetAnalysis.daysEnteredEur}/{budgetAnalysis.totalPeriodDays} j)
+                    </span>
+                    <span className="whitespace-nowrap">
+                      N-1 complet : <strong className="text-slate-800">{frNum(budgetAnalysis.n1FullPeriodEur, 0)} €</strong>
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Col 3: Vue d'ensemble des objectifs */}
+              <div className="lg:col-span-4 space-y-1.5">
+                <div className="text-xs font-semibold text-slate-700">
+                  Vue d’ensemble ({periodStats.periodLabel})
+                </div>
+                {(['edf_eur', 'edf_kwh', 'pac_kwh'] as const).map((m) => {
+                  const meta = GOAL_METRIC_META[m];
+                  const act = periodStats[m].actual;
+                  const tgt = getGoalTarget(goalPeriod, m, selectedYm);
+                  const secTgt =
+                    m === 'edf_eur' && budgetAnalysis.n1FullPeriodEur !== null
+                      ? Math.round(budgetAnalysis.n1FullPeriodEur)
+                      : null;
+                  const hasSec =
+                    secTgt !== null && secTgt > 0 && Math.abs(secTgt - tgt) >= 1;
+                  const scaleMax = hasSec ? Math.max(tgt, secTgt!) : tgt;
+                  const ratio = tgt > 0 ? act / tgt : 0;
+                  const pct =
+                    scaleMax > 0 ? Math.min(100, Math.max(0, (act / scaleMax) * 100)) : 0;
+                  const markerPct =
+                    hasSec && scaleMax > 0
+                      ? Math.min(100, Math.max(0, (Math.min(tgt, secTgt!) / scaleMax) * 100))
+                      : null;
+                  const barColor = hasSec
+                    ? act > Math.max(tgt, secTgt!)
+                      ? 'bg-red-600'
+                      : act > Math.min(tgt, secTgt!)
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-600'
+                    : ratio > 1
+                    ? 'bg-red-600'
+                    : ratio >= 0.8
+                    ? 'bg-amber-500'
+                    : 'bg-emerald-600';
+                  const isSelected = goalMetric === m;
+
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setGoalMetric(m)}
+                      className={`w-full text-left rounded-lg px-2.5 py-1.5 transition-colors ${
+                        isSelected ? 'bg-slate-100/90' : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11.5px] mb-1">
+                        <span
+                          className={`font-medium whitespace-nowrap ${
+                            isSelected ? 'text-slate-900' : 'text-slate-700'
+                          }`}
+                        >
+                          {meta.label}
+                        </span>
+                        <span className="font-mono-num text-slate-700 whitespace-nowrap">
+                          <strong className="text-slate-900">
+                            {frNum(act, m === 'edf_eur' ? 2 : 0)}
+                          </strong>{' '}
+                          / {frNum(tgt, 0)} {meta.unit}
+                          {hasSec ? ` · N-1 ${frNum(secTgt!, 0)} ${meta.unit}` : ''}{' '}
+                          <span className="text-slate-500">({frNum(ratio * 100, 0)} %)</span>
+                        </span>
+                      </div>
+                      <div className="relative h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                        <div
+                          className={`h-full transition-all ${barColor}`}
+                          style={{ width: `${pct}%` }}
+                        />
+                        {markerPct !== null && markerPct > 2 && markerPct < 98 && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute top-0 bottom-0 w-0.5 bg-slate-700/80"
+                            style={{ left: `${markerPct}%` }}
+                          />
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
         );
       })()}
 
-      {/* Row 6: Depuis le 15/09 + 4. Année de chauffage (pleine largeur chacun avec indicateurs alignés) */}
-      <div className="space-y-6">
+      {/* Row 5: Depuis le 15/09 (50%) + 4. Année de chauffage (50%) — résumés compacts */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
         {/* Depuis 15/09 */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                <Flame className="w-4 h-4 text-amber-600" />
-                Depuis le {fmtDateFr(seasonEquivGaz.sinceIso)} · Réel PAC vs équivalent gaz
-              </h2>
-              <p className="text-xs text-slate-500">
-                Comparatif à température réelle de chaque journée (jour par jour / cumul)
-              </p>
+        <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-3">
+          <div className="space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                  <Flame className="w-4 h-4 text-amber-600 shrink-0" />
+                  Depuis le {fmtDateFr(seasonEquivGaz.sinceIso)} · Réel PAC vs équivalent gaz
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Comparatif à température réelle de chaque journée
+                </p>
+              </div>
+              <ChartZoomButton
+                onClick={() => setZoomedChart('season_gaz')}
+                title="Agrandir le suivi depuis le 15/09"
+              />
             </div>
-            <ChartZoomButton
-              onClick={() => setZoomedChart('season_gaz')}
-              title="Agrandir le suivi depuis le 15/09"
-            />
-          </div>
 
-          {seasonEquivGaz.ready ? (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-              <div className="lg:col-span-4 grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-3">
-                <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-500 whitespace-nowrap">
+            {seasonEquivGaz.ready ? (
+              <>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 space-y-0.5 min-w-0">
+                    <div className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
                       Réel PAC ({seasonEquivGaz.daysCompared} j)
                     </div>
-                    <div className="text-[11px] font-mono text-slate-500 whitespace-nowrap mt-0.5">
-                      T° moy. {frNum(seasonEquivGaz.avgTemp, 1)} °C
+                    <div className="text-base font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                      {frNum(seasonEquivGaz.totalReelEur, 2)} €
+                    </div>
+                    <div className="text-[10.5px] font-mono text-slate-500 whitespace-nowrap">
+                      Moy. {frNum(seasonEquivGaz.avgTemp, 1)} °C
                     </div>
                   </div>
-                  <div className="text-xl font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap shrink-0">
-                    {frNum(seasonEquivGaz.totalReelEur, 2)} €
-                  </div>
-                </div>
 
-                <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-500 whitespace-nowrap">
-                      Équivalent gaz (même T°)
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 space-y-0.5 min-w-0">
+                    <div className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
+                      Équivalent gaz
                     </div>
-                    <div className="text-[11px] font-mono text-slate-500 whitespace-nowrap mt-0.5">
+                    <div className="text-base font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                      {frNum(seasonEquivGaz.totalGazEquivEur, 2)} €
+                    </div>
+                    <div className="text-[10.5px] font-mono text-slate-500 whitespace-nowrap">
                       {seasonEquivGaz.daysCheaper}/{seasonEquivGaz.daysCompared} j gagnants
                     </div>
                   </div>
-                  <div className="text-xl font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap shrink-0">
-                    {frNum(seasonEquivGaz.totalGazEquivEur, 2)} €
-                  </div>
-                </div>
 
-                <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-500 whitespace-nowrap">
-                      Économie à météo égale
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 space-y-0.5 min-w-0">
+                    <div className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
+                      Éco. météo égale
+                    </div>
+                    <div
+                      className={`text-base font-mono font-semibold tabular-nums whitespace-nowrap ${
+                        seasonEquivGaz.totalEcoEur >= 0 ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      {frNum(seasonEquivGaz.totalEcoEur, 2, true)} €
                     </div>
                     {seasonEquivGaz.totalEcoPct !== null && (
                       <div
-                        className={`text-[11px] font-mono font-medium whitespace-nowrap mt-0.5 ${
+                        className={`text-[10.5px] font-mono font-medium whitespace-nowrap ${
                           seasonEquivGaz.totalEcoEur >= 0 ? 'text-emerald-700' : 'text-red-700'
                         }`}
                       >
@@ -2578,29 +2585,20 @@ export function DashboardView({
                       </div>
                     )}
                   </div>
-                  <div
-                    className={`text-xl font-mono font-semibold tabular-nums whitespace-nowrap shrink-0 ${
-                      seasonEquivGaz.totalEcoEur >= 0 ? 'text-emerald-700' : 'text-red-700'
-                    }`}
-                  >
-                    {frNum(seasonEquivGaz.totalEcoEur, 2, true)} €
-                  </div>
                 </div>
-              </div>
 
-              <div className="lg:col-span-8 min-w-0">
-                <SeasonEquivGazChart analysis={seasonEquivGaz} />
+                <SeasonEquivGazChart analysis={seasonEquivGaz} compact />
+              </>
+            ) : (
+              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 p-4 text-center text-xs text-slate-500">
+                {seasonEquivGaz.reason ||
+                  'Importez vos archives météo et gaz pour afficher le cumul depuis le 15/09.'}
               </div>
-            </div>
-          ) : (
-            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 p-6 text-center text-xs text-slate-500">
-              {seasonEquivGaz.reason ||
-                'Importez vos archives météo et gaz pour afficher le cumul depuis le 15/09.'}
-            </div>
-          )}
+            )}
+          </div>
 
-          <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-            <span className="whitespace-nowrap">Abo TTC retenu : {frNum(extraAboTtc, 2)} €/j</span>
+          <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-500">
+            <span className="whitespace-nowrap">Abo TTC : {frNum(extraAboTtc, 2)} €/j</span>
             <button
               type="button"
               onClick={() => {
@@ -2616,78 +2614,55 @@ export function DashboardView({
         </div>
 
         {/* 4. Année de chauffage : N-1 gaz, élec et PAC (€) */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                <BarChart3 className="w-4 h-4 text-teal-700" />
-                4. Année de chauffage : N-1 gaz, élec et PAC (€)
-              </h2>
-              <p className="text-xs text-slate-500">
-                {suiviModel.kpi.jours} jours saisis · {fmtDateFr(suiviModel.kpi.hy0)} →{' '}
-                {fmtDateFr(suiviModel.kpi.hy1)} · COP moyen{' '}
-                <strong className="font-mono-num text-slate-800">
-                  {frNum(suiviModel.kpi.cop_moyen, 2)}
-                </strong>
-              </p>
+        <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-3">
+          <div className="space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                  <BarChart3 className="w-4 h-4 text-teal-700 shrink-0" />
+                  4. Année de chauffage : N-1 gaz, élec et PAC (€)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {suiviModel.kpi.jours} j saisis · {fmtDateFr(suiviModel.kpi.hy0)} →{' '}
+                  {fmtDateFr(suiviModel.kpi.hy1)} · COP moy.{' '}
+                  <strong className="font-mono-num text-slate-800">
+                    {frNum(suiviModel.kpi.cop_moyen, 2)}
+                  </strong>
+                </p>
+              </div>
+              <ChartZoomButton
+                onClick={() => setZoomedChart('heating_year')}
+                title="Agrandir l'année de chauffage"
+              />
             </div>
-            <ChartZoomButton
-              onClick={() => setZoomedChart('heating_year')}
-              title="Agrandir l'année de chauffage"
-            />
-          </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-            <div className="lg:col-span-4 grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-3">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-500 whitespace-nowrap">
-                    Total PAC (EDF)
-                  </div>
-                  <div className="text-[11px] font-mono text-slate-500 whitespace-nowrap mt-0.5">
-                    {frNum(seasonTotals.pacKwh, 0)} → {frNum(seasonTotals.pacProd, 0)} kWh
-                  </div>
-                </div>
-                <div className="text-xl font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap shrink-0">
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 space-y-0.5 min-w-0">
+                <div className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">Total PAC (EDF)</div>
+                <div className="text-base font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                   {frNum(seasonTotals.reel, 0)} €
                 </div>
+                <div className="text-[10.5px] font-mono text-slate-500 whitespace-nowrap truncate">
+                  {frNum(seasonTotals.pacKwh, 0)} → {frNum(seasonTotals.pacProd, 0)} kWh
+                </div>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-500 whitespace-nowrap">
-                    Réf. N-1 (mêmes jours)
-                  </div>
-                  <div className="text-[11px] font-mono text-slate-500 whitespace-nowrap mt-0.5">
-                    {suiviModel.months.length} mois suivi(s)
-                  </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 space-y-0.5 min-w-0">
+                <div className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
+                  Réf. N-1
                 </div>
-                <div className="text-xl font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap shrink-0">
+                <div className="text-base font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                   {seasonTotals.refN1 !== null ? `${frNum(seasonTotals.refN1, 0)} €` : '—'}
                 </div>
+                <div className="text-[10.5px] font-mono text-slate-500 whitespace-nowrap">
+                  {suiviModel.months.length} mois suivi(s)
+                </div>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-500 whitespace-nowrap">
-                    Économie saison
-                  </div>
-                  <div
-                    className={`text-[11px] font-mono font-medium whitespace-nowrap mt-0.5 ${
-                      seasonTotals.pctN1 === null
-                        ? 'text-slate-500'
-                        : seasonTotals.pctN1 >= 0
-                        ? 'text-emerald-700'
-                        : 'text-red-700'
-                    }`}
-                  >
-                    {seasonTotals.pctN1 !== null
-                      ? `${frNum(seasonTotals.pctN1 * 100, 0, true)} % vs N-1`
-                      : 'En attente de N-1'}
-                  </div>
-                </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 space-y-0.5 min-w-0">
+                <div className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">Économie saison</div>
                 <div
-                  className={`text-xl font-mono font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                  className={`text-base font-mono font-semibold tabular-nums whitespace-nowrap ${
                     seasonTotals.eco === null
                       ? 'text-slate-900'
                       : seasonTotals.eco >= 0
@@ -2697,19 +2672,30 @@ export function DashboardView({
                 >
                   {seasonTotals.eco !== null ? `${frNum(seasonTotals.eco, 0, true)} €` : '—'}
                 </div>
+                <div
+                  className={`text-[10.5px] font-mono font-medium whitespace-nowrap ${
+                    seasonTotals.pctN1 === null
+                      ? 'text-slate-500'
+                      : seasonTotals.pctN1 >= 0
+                      ? 'text-emerald-700'
+                      : 'text-red-700'
+                  }`}
+                >
+                  {seasonTotals.pctN1 !== null
+                    ? `${frNum(seasonTotals.pctN1 * 100, 0, true)} % vs N-1`
+                    : 'En attente N-1'}
+                </div>
               </div>
             </div>
 
-            <div className="lg:col-span-8 min-w-0">
-              <HeatingYearChart model={suiviModel} />
-            </div>
+            <HeatingYearChart model={suiviModel} compact />
           </div>
 
-          <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="text-slate-500 font-mono tabular-nums whitespace-nowrap">
+          <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+            <span className="text-slate-500 font-mono tabular-nums whitespace-nowrap truncate">
               {suiviModel.last
-                ? `Dernier relevé : ${fmtDateFr(suiviModel.last.date)} (${frNum(suiviModel.last.depense, 2)} €)`
-                : 'Aucune saisie enregistrée'}
+                ? `Dernier : ${fmtDateFr(suiviModel.last.date)} (${frNum(suiviModel.last.depense, 2)} €)`
+                : 'Aucune saisie'}
             </span>
             <button
               type="button"

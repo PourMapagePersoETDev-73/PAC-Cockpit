@@ -3,14 +3,15 @@ import type { RealtimeSample } from '../shared/types.ts';
 
 interface RealtimePowerChartProps {
   samples: RealtimeSample[];
+  compact?: boolean;
 }
 
-export function RealtimePowerChart({ samples }: RealtimePowerChartProps) {
+export function RealtimePowerChart({ samples, compact = false }: RealtimePowerChartProps) {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
   if (samples.length === 0) {
     return (
-      <div className="h-64 flex items-center justify-center text-sm text-slate-500">
+      <div className={`${compact ? 'h-40' : 'h-64'} flex items-center justify-center text-sm text-slate-500`}>
         Aucune donnée temps réel disponible.
       </div>
     );
@@ -53,19 +54,31 @@ export function RealtimePowerChart({ samples }: RealtimePowerChartProps) {
   const activeSample = samples[activeIndex];
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-slate-100 pb-3">
-        <div className="flex flex-wrap items-center gap-5 text-xs text-slate-600">
-          <span className="inline-flex items-center gap-2 font-medium text-slate-900">
+    <div className={compact ? 'space-y-2' : 'space-y-4'}>
+      <div
+        className={`flex flex-wrap items-baseline justify-between border-b border-slate-100 ${
+          compact ? 'gap-x-3 gap-y-1 pb-2' : 'gap-4 pb-3'
+        }`}
+      >
+        <div
+          className={`flex flex-wrap items-center text-slate-600 ${
+            compact ? 'gap-x-3 gap-y-1 text-[11px]' : 'gap-5 text-xs'
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5 font-medium text-slate-900 whitespace-nowrap">
             <span className="w-3 h-0.5 bg-amber-600 inline-block" aria-hidden="true" />
-            Puissance thermique produite (kW th)
+            {compact ? 'Thermique (kW th)' : 'Puissance thermique produite (kW th)'}
           </span>
-          <span className="inline-flex items-center gap-2 font-medium text-slate-900">
+          <span className="inline-flex items-center gap-1.5 font-medium text-slate-900 whitespace-nowrap">
             <span className="w-3 h-0.5 bg-sky-600 inline-block" aria-hidden="true" />
-            Puissance électrique absorbée (kW él.)
+            {compact ? 'Électrique (kW él.)' : 'Puissance électrique absorbée (kW él.)'}
           </span>
         </div>
-        <div className="flex items-center gap-4 text-xs font-mono tabular-nums text-slate-700">
+        <div
+          className={`flex items-center font-mono tabular-nums text-slate-700 whitespace-nowrap ${
+            compact ? 'gap-2 text-[11px]' : 'gap-4 text-xs'
+          }`}
+        >
           <span>{activeSample.label}</span>
           <span aria-hidden="true" className="text-slate-300">·</span>
           <span className="text-sky-700 font-semibold">{activeSample.electricalKw.toFixed(2)} kW él.</span>
