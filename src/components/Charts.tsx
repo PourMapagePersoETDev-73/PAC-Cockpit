@@ -1761,6 +1761,156 @@ export function ConsumptionGauge({
   );
 }
 
+export function PacShareHalfGauge({
+  title,
+  subtitle,
+  pacEur,
+  totalEur,
+  pacKwh,
+  totalKwh,
+  perDaySuffix = false,
+  accentColor = COLORS.ref,
+}: {
+  title: string;
+  subtitle: string;
+  pacEur: number;
+  totalEur: number;
+  pacKwh: number | null;
+  totalKwh: number | null;
+  perDaySuffix?: boolean;
+  accentColor?: string;
+}) {
+  const safeTotal = totalEur > 0 ? totalEur : 0;
+  const pct = safeTotal > 0 ? Math.min(100, Math.max(0, (pacEur / safeTotal) * 100)) : 0;
+  const frac = pct / 100;
+
+  const r = 68;
+  const cx = 110;
+  const cy = 96;
+  const circ = Math.PI * r;
+  const dashOffset = circ * (1 - frac);
+
+  const suffix = perDaySuffix ? '/j' : '';
+  const horsPacKwh =
+    pacKwh !== null && totalKwh !== null ? Math.max(0, totalKwh - pacKwh) : null;
+  const energyPct =
+    pacKwh !== null && totalKwh !== null && totalKwh > 0
+      ? Math.min(100, Math.max(0, (pacKwh / totalKwh) * 100))
+      : null;
+
+  return (
+    <div className="rounded-lg border border-slate-200/80 bg-slate-50/80 px-3.5 py-3 flex flex-col items-center">
+      <div className="text-center mb-0.5">
+        <div className="text-xs font-semibold text-slate-800 whitespace-nowrap">
+          {title}
+        </div>
+        <div className="text-[11px] font-mono-num text-slate-500 whitespace-nowrap">
+          {subtitle}
+        </div>
+      </div>
+
+      <svg viewBox="0 0 220 120" className="w-full max-w-[205px] h-[112px]">
+        <path
+          d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
+          fill="none"
+          stroke={COLORS.track}
+          strokeWidth={14}
+          strokeLinecap="round"
+        />
+
+        <motion.path
+          d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
+          fill="none"
+          stroke={accentColor}
+          strokeWidth={14}
+          strokeLinecap="round"
+          strokeDasharray={circ}
+          initial={{ strokeDashoffset: circ }}
+          animate={{ strokeDashoffset: dashOffset }}
+          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+        />
+
+        <motion.g
+          initial={{ rotate: 0 }}
+          animate={{ rotate: frac * 180 }}
+          style={{ transformOrigin: `${cx}px ${cy}px` }}
+          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+        >
+          <circle
+            cx={cx - r}
+            cy={cy}
+            r={4.5}
+            fill={COLORS.dotStroke}
+            stroke={accentColor}
+            strokeWidth={2.5}
+          />
+        </motion.g>
+
+        <text
+          x={cx}
+          y={cy - 20}
+          textAnchor="middle"
+          fontSize={21}
+          fontWeight={700}
+          fill={COLORS.navy}
+          className="font-mono-num"
+        >
+          {frNum(pct, 1)} %
+        </text>
+        <text
+          x={cx}
+          y={cy - 1}
+          textAnchor="middle"
+          fontSize={10.5}
+          fill={COLORS.axisText}
+          className="font-mono-num"
+        >
+          {frNum(pacEur, 2)} €{suffix} / {frNum(safeTotal, 2)} €{suffix}
+        </text>
+
+        <text
+          x={cx - r}
+          y={cy + 17}
+          textAnchor="middle"
+          fontSize={9.5}
+          fill={COLORS.faint}
+          className="font-mono-num"
+        >
+          0 %
+        </text>
+        <text
+          x={cx + r}
+          y={cy + 17}
+          textAnchor="middle"
+          fontSize={9.5}
+          fill={COLORS.faint}
+          className="font-mono-num"
+        >
+          100 %
+        </text>
+      </svg>
+
+      <div className="w-full pt-2 border-t border-slate-200/70 text-center space-y-0.5 text-[11px] font-mono-num">
+        {pacKwh !== null && totalKwh !== null ? (
+          <>
+            <div className="text-slate-700 whitespace-nowrap">
+              PAC <strong className="text-slate-900">{frNum(pacKwh, 1)}</strong> · Hors PAC{' '}
+              <strong className="text-slate-900">{frNum(horsPacKwh, 1)}</strong> kWh{suffix}
+            </div>
+            {energyPct !== null && (
+              <div className="text-[10.5px] text-slate-500 whitespace-nowrap">
+                {frNum(energyPct, 1)} % des {frNum(totalKwh, 1)} kWh{suffix}
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="text-slate-500">Part de la PAC dans la facture</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function ExtraComparisonChart({
   extra,
   compact = false,

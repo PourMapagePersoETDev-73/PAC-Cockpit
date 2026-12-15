@@ -35,6 +35,7 @@ import {
   DailySpendChart,
   HeatingYearChart,
   MonthlySavingsChart,
+  PacShareHalfGauge,
 } from './Charts.tsx';
 import { ChartZoomButton, ChartZoomModal } from './ChartZoomModal.tsx';
 
@@ -251,6 +252,70 @@ export function SuiviDashboardView({
     () => model.hy_days.reduce((s, r) => s + (r.entry.pac_prod || 0), 0),
     [model.hy_days]
   );
+
+  const pacShareStats = useMemo(() => {
+    const pe = reference.params.pe;
+    const abo = reference.params.abo;
+    const startIso = reference.params.start;
+    const allValid = model.days.filter(
+      (d) =>
+        d.depense !== null &&
+        d.depense > 0 &&
+        d.entry.pac_conso !== null &&
+        Number.isFinite(d.entry.pac_conso)
+    );
+    const sinceStart = allValid.filter((d) => !startIso || d.date >= startIso);
+    const pool = sinceStart.length > 0 ? sinceStart : allValid;
+    if (pool.length === 0) return null;
+
+    const calcPacEur = (d: (typeof pool)[number]) => {
+      const totalEur = d.depense!;
+      const pacKwh = d.entry.pac_conso!;
+      const edfKwh = d.entry.edf_kwh;
+      if (edfKwh !== null && edfKwh > 0 && totalEur > abo) {
+        const effRate = (totalEur - abo) / edfKwh;
+        return Math.min(totalEur, Math.max(0, pacKwh * effRate));
+      }
+      return Math.min(totalEur, Math.max(0, pacKwh * pe));
+    };
+
+    const latest = pool[pool.length - 1];
+    const latestPacEur = calcPacEur(latest);
+
+    let sumPacEur = 0;
+    let sumTotalEur = 0;
+    let sumPacKwh = 0;
+    let sumEdfKwh = 0;
+    let edfKwhCount = 0;
+    for (const d of pool) {
+      sumPacEur += calcPacEur(d);
+      sumTotalEur += d.depense!;
+      sumPacKwh += d.entry.pac_conso!;
+      if (d.entry.edf_kwh !== null && Number.isFinite(d.entry.edf_kwh)) {
+        sumEdfKwh += d.entry.edf_kwh;
+        edfKwhCount += 1;
+      }
+    }
+
+    const n = pool.length;
+    return {
+      latest: {
+        date: latest.date,
+        pacEur: latestPacEur,
+        totalEur: latest.depense!,
+        pacKwh: latest.entry.pac_conso!,
+        totalKwh: latest.entry.edf_kwh,
+      },
+      sinceStart: {
+        count: n,
+        firstDate: pool[0].date,
+        avgPacEur: sumPacEur / n,
+        avgTotalEur: sumTotalEur / n,
+        avgPacKwh: sumPacKwh / n,
+        avgTotalKwh: edfKwhCount === n ? sumEdfKwh / n : null,
+      },
+    };
+  }, [model.days, reference.params.pe, reference.params.abo, reference.params.start]);
 
   const monthClimateStats = React.useMemo(() => {
     const map = new Map<string, { avgTemp: number | null; deltaTemp: number | null }>();
@@ -632,6 +697,30 @@ export function SuiviDashboardView({
                   <p className="mt-1 text-[11px] text-slate-500">
                     {budgetAnalysis.projectionHint}
                   </p>
+                </div>
+              )}
+
+              {pacShareStats && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <PacShareHalfGauge
+                    title="Part PAC · Journée"
+                    subtitle={fmtDateFr(pacShareStats.latest.date)}
+                    pacEur={pacShareStats.latest.pacEur}
+                    totalEur={pacShareStats.latest.totalEur}
+                    pacKwh={pacShareStats.latest.pacKwh}
+                    totalKwh={pacShareStats.latest.totalKwh}
+                    accentColor="var(--chart-ref, #0284C7)"
+                  />
+                  <PacShareHalfGauge
+                    title="Part PAC · Moy. depuis début"
+                    subtitle={`depuis ${fmtDateFr(pacShareStats.sinceStart.firstDate)} (${pacShareStats.sinceStart.count} j)`}
+                    pacEur={pacShareStats.sinceStart.avgPacEur}
+                    totalEur={pacShareStats.sinceStart.avgTotalEur}
+                    pacKwh={pacShareStats.sinceStart.avgPacKwh}
+                    totalKwh={pacShareStats.sinceStart.avgTotalKwh}
+                    perDaySuffix
+                    accentColor="var(--chart-pac, #0F766E)"
+                  />
                 </div>
               )}
             </div>
