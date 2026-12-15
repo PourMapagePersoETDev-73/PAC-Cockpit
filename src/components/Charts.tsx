@@ -1667,7 +1667,7 @@ export function ConsumptionGauge({
 
       <div className="w-full grid grid-cols-3 gap-2 pt-3 border-t border-slate-100 text-center">
         <div>
-          <div className="text-[11px] text-slate-500">
+          <div className="text-[11px] text-slate-500 whitespace-nowrap">
             {remaining >= 0
               ? hasSecondary
                 ? `Marge (${frNum(safeTarget, 0)} ${unit})`
@@ -1675,7 +1675,7 @@ export function ConsumptionGauge({
               : 'Dépassement'}
           </div>
           <div
-            className={`mt-0.5 text-sm font-semibold font-mono-num ${
+            className={`mt-0.5 text-sm font-semibold font-mono-num whitespace-nowrap ${
               remaining >= 0 ? 'text-emerald-700' : 'text-red-700'
             }`}
           >
@@ -1684,7 +1684,7 @@ export function ConsumptionGauge({
               : `+${frNum(Math.abs(remaining), decimals)} ${unit}`}
           </div>
           {remainingSecondary !== null && (
-            <div className="mt-0.5 text-[10px] font-mono-num text-slate-500">
+            <div className="mt-0.5 text-[10px] font-mono-num text-slate-500 whitespace-nowrap">
               {secondaryLabel} :{' '}
               {remainingSecondary >= 0
                 ? `${frNum(remainingSecondary, decimals)} ${unit}`
@@ -1693,16 +1693,16 @@ export function ConsumptionGauge({
           )}
         </div>
         <div>
-          <div className="text-[11px] text-slate-500">Moyenne / jour</div>
-          <div className="mt-0.5 text-sm font-semibold font-mono-num text-slate-900">
+          <div className="text-[11px] text-slate-500 whitespace-nowrap">Moyenne / jour</div>
+          <div className="mt-0.5 text-sm font-semibold font-mono-num text-slate-900 whitespace-nowrap">
             {dailyAvg !== null ? `${frNum(dailyAvg, unit === '€' ? 2 : 1)} ${unit}` : '–'}
           </div>
         </div>
         <div>
-          <div className="text-[11px] text-slate-500">
+          <div className="text-[11px] text-slate-500 whitespace-nowrap">
             {projectionLabel || 'Projection période'}
           </div>
-          <div className={`mt-0.5 text-sm font-semibold font-mono-num ${projColorClass}`}>
+          <div className={`mt-0.5 text-sm font-semibold font-mono-num whitespace-nowrap ${projColorClass}`}>
             {projected !== null ? `${frNum(projected, 0)} ${unit}` : '–'}
           </div>
         </div>
