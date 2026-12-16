@@ -305,6 +305,7 @@ function mergeSnapshotIntoState(
   if (snapshot.mirrorHistory) state.mirrorHistory = snapshot.mirrorHistory;
   if (snapshot.zoneStats) state.zoneStats = snapshot.zoneStats;
   if (snapshot.yesterdayZoneStats) state.yesterdayZoneStats = snapshot.yesterdayZoneStats;
+  if (snapshot.summerEcsDays) state.summerEcsDays = snapshot.summerEcsDays;
 
   const hasFreshEnergy = Boolean(snapshot.hourlyHistory || snapshot.dailyHistory);
   if (snapshot.hourlyHistory) state.hourlyHistory = snapshot.hourlyHistory;
@@ -599,7 +600,7 @@ async function startServer() {
     }
   });
 
-  // Multi-day zone comparison (2 to 14 days, default 7 days)
+  // Multi-day zone comparison (2 to 15 days, default 7 days)
   app.get('/api/ecodan/zone-stats/history', async (req: Request, res: Response) => {
     const resolved = resolveReadSession(req);
     if ('errorStatus' in resolved) {
@@ -608,7 +609,7 @@ async function startServer() {
     }
     const { session } = resolved;
     const rawDays = Number(req.query.days ?? 7);
-    const days = Number.isFinite(rawDays) ? Math.max(2, Math.min(14, Math.round(rawDays))) : 7;
+    const days = Number.isFinite(rawDays) ? Math.max(2, Math.min(15, Math.round(rawDays))) : 7;
 
     if (!session.melcloudAuth || session.melcloudAuth.platform !== 'melcloud_home') {
       stepSimulation(session.state);

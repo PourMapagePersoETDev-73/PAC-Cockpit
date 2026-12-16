@@ -1353,7 +1353,7 @@ function MirrorEnergyPanel({
               [
                 { id: 'today', label: 'Aujourd’hui (00h–00h)' },
                 { id: 'yesterday', label: 'Hier (00h–00h)' },
-                { id: '14d', label: 'Semaine (14j)' },
+                { id: '14d', label: 'Période (15j)' },
                 { id: '12m', label: 'Mois (12m)' },
               ] as const
             ).map((tab) => (

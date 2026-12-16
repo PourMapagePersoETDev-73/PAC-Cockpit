@@ -596,6 +596,37 @@ function smoothShortHeatingGlitches(
   }
 }
 
+/**
+ * Smooth 1–3 minute false-idle dips (sensor quantization / valve changeover) flanked on both sides
+ * by active heating/DHW during an active hour with real consumption.
+ */
+function smoothTinyIdleGlitches(
+  items: Array<{
+    regime: ZoneStatRegime;
+    dtMin: number;
+    reason: string;
+    hourKey: string;
+    primaryFlow: number | null;
+  }>,
+  hourlyByHourKey: Map<string, { elec: number; thermal: number; cop: number; outdoor: number | null }>
+): void {
+  const isActive = (r: ZoneStatRegime) =>
+    r === 'heating_z1' || r === 'heating_z2' || r === 'heating_both' || r === 'dhw';
+
+  for (let i = 1; i < items.length - 1; i++) {
+    if (items[i].regime !== 'idle' || items[i].dtMin > 3) continue;
+    const prev = items[i - 1];
+    const next = items[i + 1];
+    if (!isActive(prev.regime) || !isActive(next.regime)) continue;
+    const hourElec = hourlyByHourKey.get(items[i].hourKey)?.elec ?? 0;
+    if (hourElec < 0.15) continue;
+    const flow = items[i].primaryFlow;
+    if (flow !== null && flow < 25.0) continue;
+    items[i].regime = prev.regime;
+    items[i].reason = prev.reason;
+  }
+}
+
 interface ClassifiedInterval {
   tsKey: string;
   label: string;
@@ -849,8 +880,9 @@ export function buildMelcloudZoneStats(params: {
       });
     }
 
-    // Remove 1-2 minute heating bounce glitches
+    // Remove 1-2 minute heating bounce & brief sensor-idle glitches
     smoothShortHeatingGlitches(classified);
+    smoothTinyIdleGlitches(classified, hourlyByHourKey);
   } else if (liveSamples.length > 0) {
     for (let i = 0; i < liveSamples.length; i++) {
       const s = liveSamples[i];

@@ -297,6 +297,13 @@ export interface ZoneStatsSnapshot {
   recentTransitions: ZoneTransitionEntry[];
 }
 
+export interface SummerEcsDaySample {
+  ymd: string;
+  elecKwh: number;
+  thermalKwh: number;
+  outdoorAvg: number | null;
+}
+
 export interface DayZoneArchive {
   dayYmd: string;
   label: string;
@@ -326,6 +333,7 @@ export interface EcodanState {
   mirrorHistory?: MirrorHistoryPoint[];
   zoneStats?: ZoneStatsSnapshot;
   yesterdayZoneStats?: ZoneStatsSnapshot;
+  summerEcsDays?: SummerEcsDaySample[];
 }
 
 export interface ControlCommandPayload {

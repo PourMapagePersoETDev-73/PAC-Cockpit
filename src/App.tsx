@@ -2604,6 +2604,7 @@ export default function App() {
               cloudError={cloudError}
               onConnectCloud={isReadOnlyViewer ? undefined : handleConnectCloud}
               onSelectSuiviDate={handleSelectSuiviDate}
+              onFetchZoneHistory={fetchZoneMultiDayHistory}
               onNavigate={(tab) => setActiveTab(tab)}
             />
           )}
@@ -2656,7 +2657,7 @@ export default function App() {
                     {state.telemetry.instantCop > 0 ? state.telemetry.instantCop.toFixed(2) : '—'}
                   </div>
                   <div className="text-xs text-slate-500 font-mono tabular-nums mt-2">
-                    SCOP 14j {state.telemetry.seasonalCop.toFixed(2)} · ΔT {state.telemetry.deltaTK.toFixed(1)} K
+                    SCOP 15j {state.telemetry.seasonalCop.toFixed(2)} · ΔT {state.telemetry.deltaTK.toFixed(1)} K
                   </div>
                 </div>
 

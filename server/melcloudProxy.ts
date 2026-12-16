@@ -6,6 +6,7 @@ import type {
   MirrorHistoryPoint,
   OperationMode,
   RealtimeSample,
+  SummerEcsDaySample,
   TariffConfig,
   WifiDiagnostics,
   ZoneControlMode,
@@ -1857,13 +1858,14 @@ async function fetchHomeCombinedTelemetry(
   weeklyScop?: number;
   officialOutdoorAvgByDay?: Record<string, number>;
   extraReportMaps?: ExtraReportMaps;
+  summerEcsDays?: SummerEcsDaySample[];
 }> {
   const now = new Date();
   const parisNow = getParisDateParts(now);
   const todayYmd = parisNow.ymd;
   const yesterdayYmd = shiftYmd(todayYmd, -1);
   const tomorrowYmd = shiftYmd(todayYmd, 1);
-  const twoWeeksAgoYmd = shiftYmd(todayYmd, -13);
+  const fifteenDaysAgoYmd = shiftYmd(todayYmd, -14);
 
   const pad = (n: number) => String(n).padStart(2, '0');
   const yearStartDt = new Date(Date.UTC(parisNow.year, parisNow.month - 12, 1));
@@ -1891,7 +1893,7 @@ async function fetchHomeCombinedTelemetry(
       unitId,
       headers,
       'Weekly',
-      `${twoWeeksAgoYmd}T00:00:00.0000000`,
+      `${fifteenDaysAgoYmd}T00:00:00.0000000`,
       `${tomorrowYmd}T00:00:00.0000000`
     ),
     fetchCombinedReport(
@@ -1947,7 +1949,7 @@ async function fetchHomeCombinedTelemetry(
     yesterdayOut.map
   );
 
-  // Build 14-day history
+  // Build 15-day history (SCOP 15j)
   let dailyHistory: EnergyHistoryPoint[] | undefined;
   if (weeklyBlock) {
     const dailyConsumed = extractDatasetMap(weeklyBlock, 'interval_energy_consumed', 10).map;
@@ -1956,7 +1958,7 @@ async function fetchHomeCombinedTelemetry(
 
     if (dailyConsumed.size > 0 || dailyProduced.size > 0) {
       dailyHistory = [];
-      for (let i = 13; i >= 0; i--) {
+      for (let i = 14; i >= 0; i--) {
         const ymd = shiftYmd(todayYmd, -i);
         const [y, m, d] = ymd.split('-').map(Number);
         const utcDate = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
@@ -2040,6 +2042,32 @@ async function fetchHomeCombinedTelemetry(
     }
   }
 
+  let summerEcsDays: SummerEcsDaySample[] | undefined;
+  if (sourceBlockForMonths) {
+    const mConsumed = extractDatasetMap(sourceBlockForMonths, 'interval_energy_consumed', 10).map;
+    const mProduced = extractDatasetMap(sourceBlockForMonths, 'interval_energy_produced', 10).map;
+    const mOutdoor = extractDatasetMap(sourceBlockForMonths, 'outside_temperature', 10).map;
+    const collected: SummerEcsDaySample[] = [];
+    for (const [dayKey, rawElec] of mConsumed.entries()) {
+      if (dayKey >= todayYmd) continue;
+      const monthNum = Number.parseInt(dayKey.slice(5, 7), 10);
+      const elec = round2(rawElec);
+      const thermal = round2(mProduced.get(dayKey) ?? 0);
+      if (elec < 0.2 || elec > 4.5 || thermal <= 0.3) continue;
+      const ratio = thermal / elec;
+      if (ratio < 1.2 || ratio > 8.5) continue;
+      const out = mOutdoor.has(dayKey) ? round1(mOutdoor.get(dayKey)!) : null;
+      const isSummerSeason = monthNum >= 6 && monthNum <= 9 && (out === null || out >= 13.5);
+      const isWarmNoHeat = out !== null && out >= 16.5 && elec <= 3.8;
+      if (isSummerSeason || isWarmNoHeat) {
+        collected.push({ ymd: dayKey, elecKwh: elec, thermalKwh: thermal, outdoorAvg: out });
+      }
+    }
+    if (collected.length > 0) {
+      summerEcsDays = collected.sort((a, b) => a.ymd.localeCompare(b.ymd));
+    }
+  }
+
   return {
     hourlyHistory,
     yesterdayHourlyHistory,
@@ -2049,6 +2077,7 @@ async function fetchHomeCombinedTelemetry(
     weeklyScop: typeof weeklyBlock?.scop === 'number' ? round2(weeklyBlock.scop) : undefined,
     officialOutdoorAvgByDay,
     extraReportMaps,
+    summerEcsDays,
   };
 }
 
@@ -2063,6 +2092,7 @@ function enrichHomeSnapshotWithEnergy(
     weeklyScop?: number;
     officialOutdoorAvgByDay?: Record<string, number>;
     extraReportMaps?: ExtraReportMaps;
+    summerEcsDays?: SummerEcsDaySample[];
   },
   unit?: Record<string, unknown>
 ): void {
@@ -2070,6 +2100,7 @@ function enrichHomeSnapshotWithEnergy(
   if (energy.yesterdayHourlyHistory) snapshot.yesterdayHourlyHistory = energy.yesterdayHourlyHistory;
   if (energy.dailyHistory) snapshot.dailyHistory = energy.dailyHistory;
   if (energy.monthlyHistory) snapshot.monthlyHistory = energy.monthlyHistory;
+  if (energy.summerEcsDays) snapshot.summerEcsDays = energy.summerEcsDays;
 
   if (!snapshot.telemetry) return;
 
@@ -2834,7 +2865,7 @@ export async function fetchMelcloudMultiDayHistory(
   state: EcodanState,
   days = 7
 ): Promise<DayZoneArchive[]> {
-  const clampedDays = Math.max(2, Math.min(14, Math.round(days)));
+  const clampedDays = Math.max(2, Math.min(15, Math.round(days)));
   const todayYmd = getParisDateParts(new Date()).ymd;
   const ymds: string[] = [];
   for (let i = clampedDays - 1; i >= 0; i--) {

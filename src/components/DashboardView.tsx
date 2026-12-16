@@ -20,7 +20,7 @@ import {
   TrendingUp,
   Zap,
 } from 'lucide-react';
-import type { EcodanState, ZoneStatRegime } from '../shared/types.ts';
+import type { DayZoneArchive, EcodanState, ZoneStatRegime } from '../shared/types.ts';
 import type {
   ConsumptionGoals,
   EntriesMap,
@@ -40,6 +40,17 @@ import {
   parseFrFloat,
   yesterdayIso,
 } from '../lib/pacEngine.ts';
+import {
+  archivesToRecordInputs,
+  computeRegimeCopCards,
+  getParisTodayYmd,
+  getParisYesterdayYmd,
+  getRegimeCopStorageKey,
+  loadRegimeCopHistory,
+  mergeSnapshotsIntoRegimeHistory,
+  saveRegimeCopHistory,
+  type DailyRegimeRecord,
+} from '../lib/regimeCop.ts';
 import { RealtimePowerChart } from './RealtimePowerChart.tsx';
 import {
   AnnualSavingsGauge,
@@ -81,6 +92,7 @@ interface DashboardViewProps {
   cloudError?: string | null;
   onConnectCloud?: () => Promise<void>;
   onSelectSuiviDate?: (iso: string) => void;
+  onFetchZoneHistory?: (days?: number) => Promise<DayZoneArchive[]>;
   onNavigate: (tab: DashboardTargetTab) => void;
 }
 
@@ -114,17 +126,23 @@ function operationModeLabel(mode: EcodanState['operationMode']): string {
   }
 }
 
-function getParisCurrentHour(): number {
+function getParisCurrentClock(): { hour: number; minute: number } {
   try {
-    const hourStr = new Intl.DateTimeFormat('en-GB', {
+    const parts = new Intl.DateTimeFormat('en-GB', {
       timeZone: 'Europe/Paris',
       hour: '2-digit',
-      hour12: false,
-    }).format(new Date());
-    const h = Number.parseInt(hourStr, 10);
-    return Number.isFinite(h) ? Math.min(23, Math.max(0, h)) : new Date().getHours();
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(new Date());
+    const h = Number.parseInt(parts.find((p) => p.type === 'hour')?.value ?? '', 10);
+    const m = Number.parseInt(parts.find((p) => p.type === 'minute')?.value ?? '', 10);
+    return {
+      hour: Number.isFinite(h) ? Math.min(23, Math.max(0, h)) : new Date().getHours(),
+      minute: Number.isFinite(m) ? Math.min(59, Math.max(0, m)) : new Date().getMinutes(),
+    };
   } catch {
-    return new Date().getHours();
+    const now = new Date();
+    return { hour: now.getHours(), minute: now.getMinutes() };
   }
 }
 
@@ -215,19 +233,119 @@ export function DashboardView({
   cloudError = null,
   onConnectCloud,
   onSelectSuiviDate,
+  onFetchZoneHistory,
   onNavigate,
 }: DashboardViewProps) {
+  const regimeStorageKey = getRegimeCopStorageKey(state);
+  const [regimeDailyMap, setRegimeDailyMap] = useState<Record<string, DailyRegimeRecord>>(() =>
+    loadRegimeCopHistory(regimeStorageKey)
+  );
+  const warmedRegimeScopeRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setRegimeDailyMap(loadRegimeCopHistory(regimeStorageKey));
+  }, [regimeStorageKey]);
+
+  useEffect(() => {
+    const todayYmd = getParisTodayYmd();
+    const yesterdayYmd = getParisYesterdayYmd();
+    setRegimeDailyMap((prev) => {
+      const merged = mergeSnapshotsIntoRegimeHistory(prev, [
+        { snap: state.yesterdayZoneStats, fallbackYmd: yesterdayYmd },
+        { snap: state.zoneStats, fallbackYmd: todayYmd },
+      ]);
+      if (merged === prev) return prev;
+      return saveRegimeCopHistory(regimeStorageKey, merged);
+    });
+  }, [regimeStorageKey, state.zoneStats, state.yesterdayZoneStats]);
+
+  useEffect(() => {
+    if (!onFetchZoneHistory) return;
+    const scopeToken = `${regimeStorageKey}|${state.connection.connected ? '1' : '0'}`;
+    if (warmedRegimeScopeRef.current === scopeToken) return;
+    warmedRegimeScopeRef.current = scopeToken;
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      onFetchZoneHistory(15)
+        .then((days) => {
+          if (cancelled || !days.length) return;
+          setRegimeDailyMap((prev) => {
+            const merged = mergeSnapshotsIntoRegimeHistory(prev, archivesToRecordInputs(days));
+            if (merged === prev) return prev;
+            return saveRegimeCopHistory(regimeStorageKey, merged);
+          });
+        })
+        .catch(() => {
+          // Non-fatal background warmup
+        });
+    }, 800);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [onFetchZoneHistory, regimeStorageKey, state.connection.connected]);
+
+  const regimeCopSummary = useMemo(
+    () =>
+      computeRegimeCopCards({
+        state,
+        entries,
+        cachedDays: regimeDailyMap,
+      }),
+    [state, entries, regimeDailyMap]
+  );
+
   const dailyCop =
     state.telemetry.dailyElecKwh > 0.1
       ? state.telemetry.dailyThermalKwh / state.telemetry.dailyElecKwh
       : state.telemetry.instantCop || state.telemetry.seasonalCop;
 
+  const { hour: currentParisHour, minute: currentParisMinute } = getParisCurrentClock();
+  const currentParisTimeLabel = `${String(currentParisHour).padStart(2, '0')}h${String(
+    currentParisMinute
+  ).padStart(2, '0')}`;
+
   const yestHourly = state.yesterdayHourlyHistory ?? [];
-  const yestElec = yestHourly.reduce((a, p) => a + p.elecPeakKwh + p.elecOffPeakKwh, 0);
-  const yestTherm = yestHourly.reduce((a, p) => a + p.thermalKwh, 0);
-  const yestCost = yestHourly.reduce((a, p) => a + p.costEur, 0);
-  const yestCop = yestElec > 0.1 ? yestTherm / yestElec : 0;
-  const copDelta = yestCop > 0 && dailyCop > 0 ? dailyCop - yestCop : 0;
+  const yesterdaySlots24 = useMemo(() => {
+    const slots = new Array<EcodanState['hourlyHistory'][number] | null>(24).fill(null);
+    yestHourly.forEach((pt, idx) => {
+      const parsed = Number.parseInt(pt.label, 10);
+      const h = Number.isFinite(parsed) && parsed >= 0 && parsed < 24 ? parsed : idx % 24;
+      slots[h] = pt;
+    });
+    return slots;
+  }, [yestHourly]);
+
+  const yestFullElec = yestHourly.reduce((a, p) => a + p.elecPeakKwh + p.elecOffPeakKwh, 0);
+  const yestFullTherm = yestHourly.reduce((a, p) => a + p.thermalKwh, 0);
+  const yestFullCost = yestHourly.reduce((a, p) => a + p.costEur, 0);
+  const yestFullCop = yestFullElec > 0.1 ? yestFullTherm / yestFullElec : 0;
+
+  const { yestSameHourElec, yestSameHourTherm, yestSameHourCost } = useMemo(() => {
+    const curHourWeight = Math.min(1, Math.max(0, currentParisMinute / 60));
+    let elec = 0;
+    let therm = 0;
+    let cost = 0;
+    for (let h = 0; h <= currentParisHour; h++) {
+      const pt = yesterdaySlots24[h];
+      if (!pt) continue;
+      const w = h < currentParisHour ? 1 : curHourWeight;
+      elec += (pt.elecPeakKwh + pt.elecOffPeakKwh) * w;
+      therm += pt.thermalKwh * w;
+      cost += pt.costEur * w;
+    }
+    return {
+      yestSameHourElec: elec,
+      yestSameHourTherm: therm,
+      yestSameHourCost: cost,
+    };
+  }, [yesterdaySlots24, currentParisHour, currentParisMinute]);
+
+  const yestSameHourCop =
+    yestSameHourElec > 0.1 ? yestSameHourTherm / yestSameHourElec : yestFullCop;
+  const copDelta = yestSameHourCop > 0 && dailyCop > 0 ? dailyCop - yestSameHourCop : 0;
 
   const freeAirPct =
     state.telemetry.dailyThermalKwh > 0.1
@@ -239,8 +357,6 @@ export function DashboardView({
           )
         )
       : 0;
-
-  const currentParisHour = getParisCurrentHour();
 
   const hourlySlots24 = useMemo(() => {
     const slots = new Array<EcodanState['hourlyHistory'][number] | null>(24).fill(null);
@@ -277,16 +393,6 @@ export function DashboardView({
   const maxBarKwh = Math.max(0.4, ...hourlyBars);
 
   const [hoveredOutHour, setHoveredOutHour] = useState<number | null>(null);
-
-  const yesterdaySlots24 = useMemo(() => {
-    const slots = new Array<EcodanState['hourlyHistory'][number] | null>(24).fill(null);
-    yestHourly.forEach((pt, idx) => {
-      const parsed = Number.parseInt(pt.label, 10);
-      const h = Number.isFinite(parsed) && parsed >= 0 && parsed < 24 ? parsed : idx % 24;
-      slots[h] = pt;
-    });
-    return slots;
-  }, [yestHourly]);
 
   const fillOutdoorGaps = (raw: Array<number | null>, maxIdx: number): Array<number | null> => {
     const out = raw.slice();
@@ -383,23 +489,26 @@ export function DashboardView({
   const hasWarning = errors.some((e) => e.severity === 'warning');
   const wifi = state.wifi;
   const isWifiOffline = Boolean(state.connection.connected && wifi && !wifi.online);
-  // Count true compressor ON/OFF short cycles (< 15 min between idle phases), ignoring zone switches (Z1 <-> Z1+Z2) while compressor stays running
+  // Count true compressor ON/OFF short cycles (< 15 min active run separated by >= 5 min idle stops).
+  // Brief < 5 min idle dips (valve changeover, defrost pause, telemetry jitter) do not split a continuous run.
   let trueShortCycles = 0;
   let activeRunMin = 0;
-  let activeRunClosed = false;
   for (let i = 0; i < timeline.length; i++) {
     const seg = timeline[i];
     if (seg.regime !== 'idle') {
       activeRunMin += seg.minutes;
-      activeRunClosed = false;
-    } else if (activeRunMin > 0) {
-      if (activeRunMin < 15) trueShortCycles += 1;
+    } else if (seg.minutes >= 5) {
+      if (activeRunMin > 0 && activeRunMin < 15) {
+        trueShortCycles += 1;
+      }
       activeRunMin = 0;
-      activeRunClosed = true;
     }
   }
-  // Note: an ongoing run at the tail (activeRunClosed === false) is still running, not a finished short cycle
-  void activeRunClosed;
+
+  const mediumReasons: string[] = [];
+  if (hasWarning) mediumReasons.push('avertissement MELCloud');
+  if (trueShortCycles >= 6) mediumReasons.push(`${trueShortCycles} courts-cycles (< 15 min)`);
+  if (dailyCop > 0.1 && dailyCop < 2.2) mediumReasons.push(`COP jour modéré (${dailyCop.toFixed(2)})`);
 
   const pacHealth =
     hasError || isWifiOffline
@@ -408,22 +517,26 @@ export function DashboardView({
           textCls: 'text-red-600',
           dotCls: 'bg-red-500',
           barHex: '#EF4444',
-          title: 'Défaut FTC ou perte de liaison détectée sur la PAC',
+          title: isWifiOffline
+            ? 'Perte de liaison Wi-Fi MELCloud détectée sur la PAC'
+            : 'Défaut FTC signalé par la PAC',
         }
-      : hasWarning || trueShortCycles >= 6 || (dailyCop > 0.1 && dailyCop < 2.2)
+      : mediumReasons.length > 0
       ? {
           label: 'Moyen',
           textCls: 'text-amber-600',
           dotCls: 'bg-amber-500',
           barHex: '#F59E0B',
-          title: 'Avertissement, courts-cycles compresseur fréquents ou rendement modéré',
+          title: `Santé moyenne : ${mediumReasons.join(' · ')}`,
         }
       : {
           label: 'Excellent',
           textCls: 'text-emerald-600',
           dotCls: 'bg-emerald-500',
           barHex: '#10B981',
-          title: '0 défaut FTC, fonctionnement continu et sain',
+          title: `0 défaut FTC · fonctionnement continu et sain (${trueShortCycles} court-cycle${
+            trueShortCycles > 1 ? 's' : ''
+          } < 15 min · COP ${dailyCop > 0 ? dailyCop.toFixed(2) : '—'})`,
         };
 
   const wifiBarsActive = !wifi || !wifi.online
@@ -671,11 +784,23 @@ export function DashboardView({
               })}
             </svg>
 
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
-              <span>
-                Hier : {yestElec > 0 ? `${yestElec.toFixed(1)} kWh (${yestCost.toFixed(2)} €)` : '—'}
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500">
+              <span
+                className="whitespace-nowrap truncate"
+                title={
+                  yestFullElec > 0
+                    ? `Hier à la même heure (00h00 → ${currentParisTimeLabel}) : ${yestSameHourElec.toFixed(1)} kWh (${yestSameHourCost.toFixed(2)} €) · Journée complète hier : ${yestFullElec.toFixed(1)} kWh (${yestFullCost.toFixed(2)} €)`
+                    : undefined
+                }
+              >
+                Hier {currentParisTimeLabel} :{' '}
+                {yestSameHourElec > 0 || yestFullElec > 0
+                  ? `${yestSameHourElec.toFixed(1)} kWh (${yestSameHourCost.toFixed(2)} €)`
+                  : '—'}
               </span>
-              <span>~{state.telemetry.monthlyProjectedEur.toFixed(0)} €/m</span>
+              <span className="whitespace-nowrap shrink-0">
+                ~{state.telemetry.monthlyProjectedEur.toFixed(0)} €/m
+              </span>
             </div>
           </div>
 
@@ -738,9 +863,21 @@ export function DashboardView({
               />
             </svg>
 
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
-              <span>Hier : {yestTherm > 0 ? `${yestTherm.toFixed(1)} kWh` : '—'}</span>
-              <span>
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500">
+              <span
+                className="whitespace-nowrap truncate"
+                title={
+                  yestFullTherm > 0
+                    ? `Hier à la même heure (00h00 → ${currentParisTimeLabel}) : ${yestSameHourTherm.toFixed(1)} kWh · Journée complète hier : ${yestFullTherm.toFixed(1)} kWh`
+                    : undefined
+                }
+              >
+                Hier {currentParisTimeLabel} :{' '}
+                {yestSameHourTherm > 0 || yestFullTherm > 0
+                  ? `${yestSameHourTherm.toFixed(1)} kWh`
+                  : '—'}
+              </span>
+              <span className="whitespace-nowrap shrink-0">
                 Gain air :{' '}
                 {(
                   state.telemetry.dailyFreeAirKwh * state.tariff.currentPriceEurPerKwh
@@ -764,8 +901,9 @@ export function DashboardView({
               <span className="text-[26px] 2xl:text-3xl font-mono font-semibold tabular-nums text-emerald-600">
                 {dailyCop > 0 ? dailyCop.toFixed(2) : '—'}
               </span>
-              {yestCop > 0 && (
+              {yestSameHourCop > 0 && (
                 <span
+                  title={`COP hier à ${currentParisTimeLabel} : ${yestSameHourCop.toFixed(2)} (journée complète hier : ${yestFullCop.toFixed(2)})`}
                   className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md ${
                     copDelta >= 0
                       ? 'bg-emerald-50 text-emerald-700'
@@ -773,7 +911,7 @@ export function DashboardView({
                   }`}
                 >
                   {copDelta >= 0 ? '+' : ''}
-                  {copDelta.toFixed(2)} vs hier
+                  {copDelta.toFixed(2)} vs hier {currentParisTimeLabel}
                 </span>
               )}
             </div>
@@ -817,7 +955,9 @@ export function DashboardView({
           </svg>
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
-            <span>SCOP 14j : {state.telemetry.seasonalCop.toFixed(2)}</span>
+            <span title="SCOP glissant sur les 15 derniers jours">
+              SCOP 15j : {state.telemetry.seasonalCop.toFixed(2)}
+            </span>
             <span title="Écart entre température Départ et Retour d’eau (1 K = 1 °C d’écart)">
               ΔT : {state.telemetry.deltaTK.toFixed(1)} K
             </span>
@@ -918,6 +1058,138 @@ export function DashboardView({
         </div>
       </div>
 
+      {/* Row 1.5: Indicateurs COP par régime (Z1, Z2, Z1+2, ECS) — Aujourd'hui, Moy. Hiver (chauffage), Moy. Été (hors chauffage) */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+            <Gauge className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span>COP par régime · Aujourd’hui &amp; Moyennes Hiver / Été</span>
+          </div>
+          <div className="flex items-center gap-3 text-[11px] text-slate-500">
+            <span className="hidden sm:inline font-mono tabular-nums">
+              Hiver (chauffage) : {regimeCopSummary.winterDaysCount} j · Été (hors chauf.) :{' '}
+              {regimeCopSummary.summerDaysCount} j
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('zone_stats')}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:underline whitespace-nowrap"
+            >
+              Détail par zone
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+          {regimeCopSummary.cards.map((card) => {
+            const hInt = Math.floor(card.todayMinutes / 60);
+            const mRem = Math.round(card.todayMinutes % 60);
+            const durText =
+              card.todayMinutes > 0
+                ? hInt > 0
+                  ? `${hInt}h${String(mRem).padStart(2, '0')}`
+                  : `${mRem} min`
+                : null;
+            const copColorCls = (val: number | null) =>
+              val === null
+                ? 'text-slate-400'
+                : val >= 3.5
+                ? 'text-emerald-600'
+                : val >= 2.6
+                ? 'text-sky-600'
+                : 'text-amber-600';
+
+            return (
+              <div
+                key={card.regime}
+                className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col justify-between gap-2.5 overflow-hidden"
+              >
+                <div className="flex items-center justify-between gap-1.5 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className={`w-2 h-2 rounded-xs shrink-0 ${card.dotCls}`} />
+                    <span className="text-xs font-semibold text-slate-900 whitespace-nowrap">
+                      {card.shortTitle}
+                    </span>
+                  </div>
+                  <span className="text-[10.5px] text-slate-500 truncate">{card.subtitle}</span>
+                </div>
+
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="flex items-baseline gap-1.5 min-w-0">
+                    <span
+                      className={`text-2xl font-mono font-semibold tabular-nums whitespace-nowrap ${copColorCls(
+                        card.todayCop
+                      )}`}
+                    >
+                      {card.todayCop !== null ? card.todayCop.toFixed(2) : '—'}
+                    </span>
+                    <span className="text-[10.5px] font-medium text-slate-500 whitespace-nowrap">
+                      Auj.
+                    </span>
+                  </div>
+                  <span className="text-[10.5px] font-mono tabular-nums text-slate-500 whitespace-nowrap truncate">
+                    {durText
+                      ? `${durText} · ${card.todayElecKwh.toFixed(1)} kWh`
+                      : 'Inactif auj.'}
+                  </span>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 grid grid-cols-2 gap-2">
+                  <div
+                    className="bg-slate-50 border border-slate-200/80 rounded-lg px-2 py-1 min-w-0"
+                    title={
+                      card.winterDays > 0
+                        ? `Moyenne Hiver (jours avec chauffage) : ${card.winterCop?.toFixed(2)} sur ${card.winterDays} j (${card.winterElecKwh.toFixed(1)} kWh)`
+                        : 'Aucune journée d’hiver observée pour ce régime'
+                    }
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                      <span className="truncate">Moy. Hiver</span>
+                      {card.winterDays > 0 && (
+                        <span className="font-mono text-[9.5px] text-slate-400 shrink-0">
+                          {card.winterDays}j
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className={`text-xs font-mono font-semibold tabular-nums whitespace-nowrap ${copColorCls(
+                        card.winterCop
+                      )}`}
+                    >
+                      {card.winterCop !== null ? card.winterCop.toFixed(2) : '—'}
+                    </div>
+                  </div>
+
+                  <div
+                    className="bg-slate-50 border border-slate-200/80 rounded-lg px-2 py-1 min-w-0"
+                    title={card.summerSourceNote}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                      <span className="truncate">Moy. Été</span>
+                      {card.summerDays > 0 && (
+                        <span className="font-mono text-[9.5px] text-slate-400 shrink-0">
+                          {card.summerDays}j
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className={`text-xs font-mono font-semibold tabular-nums whitespace-nowrap ${
+                        card.regime === 'dhw'
+                          ? copColorCls(card.summerCop)
+                          : 'text-slate-400 font-sans font-medium text-[10.5px]'
+                      }`}
+                    >
+                      {card.summerLabel}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Row 2: Left 50% (Essentiel + Quote-part & Scénarios) | Right 50% (Température extérieure demi-hauteur + Suivi en temps réel demi-largeur) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         {/* Left 6 cols: Essentiel des zones + Quote-part & Scénarios */}
@@ -975,7 +1247,7 @@ export function DashboardView({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   {/* Zone 1 */}
                   <div
-                    className={`border rounded-xl p-2.5 sm:p-3 space-y-2 transition-colors ${
+                    className={`border rounded-xl p-2.5 space-y-2 transition-colors overflow-hidden ${
                       z1Active
                         ? 'bg-amber-50/40 border-amber-300'
                         : 'bg-slate-50 border-slate-200'
@@ -1000,20 +1272,20 @@ export function DashboardView({
                       </span>
                     </div>
 
-                    <div className="flex items-end justify-between gap-1.5">
-                      <div>
-                        <div className="text-xl font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="min-w-0 text-[19px] font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                           {state.zone1.roomTemp.toFixed(1)} <span className="text-xs font-normal text-slate-500">°C</span>
                         </div>
-                        <div className={`text-[10.5px] font-mono font-medium mt-0.5 whitespace-nowrap ${z1Delta.cls}`}>
-                          {z1Delta.text}
+                        <div className="text-right font-mono tabular-nums shrink-0 leading-tight">
+                          <div className="text-[9.5px] font-sans text-slate-500">Départ</div>
+                          <div className="text-[11px] font-semibold text-sky-600 whitespace-nowrap">
+                            {state.zone1.flowTemp.toFixed(1)} °C
+                          </div>
                         </div>
                       </div>
-                      <div className="text-right font-mono tabular-nums shrink-0">
-                        <div className="text-[9.5px] font-sans text-slate-500">Départ</div>
-                        <div className="text-[11px] font-semibold text-sky-600 whitespace-nowrap">
-                          {state.zone1.flowTemp.toFixed(1)} °C
-                        </div>
+                      <div className={`text-[10.5px] font-mono font-medium truncate ${z1Delta.cls}`}>
+                        {z1Delta.text}
                       </div>
                     </div>
 
@@ -1050,7 +1322,7 @@ export function DashboardView({
 
                   {/* Zone 2 */}
                   <div
-                    className={`border rounded-xl p-2.5 sm:p-3 space-y-2 transition-colors ${
+                    className={`border rounded-xl p-2.5 space-y-2 transition-colors overflow-hidden ${
                       z2Active
                         ? 'bg-amber-50/40 border-amber-300'
                         : 'bg-slate-50 border-slate-200'
@@ -1075,20 +1347,20 @@ export function DashboardView({
                       </span>
                     </div>
 
-                    <div className="flex items-end justify-between gap-1.5">
-                      <div>
-                        <div className="text-xl font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="min-w-0 text-[19px] font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                           {state.zone2.roomTemp.toFixed(1)} <span className="text-xs font-normal text-slate-500">°C</span>
                         </div>
-                        <div className={`text-[10.5px] font-mono font-medium mt-0.5 whitespace-nowrap ${z2Delta.cls}`}>
-                          {z2Delta.text}
+                        <div className="text-right font-mono tabular-nums shrink-0 leading-tight">
+                          <div className="text-[9.5px] font-sans text-slate-500">Départ</div>
+                          <div className="text-[11px] font-semibold text-sky-600 whitespace-nowrap">
+                            {state.zone2.flowTemp.toFixed(1)} °C
+                          </div>
                         </div>
                       </div>
-                      <div className="text-right font-mono tabular-nums shrink-0">
-                        <div className="text-[9.5px] font-sans text-slate-500">Départ</div>
-                        <div className="text-[11px] font-semibold text-sky-600 whitespace-nowrap">
-                          {state.zone2.flowTemp.toFixed(1)} °C
-                        </div>
+                      <div className={`text-[10.5px] font-mono font-medium truncate ${z2Delta.cls}`}>
+                        {z2Delta.text}
                       </div>
                     </div>
 
@@ -1125,7 +1397,7 @@ export function DashboardView({
 
                   {/* Eau Chaude Sanitaire */}
                   <div
-                    className={`border rounded-xl p-2.5 sm:p-3 space-y-2 transition-colors ${
+                    className={`border rounded-xl p-2.5 space-y-2 transition-colors overflow-hidden ${
                       dhwActive
                         ? 'bg-amber-50/40 border-amber-300'
                         : 'bg-slate-50 border-slate-200'
@@ -1153,23 +1425,23 @@ export function DashboardView({
                       </span>
                     </div>
 
-                    <div className="flex items-end justify-between gap-1.5">
-                      <div>
-                        <div className="text-xl font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="min-w-0 text-[19px] font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                           {state.dhw.tankTemp.toFixed(1)} <span className="text-xs font-normal text-slate-500">°C</span>
                         </div>
-                        <div className={`text-[10.5px] font-mono font-medium mt-0.5 whitespace-nowrap ${dhwDelta.cls}`}>
-                          {dhwDelta.text}
+                        <div
+                          className="text-right font-mono tabular-nums shrink-0 leading-tight"
+                          title="Auto : maintien selon le planning FTC ; Boost actif : eau chaude forcée"
+                        >
+                          <div className="text-[9.5px] font-sans text-slate-500">Mode</div>
+                          <div className="text-[11px] font-semibold text-slate-700 whitespace-nowrap">
+                            {state.dhw.forcedBoost ? 'Boost actif' : 'Auto'}
+                          </div>
                         </div>
                       </div>
-                      <div
-                        className="text-right font-mono tabular-nums shrink-0"
-                        title="Auto : maintien selon le planning FTC ; Boost actif : eau chaude forcée"
-                      >
-                        <div className="text-[9.5px] font-sans text-slate-500">Mode</div>
-                        <div className="text-[11px] font-semibold text-slate-700 whitespace-nowrap">
-                          {state.dhw.forcedBoost ? 'Boost actif' : 'Auto'}
-                        </div>
+                      <div className={`text-[10.5px] font-mono font-medium truncate ${dhwDelta.cls}`}>
+                        {dhwDelta.text}
                       </div>
                     </div>
 

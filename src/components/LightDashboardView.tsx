@@ -193,7 +193,7 @@ export function LightDashboardView({
               {dailyCop > 0 ? dailyCop.toFixed(2) : '—'}
             </div>
             <div className="mt-1 text-[11px] text-slate-500 font-mono">
-              SCOP 14j {state.telemetry.seasonalCop.toFixed(2)}
+              SCOP 15j {state.telemetry.seasonalCop.toFixed(2)}
             </div>
           </div>
 

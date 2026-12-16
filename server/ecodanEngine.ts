@@ -222,7 +222,7 @@ function buildYesterdayHourlyHistory(tariff: TariffConfig): EnergyHistoryPoint[]
 function buildDailyHistory(tariff: TariffConfig): EnergyHistoryPoint[] {
   const now = new Date();
   const days: EnergyHistoryPoint[] = [];
-  for (let i = 13; i >= 0; i--) {
+  for (let i = 14; i >= 0; i--) {
     const d = new Date(now.getTime() - i * 86400_000);
     const outdoor = round1(4.2 + Math.sin(i * 0.65) * 3.4);
     const totalElec = round2(clamp(28.5 - outdoor * 1.45, 11.4, 41.2));
@@ -1066,6 +1066,11 @@ export function createInitialEcodanState(): EcodanState {
   const cop = computeZubadanCop(outdoorTemp, targetFlow1, false);
   const elecW = 1380;
 
+  const dailyHistory = buildDailyHistory(tariff);
+  const sim15Elec = dailyHistory.reduce((a, d) => a + d.elecPeakKwh + d.elecOffPeakKwh, 0);
+  const sim15Therm = dailyHistory.reduce((a, d) => a + d.thermalKwh, 0);
+  const simScop15 = sim15Elec > 0.1 ? round2(sim15Therm / sim15Elec) : 4.14;
+
   return {
     power: true,
     readOnlyMode: true,
@@ -1087,7 +1092,7 @@ export function createInitialEcodanState(): EcodanState {
       electricalPowerW: elecW,
       thermalPowerW: Math.round(elecW * cop),
       instantCop: cop,
-      seasonalCop: 4.14,
+      seasonalCop: simScop15,
       compressorFreqHz: 46,
       compressorModulationPct: 48,
       flashInjectionActive: outdoorTemp <= -7,
@@ -1153,7 +1158,7 @@ export function createInitialEcodanState(): EcodanState {
     realtimeSeries: buildInitialRealtimeSeries(outdoorTemp, tariff),
     hourlyHistory,
     yesterdayHourlyHistory,
-    dailyHistory: buildDailyHistory(tariff),
+    dailyHistory,
     monthlyHistory: buildMonthlyHistory(),
     wifi: {
       rssiDbm: -61,
