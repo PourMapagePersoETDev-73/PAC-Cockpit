@@ -142,66 +142,110 @@
 }
 
 :root[data-theme="clair"] .theme-shell .chart-tooltip {
-  background-color: rgba(255, 255, 255, 0.98);
-  border-color: #cbd5e1;
+  background-color: #ffffff;
+  border-color: #94a3b8;
   color: #0f172a;
-  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.16), 0 4px 10px -4px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 14px 32px -6px rgba(15, 23, 42, 0.22), 0 4px 12px -4px rgba(15, 23, 42, 0.12);
 }
 
+:root[data-theme="clair"] .theme-shell .chart-tooltip .chart-tooltip-title {
+  border-bottom-color: #e2e8f0;
+  color: #0f172a;
+}
+
+:root[data-theme="clair"] .theme-shell .chart-tooltip .chart-tooltip-note {
+  border-top-color: #e2e8f0;
+}
+
+:root[data-theme="clair"] .theme-shell .chart-tooltip .chart-tooltip-label,
+:root[data-theme="clair"] .theme-shell .chart-tooltip .text-slate-600 {
+  color: #475569;
+}
+
+:root[data-theme="clair"] .theme-shell .chart-tooltip .chart-tooltip-value,
 :root[data-theme="clair"] .theme-shell .chart-tooltip .text-slate-900 {
   color: #0f172a;
 }
 
-:root[data-theme="clair"] .theme-shell .chart-tooltip .text-slate-600 {
-  color: #334155;
-}
-
 :root[data-theme="bleu"] .theme-shell .bg-white\/95,
 :root[data-theme="bleu"] .theme-shell .chart-tooltip {
-  background-color: rgba(255, 255, 255, 0.98);
-  border-color: #93c5fd;
+  background-color: #f8fbff;
+  border-color: #38bdf8;
   color: #0c4a6e;
-  box-shadow: 0 10px 25px -5px rgba(12, 74, 110, 0.18), 0 4px 10px -4px rgba(12, 74, 110, 0.1);
+  box-shadow: 0 14px 32px -6px rgba(12, 74, 110, 0.25), 0 4px 12px -4px rgba(12, 74, 110, 0.14);
 }
 
-:root[data-theme="bleu"] .theme-shell .chart-tooltip .text-slate-900 {
+:root[data-theme="bleu"] .theme-shell .chart-tooltip .chart-tooltip-title {
+  border-bottom-color: #bae6fd;
   color: #0c4a6e;
 }
 
+:root[data-theme="bleu"] .theme-shell .chart-tooltip .chart-tooltip-note {
+  border-top-color: #bae6fd;
+}
+
+:root[data-theme="bleu"] .theme-shell .chart-tooltip .chart-tooltip-label,
 :root[data-theme="bleu"] .theme-shell .chart-tooltip .text-slate-600 {
   color: #075985;
 }
 
+:root[data-theme="bleu"] .theme-shell .chart-tooltip .chart-tooltip-value,
+:root[data-theme="bleu"] .theme-shell .chart-tooltip .text-slate-900 {
+  color: #0c4a6e;
+}
+
 :root[data-theme="vert"] .theme-shell .bg-white\/95,
 :root[data-theme="vert"] .theme-shell .chart-tooltip {
-  background-color: rgba(255, 255, 255, 0.98);
-  border-color: #6ee7b7;
+  background-color: #f7fef9;
+  border-color: #34d399;
   color: #064e3b;
-  box-shadow: 0 10px 25px -5px rgba(6, 78, 59, 0.18), 0 4px 10px -4px rgba(6, 78, 59, 0.1);
+  box-shadow: 0 14px 32px -6px rgba(6, 78, 59, 0.24), 0 4px 12px -4px rgba(6, 78, 59, 0.14);
 }
 
-:root[data-theme="vert"] .theme-shell .chart-tooltip .text-slate-900 {
+:root[data-theme="vert"] .theme-shell .chart-tooltip .chart-tooltip-title {
+  border-bottom-color: #a7f3d0;
   color: #064e3b;
 }
 
+:root[data-theme="vert"] .theme-shell .chart-tooltip .chart-tooltip-note {
+  border-top-color: #a7f3d0;
+}
+
+:root[data-theme="vert"] .theme-shell .chart-tooltip .chart-tooltip-label,
 :root[data-theme="vert"] .theme-shell .chart-tooltip .text-slate-600 {
   color: #065f46;
 }
 
+:root[data-theme="vert"] .theme-shell .chart-tooltip .chart-tooltip-value,
+:root[data-theme="vert"] .theme-shell .chart-tooltip .text-slate-900 {
+  color: #064e3b;
+}
+
 :root[data-theme="sombre"] .theme-shell .bg-white\/95,
 :root[data-theme="sombre"] .theme-shell .chart-tooltip {
-  background-color: rgba(15, 23, 42, 0.98);
-  border-color: #475569;
+  background-color: #24344d;
+  border-color: #64748b;
   color: #f8fafc;
-  box-shadow: 0 12px 30px -6px rgba(0, 0, 0, 0.65), 0 4px 12px -4px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 18px 40px -8px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
-:root[data-theme="sombre"] .theme-shell .chart-tooltip .text-slate-900 {
-  color: #f8fafc;
+:root[data-theme="sombre"] .theme-shell .chart-tooltip .chart-tooltip-title {
+  border-bottom-color: rgba(148, 163, 184, 0.28);
+  color: #ffffff;
 }
 
+:root[data-theme="sombre"] .theme-shell .chart-tooltip .chart-tooltip-note {
+  border-top-color: rgba(148, 163, 184, 0.28);
+}
+
+:root[data-theme="sombre"] .theme-shell .chart-tooltip .chart-tooltip-label,
 :root[data-theme="sombre"] .theme-shell .chart-tooltip .text-slate-600 {
   color: #cbd5e1;
+}
+
+:root[data-theme="sombre"] .theme-shell .chart-tooltip .chart-tooltip-value,
+:root[data-theme="sombre"] .theme-shell .chart-tooltip .text-slate-900 {
+  color: #f8fafc;
 }
 
 :root[data-theme]:not([data-theme="clair"]) .theme-shell .bg-slate-50,

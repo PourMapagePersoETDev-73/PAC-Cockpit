@@ -212,9 +212,9 @@ const GOAL_METRIC_META: Record<
   GoalMetric,
   { label: string; short: string; unit: string }
 > = {
-  pac_kwh: { label: 'PAC consommée', short: 'PAC (kWh)', unit: 'kWh' },
-  edf_kwh: { label: 'EDF total maison', short: 'EDF total (kWh)', unit: 'kWh' },
-  edf_eur: { label: 'Dépense EDF', short: 'Dépense (€)', unit: '€' },
+  pac_kwh: { label: 'Part PAC', short: 'PAC (kWh)', unit: 'kWh' },
+  edf_kwh: { label: 'Élec. maison (EDF)', short: 'Maison (kWh)', unit: 'kWh' },
+  edf_eur: { label: 'Dépense EDF (facture)', short: 'Dépense (€)', unit: '€' },
 };
 
 export function DashboardView({
@@ -2712,7 +2712,33 @@ export function DashboardView({
                 {(['edf_eur', 'edf_kwh', 'pac_kwh'] as const).map((m) => {
                   const meta = GOAL_METRIC_META[m];
                   const act = periodStats[m].actual;
-                  const tgt = getGoalTarget(goalPeriod, m, selectedYm);
+                  const explicitMonthlyOverride =
+                    goalPeriod === 'monthly'
+                      ? consumptionGoals.monthly.byMonth?.[selectedYm]?.[m]
+                      : undefined;
+                  const hasExplicitTarget =
+                    goalPeriod === 'annual' || explicitMonthlyOverride !== undefined;
+                  const eurTgt = getGoalTarget(goalPeriod, 'edf_eur', selectedYm);
+                  const pe = suiviModel.params.pe > 0 ? suiviModel.params.pe : 0.1846;
+                  const abo = suiviModel.params.abo >= 0 ? suiviModel.params.abo : 0.96;
+                  const derivedEdfKwh =
+                    m === 'edf_kwh' && !hasExplicitTarget && eurTgt > 0
+                      ? Math.max(
+                          1,
+                          Math.round((eurTgt - abo * periodStats.totalPeriodDays) / pe)
+                        )
+                      : null;
+                  const isPacShareMode = m === 'pac_kwh' && !hasExplicitTarget;
+                  const edfTotalActual = periodStats.edf_kwh.actual;
+                  const pacSharePct =
+                    edfTotalActual > 0
+                      ? Math.min(100, Math.max(0, (act / edfTotalActual) * 100))
+                      : 0;
+
+                  const tgt =
+                    derivedEdfKwh !== null
+                      ? derivedEdfKwh
+                      : getGoalTarget(goalPeriod, m, selectedYm);
                   const secTgt =
                     m === 'edf_eur' && budgetAnalysis.n1FullPeriodEur !== null
                       ? Math.round(budgetAnalysis.n1FullPeriodEur)
@@ -2721,13 +2747,18 @@ export function DashboardView({
                     secTgt !== null && secTgt > 0 && Math.abs(secTgt - tgt) >= 1;
                   const scaleMax = hasSec ? Math.max(tgt, secTgt!) : tgt;
                   const ratio = tgt > 0 ? act / tgt : 0;
-                  const pct =
-                    scaleMax > 0 ? Math.min(100, Math.max(0, (act / scaleMax) * 100)) : 0;
+                  const pct = isPacShareMode
+                    ? pacSharePct
+                    : scaleMax > 0
+                    ? Math.min(100, Math.max(0, (act / scaleMax) * 100))
+                    : 0;
                   const markerPct =
                     hasSec && scaleMax > 0
                       ? Math.min(100, Math.max(0, (Math.min(tgt, secTgt!) / scaleMax) * 100))
                       : null;
-                  const barColor = hasSec
+                  const barColor = isPacShareMode
+                    ? 'bg-sky-500'
+                    : hasSec
                     ? act > Math.max(tgt, secTgt!)
                       ? 'bg-red-600'
                       : act > Math.min(tgt, secTgt!)
@@ -2756,14 +2787,33 @@ export function DashboardView({
                           }`}
                         >
                           {meta.label}
+                          {derivedEdfKwh !== null && (
+                            <span className="ml-1.5 text-[10px] font-normal text-slate-500">
+                              éq. budget
+                            </span>
+                          )}
                         </span>
                         <span className="font-mono-num text-slate-700 whitespace-nowrap">
-                          <strong className="text-slate-900">
-                            {frNum(act, m === 'edf_eur' ? 2 : 0)}
-                          </strong>{' '}
-                          / {frNum(tgt, 0)} {meta.unit}
-                          {hasSec ? ` · N-1 ${frNum(secTgt!, 0)} ${meta.unit}` : ''}{' '}
-                          <span className="text-slate-500">({frNum(ratio * 100, 0)} %)</span>
+                          {isPacShareMode ? (
+                            <>
+                              <strong className="text-slate-900">{frNum(act, 0)}</strong> kWh{' '}
+                              <span className="text-slate-500">
+                                {edfTotalActual > 0
+                                  ? `(${frNum(pacSharePct, 0)} % de la maison)`
+                                  : '(sans total EDF)'}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <strong className="text-slate-900">
+                                {frNum(act, m === 'edf_eur' ? 2 : 0)}
+                              </strong>{' '}
+                              / {derivedEdfKwh !== null ? '~' : ''}
+                              {frNum(tgt, 0)} {meta.unit}
+                              {hasSec ? ` · N-1 ${frNum(secTgt!, 0)} ${meta.unit}` : ''}{' '}
+                              <span className="text-slate-500">({frNum(ratio * 100, 0)} %)</span>
+                            </>
+                          )}
                         </span>
                       </div>
                       <div className="relative h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
@@ -2771,13 +2821,16 @@ export function DashboardView({
                           className={`h-full transition-all ${barColor}`}
                           style={{ width: `${pct}%` }}
                         />
-                        {markerPct !== null && markerPct > 2 && markerPct < 98 && (
-                          <span
-                            aria-hidden="true"
-                            className="absolute top-0 bottom-0 w-0.5 bg-slate-700/80"
-                            style={{ left: `${markerPct}%` }}
-                          />
-                        )}
+                        {!isPacShareMode &&
+                          markerPct !== null &&
+                          markerPct > 2 &&
+                          markerPct < 98 && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute top-0 bottom-0 w-0.5 bg-slate-700/80"
+                              style={{ left: `${markerPct}%` }}
+                            />
+                          )}
                       </div>
                     </button>
                   );

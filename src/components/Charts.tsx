@@ -50,33 +50,59 @@ interface TooltipState {
 function ChartTooltip({ tip, width }: { tip: TooltipState | null; width: number }) {
   if (!tip) return null;
   const effectiveW = tip.containerWidth ?? width;
-  const flipLeft = tip.x > effectiveW * 0.62;
+  const flipLeft = tip.x > effectiveW * 0.56;
+  const metricLines = tip.lines.filter(
+    (l) => l.label.toLowerCase() !== 'base' && l.value.length <= 26
+  );
+  const noteLines = tip.lines.filter(
+    (l) => l.label.toLowerCase() === 'base' || l.value.length > 26
+  );
   return (
     <div
-      className="chart-tooltip pointer-events-none absolute z-20 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-xs shadow-lg backdrop-blur-sm"
+      className="chart-tooltip pointer-events-none absolute z-20 min-w-[232px] max-w-[308px] rounded-xl border px-3.5 py-2.5 text-xs"
       style={{
         top: Math.max(8, tip.y - 12),
-        left: flipLeft ? undefined : Math.min(Math.max(8, effectiveW - 180), tip.x + 12),
-        right: flipLeft ? Math.max(8, effectiveW - tip.x + 12) : undefined,
+        left: flipLeft ? undefined : Math.min(Math.max(8, effectiveW - 255), tip.x + 14),
+        right: flipLeft ? Math.max(8, effectiveW - tip.x + 14) : undefined,
       }}
     >
-      <div className="font-semibold text-slate-900 mb-1">{tip.title}</div>
-      <div className="space-y-0.5">
-        {tip.lines.map((l, idx) => (
-          <div key={idx} className="flex items-center justify-between gap-4">
-            <span className="flex items-center gap-1.5 text-slate-600">
-              {l.color && (
-                <span
-                  className="inline-block h-2 w-2 rounded-xs shrink-0"
-                  style={{ backgroundColor: l.color }}
-                />
-              )}
-              {l.label}
-            </span>
-            <span className="font-mono-num font-semibold text-slate-900">{l.value}</span>
-          </div>
-        ))}
+      <div className="chart-tooltip-title border-b pb-1.5 mb-2 font-semibold text-[12px] leading-snug">
+        {tip.title}
       </div>
+      {metricLines.length > 0 && (
+        <div className="space-y-1.5">
+          {metricLines.map((l, idx) => (
+            <div key={idx} className="flex items-center justify-between gap-5">
+              <span className="chart-tooltip-label flex items-center gap-2 whitespace-nowrap">
+                {l.color && (
+                  <span
+                    className="inline-block h-2.5 w-2.5 rounded-xs shrink-0"
+                    style={{ backgroundColor: l.color }}
+                  />
+                )}
+                {l.label}
+              </span>
+              <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap text-right">
+                {l.value}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {noteLines.length > 0 && (
+        <div className="chart-tooltip-note mt-2 pt-1.5 border-t space-y-1">
+          {noteLines.map((l, idx) => (
+            <div key={idx} className="space-y-0.5 leading-snug">
+              <div className="chart-tooltip-label text-[10.5px] font-medium uppercase tracking-wide">
+                {l.label}
+              </div>
+              <div className="chart-tooltip-value text-[11px] font-medium">
+                {l.value}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
