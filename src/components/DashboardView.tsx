@@ -589,6 +589,7 @@ export function DashboardView({
     | null
   >(null);
   const [hoveredTachKey, setHoveredTachKey] = useState<string | null>(null);
+  const [tachMode, setTachMode] = useState<'elec_pac' | 'elec_total' | 'therm'>('elec_pac');
 
   const extraAboTtc = useMemo(() => {
     try {
@@ -741,9 +742,66 @@ export function DashboardView({
     return { jours, reel, refN1, eco, pctN1, pacKwh, pacProd, totalSpend };
   }, [suiviModel.months, suiviModel.hy_days]);
 
+  const backupHeaterStatus = useMemo(() => {
+    const elecKw = Math.max(0, state.telemetry.electricalPowerW / 1000);
+    const cop = state.telemetry.instantCop;
+    const isRunning = state.operationMode !== 'off' && state.operationMode !== 'idle';
+    if (state.telemetry.backupHeaterSource === 'melcloud') {
+      return {
+        state: state.telemetry.backupHeaterActive ? 'active' : 'inactive',
+        label: state.telemetry.backupHeaterActive ? 'Appoint actif' : 'Appoint inactif',
+        detail:
+          state.telemetry.backupHeaterDetail ||
+          (state.telemetry.backupHeaterActive ? 'Signal MELCloud actif' : 'Signal MELCloud inactif'),
+      } as const;
+    }
+    if (elecKw > 7.0) {
+      return {
+        state: 'active',
+        label: 'Appoint probable',
+        detail: `Puissance élec. ${frNum(elecKw, 2)} kW > 7 kW (dépasse le compresseur seul)`,
+      } as const;
+    }
+    if (isRunning && !state.telemetry.defrostActive && elecKw >= 2.5 && cop > 0 && cop <= 1.45) {
+      return {
+        state: 'suspected',
+        label: 'Appoint suspecté',
+        detail: `COP ${frNum(cop, 2)} proche de 1 à ${frNum(elecKw, 2)} kW`,
+      } as const;
+    }
+    if (!isRunning) {
+      return {
+        state: 'inactive',
+        label: 'Appoint arrêté',
+        detail: 'PAC en veille / arrêt',
+      } as const;
+    }
+    return {
+      state: 'unavailable',
+      label: 'Appoint non remonté',
+      detail:
+        state.telemetry.backupHeaterDetail ||
+        'MELCloud Home ne fournit pas le contacteur · alerte auto > 7 kW ou COP ≤ 1,45',
+    } as const;
+  }, [
+    state.operationMode,
+    state.telemetry.electricalPowerW,
+    state.telemetry.instantCop,
+    state.telemetry.defrostActive,
+    state.telemetry.backupHeaterActive,
+    state.telemetry.backupHeaterSource,
+    state.telemetry.backupHeaterDetail,
+  ]);
+
   const powerLoadStats = useMemo(() => {
-    const MAX_POWER_KW = 14; // PUZ-SHWM140VAA - Pc 14 kW nominal
-    const instantKw = Math.max(0, state.telemetry.thermalPowerW / 1000);
+    const isElec = tachMode !== 'therm';
+    const isDoubleMax = tachMode === 'elec_total';
+    const MAX_POWER_KW = isDoubleMax ? 13 : isElec ? 7 : 14;
+    const PRIMARY_MAX_KW = isDoubleMax ? 7 : undefined;
+    const instantKw = Math.max(
+      0,
+      (isElec ? state.telemetry.electricalPowerW : state.telemetry.thermalPowerW) / 1000
+    );
     const instantPct = (instantKw / MAX_POWER_KW) * 100;
 
     const todayYmd = getParisTodayYmd();
@@ -757,7 +815,10 @@ export function DashboardView({
     const mmRaw = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
     const hoursToday = Math.max(0.25, Math.min(24, (hhRaw === 24 ? 0 : hhRaw) + mmRaw / 60));
 
-    const liveTodayKwh = Math.max(0, state.telemetry.dailyThermalKwh || 0);
+    const liveTodayKwh = Math.max(
+      0,
+      (isElec ? state.telemetry.dailyElecKwh : state.telemetry.dailyThermalKwh) || 0
+    );
     const dayAvgKw = liveTodayKwh / hoursToday;
     const dayPct = (dayAvgKw / MAX_POWER_KW) * 100;
 
@@ -772,9 +833,13 @@ export function DashboardView({
       const completed = suiviModel.days.filter((d) => {
         if (d.date >= todayYmd || d.date < startIso) return false;
         if (onlyMonthPrefix && !d.date.startsWith(onlyMonthPrefix)) return false;
-        return d.entry.pac_prod !== null && d.entry.pac_prod >= 0;
+        const val = isElec ? d.entry.pac_conso : d.entry.pac_prod;
+        return val !== null && val >= 0;
       });
-      const completedKwh = completed.reduce((s, d) => s + (d.entry.pac_prod || 0), 0);
+      const completedKwh = completed.reduce(
+        (s, d) => s + ((isElec ? d.entry.pac_conso : d.entry.pac_prod) || 0),
+        0
+      );
       const completedHours = completed.length * 24;
       const totalKwh = completedKwh + liveTodayKwh;
       const totalHours = completedHours + hoursToday;
@@ -847,13 +912,20 @@ export function DashboardView({
     ];
 
     return {
+      mode: tachMode,
       maxPowerKw: MAX_POWER_KW,
+      primaryThresholdKw: PRIMARY_MAX_KW,
+      warnThresholdKw: isElec ? 5 : undefined,
+      showKwEndpoints: isElec,
       instantKw,
       instantPct,
       markers,
       seasonStartLabel: fmtShortDateFr(seasonStartYmd),
     };
   }, [
+    tachMode,
+    state.telemetry.electricalPowerW,
+    state.telemetry.dailyElecKwh,
     state.telemetry.thermalPowerW,
     state.telemetry.dailyThermalKwh,
     state.connection?.lastSyncAt,
@@ -1325,35 +1397,70 @@ export function DashboardView({
       </div>
 
       {/* Row 1.75: Compte-tours (50%) + Performances par tranche de température (50%) */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-        {/* Left 6 cols: Compte-tours de charge PAC (% de 14 kW max) */}
-        <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-3">
-          <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+        {/* Left 6 cols: Compte-tours de charge PAC (Élec. 7 kW PAC seule par défaut / +Appoint 13 / Therm. 14 kW) */}
+        <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 flex flex-col gap-2.5">
+          <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-100">
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
                 <Gauge className="w-4 h-4 text-amber-500 shrink-0" />
-                Charge PAC · Compte-tours (% de 14 kW)
+                {tachMode === 'elec_pac'
+                  ? 'Charge PAC · Élec. seule (7 kW)'
+                  : tachMode === 'elec_total'
+                  ? 'Charge PAC · Élec. (7 / 13 kW)'
+                  : 'Charge PAC · Thermique (14 kW)'}
               </h2>
               <p className="text-xs text-slate-500 truncate">
-                Mitsubishi Zubadan Silence · PUZ-SHWM140VAA (Pc 14 kW, R32)
+                {tachMode === 'elec_pac'
+                  ? 'Compresseur seul ~7 kW max · PUZ-SHWM140VAA (hors appoint 6 kW)'
+                  : tachMode === 'elec_total'
+                  ? 'Compresseur ~7 kW + appoint électrique 6 kW (13 kW max)'
+                  : 'Puissance calorifique nominale 14 kW (pic 15,8 kW · R32)'}
               </p>
             </div>
-            <ChartZoomButton
-              onClick={() => setZoomedChart('power_tach')}
-              title="Agrandir le compte-tours de charge PAC"
-            />
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px]">
+                {(
+                  [
+                    { id: 'elec_pac', label: 'Élec. 7' },
+                    { id: 'elec_total', label: '+Appoint' },
+                    { id: 'therm', label: 'Therm.' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setTachMode(opt.id)}
+                    className={`rounded-md px-2 py-0.5 font-medium transition-colors whitespace-nowrap ${
+                      tachMode === opt.id
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <ChartZoomButton
+                onClick={() => setZoomedChart('power_tach')}
+                title="Agrandir le compte-tours de charge PAC"
+              />
+            </div>
           </div>
 
           <div
-            className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center flex-1"
+            className="grid grid-cols-1 sm:grid-cols-[minmax(0,1.45fr)_minmax(185px,1fr)] gap-3 sm:gap-4 items-center"
             onMouseLeave={() => setHoveredTachKey(null)}
           >
             {/* Dial */}
-            <div className="sm:col-span-7 flex justify-center">
+            <div className="flex justify-center min-w-0">
               <PacPowerTachometer
                 instantKw={powerLoadStats.instantKw}
                 instantPct={powerLoadStats.instantPct}
                 maxPowerKw={powerLoadStats.maxPowerKw}
+                primaryThresholdKw={powerLoadStats.primaryThresholdKw}
+                warnThresholdKw={powerLoadStats.warnThresholdKw}
+                showKwEndpoints={powerLoadStats.showKwEndpoints}
                 markers={powerLoadStats.markers}
                 hoveredKey={hoveredTachKey}
                 onHoverKeyChange={setHoveredTachKey}
@@ -1361,9 +1468,13 @@ export function DashboardView({
             </div>
 
             {/* Compact side legend + non-obscuring hover detail popup */}
-            <div className="sm:col-span-5 relative flex flex-col justify-center gap-1.5">
+            <div className="relative flex flex-col justify-center gap-1.5 min-w-0">
               {powerLoadStats.markers.map((m) => {
                 const isActive = hoveredTachKey === m.key;
+                const displayPct =
+                  m.avgKw !== null && powerLoadStats.primaryThresholdKw
+                    ? (m.avgKw / powerLoadStats.primaryThresholdKw) * 100
+                    : m.pct;
                 return (
                   <button
                     key={m.key}
@@ -1384,93 +1495,162 @@ export function DashboardView({
                       <span className="truncate">{m.shortLabel}</span>
                     </span>
                     <span className="font-mono-num text-xs font-bold text-slate-900 whitespace-nowrap">
-                      {m.pct !== null ? `${frNum(m.pct, 1)} %` : '—'}
+                      {displayPct !== null ? `${frNum(displayPct, 1)} %` : '—'}
                     </span>
                   </button>
                 );
               })}
 
-              {/* Anchored hover popup rendered OUTSIDE the dial (right side) */}
-              {(() => {
-                const activeMarker =
-                  hoveredTachKey && hoveredTachKey !== 'instant'
-                    ? powerLoadStats.markers.find((m) => m.key === hoveredTachKey)
-                    : null;
-                if (hoveredTachKey === 'instant') {
-                  const zoneHex =
-                    powerLoadStats.instantPct >= 80
+              {/* Honest electric backup heater status indicator (dark-mode safe contrast) */}
+              <div
+                title={backupHeaterStatus.detail}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] flex items-center justify-between gap-2 ${
+                  backupHeaterStatus.state === 'active'
+                    ? 'border-red-400/60 bg-red-500/10 text-red-400 font-semibold'
+                    : backupHeaterStatus.state === 'suspected'
+                    ? 'border-amber-400/60 bg-amber-500/10 text-amber-400 font-semibold'
+                    : 'border-slate-200/70 bg-slate-50/60 text-slate-600'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5 truncate">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      backupHeaterStatus.state === 'active'
+                        ? 'bg-red-500'
+                        : backupHeaterStatus.state === 'suspected'
+                        ? 'bg-amber-500'
+                        : backupHeaterStatus.state === 'inactive'
+                        ? 'bg-emerald-500'
+                        : 'bg-slate-400'
+                    }`}
+                  />
+                  <span className="truncate">{backupHeaterStatus.label}</span>
+                </span>
+                <span className="font-mono-num text-[10px] opacity-85 shrink-0">6 kW</span>
+              </div>
+
+              {/* Anchored hover popup rendered OUTSIDE the dial (right side, fixed slot avoids jump) */}
+              <div className="min-h-[88px] flex flex-col justify-start">
+                {(() => {
+                  const activeMarker =
+                    hoveredTachKey && hoveredTachKey !== 'instant'
+                      ? powerLoadStats.markers.find((m) => m.key === hoveredTachKey)
+                      : null;
+                  const isElecMode = tachMode !== 'therm';
+                  const unitEnergyLabel = isElecMode ? 'Élec. conso.' : 'Énergie prod.';
+                  if (hoveredTachKey === 'instant') {
+                    const zoneHex = isElecMode
+                      ? powerLoadStats.instantKw >= 7
+                        ? '#EF4444'
+                        : powerLoadStats.instantKw >= 5
+                        ? '#F59E0B'
+                        : '#10B981'
+                      : powerLoadStats.instantPct >= 80
                       ? '#EF4444'
                       : powerLoadStats.instantPct >= 50
                       ? '#F59E0B'
                       : '#10B981';
+                    return (
+                      <div className="chart-tooltip rounded-xl border px-3 py-2 text-xs">
+                        <div className="chart-tooltip-title border-b pb-1 mb-1.5 font-semibold text-[11.5px]">
+                          {isElecMode ? 'Puissance élec. instantanée' : 'Puissance thermique instant.'}
+                        </div>
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="chart-tooltip-label whitespace-nowrap flex items-center gap-1.5">
+                              <span
+                                className="w-2 h-2 rounded-xs shrink-0"
+                                style={{ backgroundColor: zoneHex }}
+                              />
+                              Puissance
+                            </span>
+                            <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                              {frNum(powerLoadStats.instantKw, 2)} kW
+                            </span>
+                          </div>
+                          {isElecMode ? (
+                            <>
+                              <div className="flex items-center justify-between gap-3">
+                                <span className="chart-tooltip-label whitespace-nowrap">Sur 7 kW (comp.)</span>
+                                <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                                  {frNum((powerLoadStats.instantKw / 7) * 100, 1)} %
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-3">
+                                <span className="chart-tooltip-label whitespace-nowrap">Sur 13 kW (total)</span>
+                                <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                                  {frNum((powerLoadStats.instantKw / 13) * 100, 1)} %
+                                </span>
+                              </div>
+                            </>
+                          ) : (
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="chart-tooltip-label whitespace-nowrap">Sur 14 kW th.</span>
+                              <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                                {frNum(powerLoadStats.instantPct, 1)} %
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+                  if (activeMarker) {
+                    return (
+                      <div className="chart-tooltip rounded-xl border px-3 py-2 text-xs">
+                        <div className="chart-tooltip-title border-b pb-1 mb-1.5 font-semibold text-[11.5px]">
+                          {activeMarker.label}
+                        </div>
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="chart-tooltip-label whitespace-nowrap flex items-center gap-1.5">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: activeMarker.color }}
+                              />
+                              Puissance moy.
+                            </span>
+                            <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                              {frNum(activeMarker.avgKw, 2)} kW
+                            </span>
+                          </div>
+                          {isElecMode && activeMarker.avgKw !== null ? (
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="chart-tooltip-label whitespace-nowrap">Comp. / Total</span>
+                              <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                                {frNum((activeMarker.avgKw / 7) * 100, 1)} % · {frNum((activeMarker.avgKw / 13) * 100, 1)} %
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="chart-tooltip-label whitespace-nowrap">Charge moy.</span>
+                              <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                                {frNum(activeMarker.pct, 1)} %
+                              </span>
+                            </div>
+                          )}
+                          {activeMarker.totalKwh !== null && (
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="chart-tooltip-label whitespace-nowrap">{unitEnergyLabel}</span>
+                              <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                                {frNum(activeMarker.totalKwh, 1)} kWh
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                        <div className="chart-tooltip-note mt-1.5 pt-1 border-t text-[10.5px] chart-tooltip-label">
+                          {activeMarker.detail}
+                        </div>
+                      </div>
+                    );
+                  }
                   return (
-                    <div className="chart-tooltip mt-1 rounded-xl border px-3 py-2 text-xs">
-                      <div className="chart-tooltip-title border-b pb-1 mb-1.5 font-semibold text-[11.5px]">
-                        Puissance instantanée
-                      </div>
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between gap-3">
-                          <span className="chart-tooltip-label whitespace-nowrap flex items-center gap-1.5">
-                            <span
-                              className="w-2 h-2 rounded-xs shrink-0"
-                              style={{ backgroundColor: zoneHex }}
-                            />
-                            Charge
-                          </span>
-                          <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
-                            {frNum(powerLoadStats.instantPct, 1)} %
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between gap-3">
-                          <span className="chart-tooltip-label whitespace-nowrap">Puissance</span>
-                          <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
-                            {frNum(powerLoadStats.instantKw, 2)} / 14 kW
-                          </span>
-                        </div>
-                      </div>
+                    <div className="rounded-lg border border-dashed border-slate-200/70 px-2.5 py-2 text-[11px] text-slate-400 text-center">
+                      Survolez un curseur ou l’aiguille
                     </div>
                   );
-                }
-                if (!activeMarker) return null;
-                return (
-                  <div className="chart-tooltip mt-1 rounded-xl border px-3 py-2 text-xs">
-                    <div className="chart-tooltip-title border-b pb-1 mb-1.5 font-semibold text-[11.5px]">
-                      {activeMarker.label}
-                    </div>
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="chart-tooltip-label whitespace-nowrap flex items-center gap-1.5">
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: activeMarker.color }}
-                          />
-                          Charge moy.
-                        </span>
-                        <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
-                          {frNum(activeMarker.pct, 1)} %
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="chart-tooltip-label whitespace-nowrap">Puissance moy.</span>
-                        <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
-                          {frNum(activeMarker.avgKw, 2)} / 14 kW
-                        </span>
-                      </div>
-                      {activeMarker.totalKwh !== null && (
-                        <div className="flex items-center justify-between gap-3">
-                          <span className="chart-tooltip-label whitespace-nowrap">Énergie prod.</span>
-                          <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
-                            {frNum(activeMarker.totalKwh, 1)} kWh
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                    <div className="chart-tooltip-note mt-1.5 pt-1 border-t text-[10.5px] chart-tooltip-label">
-                      {activeMarker.detail}
-                    </div>
-                  </div>
-                );
-              })()}
+                })()}
+              </div>
             </div>
           </div>
         </div>
@@ -3412,30 +3592,39 @@ export function DashboardView({
               instantKw={powerLoadStats.instantKw}
               instantPct={powerLoadStats.instantPct}
               maxPowerKw={powerLoadStats.maxPowerKw}
+              primaryThresholdKw={powerLoadStats.primaryThresholdKw}
+              warnThresholdKw={powerLoadStats.warnThresholdKw}
+              showKwEndpoints={powerLoadStats.showKwEndpoints}
               markers={powerLoadStats.markers}
               modelLabel="PUZ-SHWM140VAA"
             />
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full text-xs">
-              {powerLoadStats.markers.map((m) => (
-                <div
-                  key={m.key}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-center"
-                >
-                  <div className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
-                    <span
-                      className="w-2 h-2 rounded-full"
-                      style={{ backgroundColor: m.color }}
-                    />
-                    {m.shortLabel}
+              {powerLoadStats.markers.map((m) => {
+                const displayPct =
+                  m.avgKw !== null && powerLoadStats.primaryThresholdKw
+                    ? (m.avgKw / powerLoadStats.primaryThresholdKw) * 100
+                    : m.pct;
+                return (
+                  <div
+                    key={m.key}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-center"
+                  >
+                    <div className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+                      <span
+                        className="w-2 h-2 rounded-full"
+                        style={{ backgroundColor: m.color }}
+                      />
+                      {m.shortLabel}
+                    </div>
+                    <div className="mt-0.5 text-lg font-mono font-bold text-slate-900">
+                      {displayPct !== null ? `${frNum(displayPct, 1)} %` : '—'}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500">
+                      {m.avgKw !== null ? `${frNum(m.avgKw, 2)} kW moy.` : '—'}
+                    </div>
                   </div>
-                  <div className="mt-0.5 text-lg font-mono font-bold text-slate-900">
-                    {m.pct !== null ? `${frNum(m.pct, 1)} %` : '—'}
-                  </div>
-                  <div className="text-[11px] font-mono text-slate-500">
-                    {m.avgKw !== null ? `${frNum(m.avgKw, 2)} kW moy.` : '—'}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}

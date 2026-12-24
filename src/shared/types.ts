@@ -68,6 +68,9 @@ export interface ZubadanTelemetry {
   dailyFreeAirKwh: number;
   waterPressureBar?: number | null;
   circulatorActive?: boolean;
+  backupHeaterActive?: boolean | null;
+  backupHeaterSource?: 'melcloud' | 'estimated' | 'unavailable';
+  backupHeaterDetail?: string;
 }
 
 export interface TariffConfig {

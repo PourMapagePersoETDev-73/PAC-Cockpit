@@ -2871,6 +2871,10 @@ export function PacPowerTachometer({
   instantKw,
   instantPct,
   maxPowerKw = 14,
+  primaryThresholdKw,
+  primaryThresholdLabel = 'Comp.',
+  warnThresholdKw,
+  showKwEndpoints = false,
   markers,
   hoveredKey: controlledHoveredKey,
   onHoverKeyChange,
@@ -2878,6 +2882,10 @@ export function PacPowerTachometer({
   instantKw: number;
   instantPct: number;
   maxPowerKw?: number;
+  primaryThresholdKw?: number;
+  primaryThresholdLabel?: string;
+  warnThresholdKw?: number;
+  showKwEndpoints?: boolean;
   markers: PacPowerMarker[];
   modelLabel?: string;
   hoveredKey?: string | null;
@@ -2891,14 +2899,12 @@ export function PacPowerTachometer({
     onHoverKeyChange?.(k);
   };
 
-  const W = 340;
-  const H = 250;
-  const cx = 170;
-  const cy = 146;
-  const rOuter = 114;
-  const rTrack = 95;
-  const rTicksOuter = 105;
-  const rTicksInner = 85;
+  const rOuter = 116;
+  const rTrack = 96;
+  const rTicksOuter = 106;
+  const rTicksInner = 86;
+  const cx = 160;
+  const cy = 145;
   const startDeg = 140;
   const sweepDeg = 260;
 
@@ -2919,15 +2925,32 @@ export function PacPowerTachometer({
     return `M ${s.x.toFixed(2)} ${s.y.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${e.x.toFixed(2)} ${e.y.toFixed(2)}`;
   };
 
+  const hasDoubleMax =
+    typeof primaryThresholdKw === 'number' &&
+    primaryThresholdKw > 0 &&
+    primaryThresholdKw < maxPowerKw;
+
+  const redStartPct = hasDoubleMax ? (primaryThresholdKw / maxPowerKw) * 100 : 80;
+  const amberStartPct =
+    typeof warnThresholdKw === 'number' && warnThresholdKw > 0 && warnThresholdKw < maxPowerKw
+      ? (warnThresholdKw / maxPowerKw) * 100
+      : hasDoubleMax
+      ? Math.max(0, redStartPct - 15.4)
+      : 50;
+
   const clampedInstant = Math.max(0, Math.min(100, instantPct));
   const needleDeg = pctToDeg(clampedInstant);
   const needleTip = polar(needleDeg, rTrack - 8);
-  const needleBack = polar(needleDeg + 180, 16);
-  const needleLeft = polar(needleDeg - 90, 5);
-  const needleRight = polar(needleDeg + 90, 5);
+  const needleBack = polar(needleDeg + 180, 17);
+  const needleLeft = polar(needleDeg - 90, 5.5);
+  const needleRight = polar(needleDeg + 90, 5.5);
 
   const zoneColor =
-    instantPct >= 80 ? '#EF4444' : instantPct >= 50 ? '#F59E0B' : '#10B981';
+    instantPct >= redStartPct
+      ? '#EF4444'
+      : instantPct >= amberStartPct
+      ? '#F59E0B'
+      : '#10B981';
 
   const majorTicks = [0, 25, 50, 75, 100];
   const minorTicks: number[] = [];
@@ -2955,12 +2978,36 @@ export function PacPowerTachometer({
     return rOuter + level * 16;
   });
 
-  const maxLevel = assignedLevels.reduce((mx, item) => Math.max(mx, item.level), 0);
   const end0 = polar(pctToDeg(0), rTrack);
   const end100 = polar(pctToDeg(100), rTrack);
 
-  // Subtle top padding if markers stagger upward
-  const topPad = maxLevel > 0 ? maxLevel * 12 : 0;
+  // Double-max threshold geometry (e.g. 7 kW compressor max on 13 kW scale)
+  const thDeg = hasDoubleMax ? pctToDeg(redStartPct) : 0;
+  const thInner = hasDoubleMax ? polar(thDeg, rTicksInner - 4) : null;
+  const thOuter = hasDoubleMax ? polar(thDeg, rOuter + 6) : null;
+  const thLabel = hasDoubleMax ? polar(thDeg, rOuter + 18) : null;
+
+  // Tightly fit the SVG viewBox to the outer arc, bottom labels, threshold badge, and actual staggered marker pins
+  let vbMinX = cx - rOuter - 8;
+  let vbMaxX = cx + rOuter + 8;
+  let vbMinY = cy - rOuter - 8;
+  let vbMaxY = Math.max(end0.y + 27, cy + 80);
+  if (thLabel) {
+    vbMinY = Math.min(vbMinY, thLabel.y - 10);
+    vbMaxX = Math.max(vbMaxX, thLabel.x + 26);
+    vbMinX = Math.min(vbMinX, thLabel.x - 26);
+  }
+  positionedMarkers.forEach((m, idx) => {
+    const pin = polar(pctToDeg(m.clamped), markerRadii[idx]);
+    vbMinX = Math.min(vbMinX, pin.x - 12);
+    vbMaxX = Math.max(vbMaxX, pin.x + 12);
+    vbMinY = Math.min(vbMinY, pin.y - 12);
+    vbMaxY = Math.max(vbMaxY, pin.y + 12);
+  });
+  const vbW = vbMaxX - vbMinX;
+  const vbH = vbMaxY - vbMinY;
+
+  const primaryPct = hasDoubleMax ? (instantKw / primaryThresholdKw) * 100 : null;
 
   return (
     <div
@@ -2968,32 +3015,32 @@ export function PacPowerTachometer({
       onMouseLeave={() => setHoveredKey(null)}
     >
       <svg
-        viewBox={`0 ${-topPad} ${W} ${H + topPad}`}
-        className={`w-full overflow-visible ${expanded ? 'max-w-[440px]' : 'max-w-[270px]'}`}
+        viewBox={`${vbMinX.toFixed(1)} ${vbMinY.toFixed(1)} ${vbW.toFixed(1)} ${vbH.toFixed(1)}`}
+        className={`w-full h-auto overflow-visible ${expanded ? 'max-w-[480px]' : 'max-w-[380px]'}`}
         role="img"
         aria-label={`Compte-tours de charge PAC : ${frNum(instantPct, 1)} % de ${maxPowerKw} kW`}
       >
         {/* Outer color-coded zone band */}
         <path
-          d={arcPath(0, 50, rOuter)}
+          d={arcPath(0, amberStartPct, rOuter)}
           fill="none"
           stroke="#10B981"
           strokeOpacity={0.35}
-          strokeWidth={3.5}
+          strokeWidth={4}
         />
         <path
-          d={arcPath(50, 80, rOuter)}
+          d={arcPath(amberStartPct, redStartPct, rOuter)}
           fill="none"
           stroke="#F59E0B"
           strokeOpacity={0.38}
-          strokeWidth={3.5}
+          strokeWidth={4}
         />
         <path
-          d={arcPath(80, 100, rOuter)}
+          d={arcPath(redStartPct, 100, rOuter)}
           fill="none"
           stroke="#EF4444"
-          strokeOpacity={0.42}
-          strokeWidth={3.5}
+          strokeOpacity={0.48}
+          strokeWidth={4}
         />
 
         {/* Main tachometer track */}
@@ -3001,9 +3048,21 @@ export function PacPowerTachometer({
           d={arcPath(0, 100, rTrack)}
           fill="none"
           stroke={COLORS.track}
-          strokeWidth={15}
+          strokeWidth={16}
           strokeLinecap="round"
         />
+
+        {/* Subtle tint on the electric-backup zone of the track */}
+        {hasDoubleMax && (
+          <path
+            d={arcPath(redStartPct, 100, rTrack)}
+            fill="none"
+            stroke="#EF4444"
+            strokeOpacity={0.14}
+            strokeWidth={16}
+            strokeLinecap="round"
+          />
+        )}
 
         {/* Active instantaneous load sweep (solid zone color matching needle) */}
         {clampedInstant > 0.3 && (
@@ -3011,7 +3070,7 @@ export function PacPowerTachometer({
             d={arcPath(0, clampedInstant, rTrack)}
             fill="none"
             stroke={zoneColor}
-            strokeWidth={15}
+            strokeWidth={16}
             strokeLinecap="round"
             style={{ transition: 'd 380ms ease-out' }}
           />
@@ -3042,7 +3101,7 @@ export function PacPowerTachometer({
           const deg = pctToDeg(p);
           const a = polar(deg, rTicksOuter);
           const b = polar(deg, rTicksInner);
-          const showInside = p !== 0 && p !== 100;
+          const showInside = p !== 0 && p !== 100 && (!hasDoubleMax || Math.abs(p - redStartPct) > 8);
           const lbl = polar(deg, rTicksInner - 14);
           return (
             <g key={p}>
@@ -3052,7 +3111,7 @@ export function PacPowerTachometer({
                 x2={b.x}
                 y2={b.y}
                 stroke={COLORS.axisText}
-                strokeWidth={1.9}
+                strokeWidth={2}
                 strokeLinecap="round"
               />
               {showInside && (
@@ -3060,7 +3119,7 @@ export function PacPowerTachometer({
                   x={lbl.x}
                   y={lbl.y + 3.5}
                   textAnchor="middle"
-                  fontSize={9.5}
+                  fontSize={10}
                   fill={COLORS.axisText}
                   className="font-mono-num"
                 >
@@ -3071,28 +3130,55 @@ export function PacPowerTachometer({
           );
         })}
 
-        {/* 0% and 100% labels cleanly below the track endpoints (never colliding with readout) */}
+        {/* Double-max threshold divider (e.g. 7 kW compressor max before electric backup) */}
+        {hasDoubleMax && thInner && thOuter && thLabel && (
+          <g>
+            <line
+              x1={thInner.x}
+              y1={thInner.y}
+              x2={thOuter.x}
+              y2={thOuter.y}
+              stroke="#F59E0B"
+              strokeWidth={2.2}
+              strokeDasharray="3.5 2.5"
+              strokeLinecap="round"
+            />
+            <text
+              x={thLabel.x}
+              y={thLabel.y}
+              textAnchor="middle"
+              fontSize={9}
+              fontWeight={700}
+              fill="#F59E0B"
+              className="font-mono-num"
+            >
+              {frNum(primaryThresholdKw, 0)} kW {primaryThresholdLabel}
+            </text>
+          </g>
+        )}
+
+        {/* 0% / 100% (or kW) labels cleanly below the track endpoints (never colliding with readout) */}
         <text
-          x={end0.x - 2}
-          y={end0.y + 22}
+          x={end0.x - 4}
+          y={end0.y + 24}
           textAnchor="middle"
-          fontSize={9.5}
+          fontSize={10}
           fontWeight={600}
           fill={COLORS.axisText}
           className="font-mono-num"
         >
-          0%
+          {hasDoubleMax || showKwEndpoints ? '0 kW' : '0%'}
         </text>
         <text
-          x={end100.x + 2}
-          y={end100.y + 22}
+          x={end100.x + 4}
+          y={end100.y + 24}
           textAnchor="middle"
-          fontSize={9.5}
+          fontSize={10}
           fontWeight={600}
-          fill={COLORS.axisText}
+          fill={hasDoubleMax ? '#F87171' : COLORS.axisText}
           className="font-mono-num"
         >
-          100%
+          {hasDoubleMax || showKwEndpoints ? `${frNum(maxPowerKw, 0)} kW` : '100%'}
         </text>
 
         {/* Period marker stems & sharp high-contrast pins */}
@@ -3132,7 +3218,7 @@ export function PacPowerTachometer({
               <circle
                 cx={pin.x}
                 cy={pin.y}
-                r={isHovered ? 8 : 6.2}
+                r={isHovered ? 8.2 : 6.4}
                 fill={m.color}
                 stroke={COLORS.dotStroke}
                 strokeWidth={2.2}
@@ -3156,45 +3242,49 @@ export function PacPowerTachometer({
           <circle
             cx={cx}
             cy={cy}
-            r={8.5}
+            r={9}
             fill={COLORS.navy}
             stroke={COLORS.dotStroke}
             strokeWidth={2.2}
           />
-          <circle cx={cx} cy={cy} r={3.2} fill={zoneColor} />
+          <circle cx={cx} cy={cy} r={3.4} fill={zoneColor} />
         </g>
 
-        {/* Central digital readout (no duplicate model name) */}
+        {/* Central digital readout (short, crisp, well inside the dial mouth) */}
         <text
           x={cx}
-          y={cy + 40}
+          y={cy + 36}
           textAnchor="middle"
-          fontSize={27}
+          fontSize={29}
           fontWeight={700}
           fill={zoneColor}
           className="font-mono-num"
         >
-          {frNum(instantPct, 1)} %
+          {frNum(hasDoubleMax && primaryPct !== null ? Math.min(999, primaryPct) : instantPct, 1)} %
         </text>
         <text
           x={cx}
-          y={cy + 58}
+          y={cy + 56}
           textAnchor="middle"
-          fontSize={11.5}
+          fontSize={12}
           fontWeight={600}
           fill={COLORS.navy}
           className="font-mono-num"
         >
-          {frNum(instantKw, 2)} / {frNum(maxPowerKw, 0)} kW
+          {hasDoubleMax
+            ? `${frNum(instantKw, 2)} / ${frNum(primaryThresholdKw, 0)} kW`
+            : `${frNum(instantKw, 2)} / ${frNum(maxPowerKw, 0)} kW`}
         </text>
         <text
           x={cx}
-          y={cy + 73}
+          y={cy + 72}
           textAnchor="middle"
           fontSize={9.5}
-          fill={COLORS.axisText}
+          fill={hasDoubleMax && instantKw > primaryThresholdKw ? '#F87171' : COLORS.axisText}
         >
-          Instantané
+          {hasDoubleMax && instantKw > primaryThresholdKw
+            ? 'Appoint > 7 kW'
+            : 'Instantané'}
         </text>
       </svg>
     </div>

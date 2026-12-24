@@ -2166,13 +2166,31 @@ function enrichHomeSnapshotWithEnergy(
       ? Math.round(
           Math.max(
             450,
-            Math.min(4500, (lastNonZeroHour.elecPeakKwh + lastNonZeroHour.elecOffPeakKwh) * 1000)
+            Math.min(13500, (lastNonZeroHour.elecPeakKwh + lastNonZeroHour.elecOffPeakKwh) * 1000)
           )
         )
       : 1200;
     snapshot.telemetry.instantCop = round2(refCop);
     snapshot.telemetry.electricalPowerW = estElecW;
     snapshot.telemetry.thermalPowerW = Math.round(estElecW * refCop);
+    if (snapshot.telemetry.backupHeaterSource !== 'melcloud') {
+      if (estElecW > 7000) {
+        snapshot.telemetry.backupHeaterActive = true;
+        snapshot.telemetry.backupHeaterSource = 'estimated';
+        snapshot.telemetry.backupHeaterDetail =
+          'Puissance élec. > 7 kW (dépasse le compresseur seul)';
+      } else if (
+        !snapshot.telemetry.defrostActive &&
+        estElecW >= 2500 &&
+        refCop > 0 &&
+        refCop <= 1.45
+      ) {
+        snapshot.telemetry.backupHeaterActive = true;
+        snapshot.telemetry.backupHeaterSource = 'estimated';
+        snapshot.telemetry.backupHeaterDetail =
+          'COP ≤ 1,45 en chauffe (appoint électrique probable)';
+      }
+    }
   } else {
     snapshot.telemetry.instantCop = 0;
     snapshot.telemetry.electricalPowerW = snapshot.power ? 35 : 8;
@@ -2180,6 +2198,11 @@ function enrichHomeSnapshotWithEnergy(
     snapshot.telemetry.compressorFreqHz = 0;
     snapshot.telemetry.compressorModulationPct = 0;
     snapshot.telemetry.primaryFlowLpm = 0;
+    if (snapshot.telemetry.backupHeaterSource !== 'melcloud') {
+      snapshot.telemetry.backupHeaterActive = false;
+      snapshot.telemetry.backupHeaterSource = 'estimated';
+      snapshot.telemetry.backupHeaterDetail = 'PAC à l’arrêt / veille';
+    }
   }
 
   // Apply real report flow/return/room values if returned by MELCloud reports
@@ -3229,6 +3252,72 @@ function extractHomeZoneHints(unit: Record<string, unknown>) {
     )
   );
 
+  const booster1 = parseHomeBooleanFlag(
+    getHomeSetting(
+      unit,
+      'BoosterHeater1Status',
+      'BoosterHeater1',
+      'BackupHeater1Status',
+      'boosterHeater1Status'
+    )
+  );
+  const booster2 = parseHomeBooleanFlag(
+    getHomeSetting(
+      unit,
+      'BoosterHeater2Status',
+      'BoosterHeater2',
+      'BackupHeater2Status',
+      'boosterHeater2Status'
+    )
+  );
+  const boosterAny = parseHomeBooleanFlag(
+    getHomeSetting(
+      unit,
+      'BoosterHeaterStatus',
+      'BackupHeaterStatus',
+      'ElectricHeaterStatus',
+      'AuxHeaterStatus',
+      'HeaterStatus',
+      'boosterHeaterStatus',
+      'backupHeaterStatus',
+      'electricHeaterStatus'
+    )
+  );
+  const immersion = parseHomeBooleanFlag(
+    getHomeSetting(
+      unit,
+      'ImmersionHeaterStatus',
+      'ImmersionHeater',
+      'DhwHeaterStatus',
+      'immersionHeaterStatus'
+    )
+  );
+
+  const heaterFlags: Array<{ label: string; value: boolean | undefined }> = [
+    { label: 'Appoint 1', value: booster1 },
+    { label: 'Appoint 2', value: booster2 },
+    { label: 'Appoint élec.', value: boosterAny },
+    { label: 'Immersion ECS', value: immersion },
+  ];
+  const reportedHeaters = heaterFlags.filter((h) => h.value !== undefined);
+  const activeHeaters = reportedHeaters.filter((h) => h.value === true).map((h) => h.label);
+
+  let backupHeaterActive: boolean | null = null;
+  let backupHeaterSource: 'melcloud' | 'unavailable' = 'unavailable';
+  let backupHeaterDetail =
+    'Non remonté par MELCloud Home · suivi auto (> 7 kW élec. / COP ≤ 1,45)';
+
+  if (reportedHeaters.length > 0) {
+    backupHeaterSource = 'melcloud';
+    if (activeHeaters.length > 0) {
+      backupHeaterActive = true;
+      backupHeaterDetail = `${activeHeaters.join(' + ')} actif (signal MELCloud)`;
+    } else {
+      backupHeaterActive = false;
+      backupHeaterDetail = 'Inactif (signal MELCloud)';
+    }
+  }
+
   return {
     opZone1Raw,
     opZone2Raw,
@@ -3242,6 +3331,9 @@ function extractHomeZoneHints(unit: Record<string, unknown>) {
     explicitCirculator,
     explicitPumpZ1,
     explicitPumpZ2,
+    backupHeaterActive,
+    backupHeaterSource,
+    backupHeaterDetail,
   };
 }
 
@@ -3318,6 +3410,9 @@ function parseHomeUnitToSnapshot(
     explicitCirculator,
     explicitPumpZ1,
     explicitPumpZ2,
+    backupHeaterActive,
+    backupHeaterSource,
+    backupHeaterDetail,
   } = hints;
 
   const controlModeZ1 = mapHomeZoneControlMode(opZone1Raw);
@@ -3514,6 +3609,9 @@ function parseHomeUnitToSnapshot(
       dailyFreeAirKwh: 0,
       waterPressureBar,
       circulatorActive,
+      backupHeaterActive,
+      backupHeaterSource,
+      backupHeaterDetail,
     },
     wifi,
     errorLog,
@@ -3545,6 +3643,24 @@ function parseClassicAtwToSnapshot(deviceWrapper: Record<string, unknown>): Part
   else if (opCode === 6) opMode = 'defrost';
 
   const instantCop = elecConsumed > 0 ? round2(heatProduced / elecConsumed) : 0;
+
+  const hasClassicBoosterFlags =
+    d.BoosterHeater1Status !== undefined ||
+    d.BoosterHeater2Status !== undefined ||
+    d.ImmersionHeaterStatus !== undefined;
+  const classicBoosterNames: string[] = [];
+  if (safeBoolean(d.BoosterHeater1Status, false)) classicBoosterNames.push('Appoint 1');
+  if (safeBoolean(d.BoosterHeater2Status, false)) classicBoosterNames.push('Appoint 2');
+  if (safeBoolean(d.ImmersionHeaterStatus, false)) classicBoosterNames.push('Immersion ECS');
+  const classicBackupActive = hasClassicBoosterFlags ? classicBoosterNames.length > 0 : null;
+  const classicBackupSource: 'melcloud' | 'unavailable' = hasClassicBoosterFlags
+    ? 'melcloud'
+    : 'unavailable';
+  const classicBackupDetail = hasClassicBoosterFlags
+    ? classicBoosterNames.length > 0
+      ? `${classicBoosterNames.join(' + ')} actif (signal MELCloud)`
+      : 'Inactif (signal MELCloud)'
+    : 'Non remonté · suivi auto (> 7 kW élec. / COP ≤ 1,45)';
 
   return {
     power,
@@ -3595,6 +3711,9 @@ function parseClassicAtwToSnapshot(deviceWrapper: Record<string, unknown>): Part
       dailyCostEur: 0,
       monthlyProjectedEur: 0,
       dailyFreeAirKwh: Math.max(0, heatProduced - elecConsumed),
+      backupHeaterActive: classicBackupActive,
+      backupHeaterSource: classicBackupSource,
+      backupHeaterDetail: classicBackupDetail,
     },
   };
 }
