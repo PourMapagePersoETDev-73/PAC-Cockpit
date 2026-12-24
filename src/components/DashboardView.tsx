@@ -30,12 +30,14 @@ import type {
   ReferenceData,
 } from '../types/pac.ts';
 import {
+  addDaysIso,
   analyzePeriodBudget,
   computeDayExtra,
   computeSeasonEquivGaz,
   daysInMonth,
   diffDaysIso,
   fmtDateFr,
+  fmtShortDateFr,
   frNum,
   parseFrFloat,
   yesterdayIso,
@@ -58,6 +60,8 @@ import {
   DayComparisonChart,
   ExtraComparisonChart,
   HeatingYearChart,
+  type PacPowerMarker,
+  PacPowerTachometer,
   SeasonEquivGazChart,
 } from './Charts.tsx';
 import { ChartZoomButton, ChartZoomModal } from './ChartZoomModal.tsx';
@@ -573,7 +577,14 @@ export function DashboardView({
   const [goalPeriod, setGoalPeriod] = useState<GoalPeriod>('monthly');
   const [goalMetric, setGoalMetric] = useState<GoalMetric>('edf_eur');
   const [zoomedChart, setZoomedChart] = useState<
-    'day_extra' | 'day_comp' | 'annual_gauge' | 'budget_gauge' | 'season_gaz' | 'heating_year' | null
+    | 'day_extra'
+    | 'day_comp'
+    | 'annual_gauge'
+    | 'budget_gauge'
+    | 'season_gaz'
+    | 'heating_year'
+    | 'power_tach'
+    | null
   >(null);
 
   const extraAboTtc = useMemo(() => {
@@ -726,6 +737,126 @@ export function DashboardView({
     const totalSpend = suiviModel.hy_days.reduce((s, d) => s + (d.depense || 0), 0);
     return { jours, reel, refN1, eco, pctN1, pacKwh, pacProd, totalSpend };
   }, [suiviModel.months, suiviModel.hy_days]);
+
+  const powerLoadStats = useMemo(() => {
+    const MAX_POWER_KW = 14; // PUZ-SHWM140VAA - Pc 14 kW nominal
+    const instantKw = Math.max(0, state.telemetry.thermalPowerW / 1000);
+    const instantPct = (instantKw / MAX_POWER_KW) * 100;
+
+    const todayYmd = getParisTodayYmd();
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Paris',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date(state.connection?.lastSyncAt || Date.now()));
+    const hhRaw = Number(parts.find((p) => p.type === 'hour')?.value ?? '12');
+    const mmRaw = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+    const hoursToday = Math.max(0.25, Math.min(24, (hhRaw === 24 ? 0 : hhRaw) + mmRaw / 60));
+
+    const liveTodayKwh = Math.max(0, state.telemetry.dailyThermalKwh || 0);
+    const dayAvgKw = liveTodayKwh / hoursToday;
+    const dayPct = (dayAvgKw / MAX_POWER_KW) * 100;
+
+    const weekStartYmd = addDaysIso(todayYmd, -6);
+    const monthPrefix = todayYmd.slice(0, 7);
+    const seasonStartYmd = reference.params.start || '2026-09-18';
+
+    const buildPeriod = (
+      startIso: string,
+      onlyMonthPrefix?: string
+    ): { avgKw: number | null; pct: number | null; totalKwh: number; hours: number; days: number } => {
+      const completed = suiviModel.days.filter((d) => {
+        if (d.date >= todayYmd || d.date < startIso) return false;
+        if (onlyMonthPrefix && !d.date.startsWith(onlyMonthPrefix)) return false;
+        return d.entry.pac_prod !== null && d.entry.pac_prod >= 0;
+      });
+      const completedKwh = completed.reduce((s, d) => s + (d.entry.pac_prod || 0), 0);
+      const completedHours = completed.length * 24;
+      const totalKwh = completedKwh + liveTodayKwh;
+      const totalHours = completedHours + hoursToday;
+      if (totalHours <= 0) {
+        return { avgKw: null, pct: null, totalKwh: 0, hours: 0, days: 0 };
+      }
+      const avgKw = totalKwh / totalHours;
+      return {
+        avgKw,
+        pct: (avgKw / MAX_POWER_KW) * 100,
+        totalKwh,
+        hours: totalHours,
+        days: completed.length + 1,
+      };
+    };
+
+    const week = buildPeriod(weekStartYmd);
+    const month = buildPeriod(`${monthPrefix}-01`, monthPrefix);
+    const season = buildPeriod(seasonStartYmd);
+
+    const hInt = Math.floor(hoursToday);
+    const mRem = Math.round((hoursToday - hInt) * 60);
+    const todayDetail = `00h → ${String(hInt).padStart(2, '0')}h${String(mRem).padStart(2, '0')}`;
+
+    const markers: PacPowerMarker[] = [
+      {
+        key: 'today',
+        label: 'Journée (depuis minuit)',
+        shortLabel: 'Journée',
+        detail: todayDetail,
+        avgKw: dayAvgKw,
+        pct: dayPct,
+        totalKwh: liveTodayKwh,
+        hours: hoursToday,
+        color: '#38BDF8',
+      },
+      {
+        key: 'week',
+        label: 'Semaine (7 j)',
+        shortLabel: 'Semaine',
+        detail: `${week.days} j glissants`,
+        avgKw: week.avgKw,
+        pct: week.pct,
+        totalKwh: week.totalKwh,
+        hours: week.hours,
+        color: '#A78BFA',
+      },
+      {
+        key: 'month',
+        label: 'Mois en cours',
+        shortLabel: 'Mois',
+        detail: `${month.days} j · ${monthPrefix.slice(5)}/${monthPrefix.slice(0, 4)}`,
+        avgKw: month.avgKw,
+        pct: month.pct,
+        totalKwh: month.totalKwh,
+        hours: month.hours,
+        color: '#F59E0B',
+      },
+      {
+        key: 'season',
+        label: `Depuis ${fmtShortDateFr(seasonStartYmd)}`,
+        shortLabel: 'Depuis début',
+        detail: `${season.days} j cumulés`,
+        avgKw: season.avgKw,
+        pct: season.pct,
+        totalKwh: season.totalKwh,
+        hours: season.hours,
+        color: '#2DD4BF',
+      },
+    ];
+
+    return {
+      maxPowerKw: MAX_POWER_KW,
+      instantKw,
+      instantPct,
+      markers,
+      seasonStartLabel: fmtShortDateFr(seasonStartYmd),
+    };
+  }, [
+    state.telemetry.thermalPowerW,
+    state.telemetry.dailyThermalKwh,
+    state.connection?.lastSyncAt,
+    suiviModel.days,
+    reference.params.start,
+  ]);
 
   return (
     <div className="space-y-6">
@@ -1187,6 +1318,90 @@ export function DashboardView({
               </div>
             );
           })}
+        </div>
+      </div>
+
+      {/* Row 1.75: Compte-tours de charge PAC (% de puissance max 14 kW · PUZ-SHWM140VAA) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+              <Gauge className="w-4 h-4 text-amber-500 shrink-0" />
+              Charge de puissance PAC · Compte-tours (% de 14 kW max)
+            </h2>
+            <p className="text-xs text-slate-500">
+              Modèle Mitsubishi Ecodan Zubadan Silence · PUZ-SHWM140VAA (Pc nominale 14 kW, monophasé R32)
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-mono tabular-nums text-slate-500 whitespace-nowrap">
+              Aiguille = instantané · repères = moyennes
+            </span>
+            <ChartZoomButton
+              onClick={() => setZoomedChart('power_tach')}
+              title="Agrandir le compte-tours de charge PAC"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+          <div className="lg:col-span-5 flex justify-center">
+            <PacPowerTachometer
+              instantKw={powerLoadStats.instantKw}
+              instantPct={powerLoadStats.instantPct}
+              maxPowerKw={powerLoadStats.maxPowerKw}
+              markers={powerLoadStats.markers}
+              modelLabel="PUZ-SHWM140VAA"
+            />
+          </div>
+
+          <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {powerLoadStats.markers.map((m) => (
+              <div
+                key={m.key}
+                className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-3.5 py-3 flex flex-col justify-between gap-1.5 min-w-0"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 whitespace-nowrap">
+                    <span
+                      className="inline-block w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: m.color }}
+                    />
+                    {m.label}
+                  </span>
+                  <span className="text-[10.5px] font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                    {m.detail}
+                  </span>
+                </div>
+
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-2xl font-mono font-bold tabular-nums text-slate-900 whitespace-nowrap">
+                    {m.pct !== null ? `${frNum(m.pct, 1)} %` : '—'}
+                  </span>
+                  <span className="text-xs font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                    {m.avgKw !== null ? `${frNum(m.avgKw, 2)} kW moy.` : '—'}
+                  </span>
+                </div>
+
+                <div className="relative h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{
+                      width: `${m.pct !== null ? Math.min(100, Math.max(0, m.pct)) : 0}%`,
+                      backgroundColor: m.color,
+                    }}
+                  />
+                </div>
+
+                <div className="text-[10.5px] font-mono tabular-nums text-slate-500 flex items-center justify-between gap-2">
+                  <span className="truncate">
+                    {m.totalKwh !== null ? `${frNum(m.totalKwh, 1)} kWh produits` : '—'}
+                  </span>
+                  <span className="whitespace-nowrap">sur 14 kW</span>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -3050,6 +3265,8 @@ export function DashboardView({
             ? `Depuis le ${fmtDateFr(seasonEquivGaz.sinceIso)} — Réel PAC vs équivalent gaz`
             : zoomedChart === 'heating_year'
             ? '4. Année de chauffage : N-1 gaz, élec et PAC (€)'
+            : zoomedChart === 'power_tach'
+            ? 'Charge de puissance PAC · PUZ-SHWM140VAA (14 kW max)'
             : ''
         }
       >
@@ -3095,6 +3312,39 @@ export function DashboardView({
           <SeasonEquivGazChart analysis={seasonEquivGaz} />
         )}
         {zoomedChart === 'heating_year' && <HeatingYearChart model={suiviModel} />}
+        {zoomedChart === 'power_tach' && (
+          <div className="flex flex-col items-center gap-4">
+            <PacPowerTachometer
+              instantKw={powerLoadStats.instantKw}
+              instantPct={powerLoadStats.instantPct}
+              maxPowerKw={powerLoadStats.maxPowerKw}
+              markers={powerLoadStats.markers}
+              modelLabel="PUZ-SHWM140VAA"
+            />
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full text-xs">
+              {powerLoadStats.markers.map((m) => (
+                <div
+                  key={m.key}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-center"
+                >
+                  <div className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+                    <span
+                      className="w-2 h-2 rounded-full"
+                      style={{ backgroundColor: m.color }}
+                    />
+                    {m.shortLabel}
+                  </div>
+                  <div className="mt-0.5 text-lg font-mono font-bold text-slate-900">
+                    {m.pct !== null ? `${frNum(m.pct, 1)} %` : '—'}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500">
+                    {m.avgKw !== null ? `${frNum(m.avgKw, 2)} kW moy.` : '—'}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </ChartZoomModal>
     </div>
   );

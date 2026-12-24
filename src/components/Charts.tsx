@@ -2854,3 +2854,610 @@ export function TempProfileChart({ analysis }: { analysis: TempProfileAnalysis }
     </div>
   );
 }
+
+export interface PacPowerMarker {
+  key: 'today' | 'week' | 'month' | 'season';
+  label: string;
+  shortLabel: string;
+  detail: string;
+  avgKw: number | null;
+  pct: number | null;
+  totalKwh: number | null;
+  hours: number;
+  color: string;
+}
+
+export function PacPowerTachometer({
+  instantKw,
+  instantPct,
+  maxPowerKw = 14,
+  markers,
+  modelLabel = 'PUZ-SHWM140VAA',
+}: {
+  instantKw: number;
+  instantPct: number;
+  maxPowerKw?: number;
+  markers: PacPowerMarker[];
+  modelLabel?: string;
+}) {
+  const gradId = useId();
+  const expanded = useChartExpanded();
+  const [tip, setTip] = useState<TooltipState | null>(null);
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+
+  const W = 380;
+  const H = 262;
+  const cx = 190;
+  const cy = 158;
+  const rOuter = 122;
+  const rTrack = 101;
+  const rTicksOuter = 113;
+  const rTicksInner = 89;
+  const startDeg = 140;
+  const sweepDeg = 260;
+
+  const pctToDeg = (pct: number) =>
+    startDeg + (Math.max(0, Math.min(100, pct)) / 100) * sweepDeg;
+
+  const polar = (deg: number, r: number) => {
+    const rad = (deg * Math.PI) / 180;
+    return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+  };
+
+  const arcPath = (p0: number, p1: number, r: number) => {
+    const a0 = pctToDeg(p0);
+    const a1 = pctToDeg(p1);
+    const s = polar(a0, r);
+    const e = polar(a1, r);
+    const largeArc = Math.abs(a1 - a0) > 180 ? 1 : 0;
+    return `M ${s.x.toFixed(2)} ${s.y.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${e.x.toFixed(2)} ${e.y.toFixed(2)}`;
+  };
+
+  const clampedInstant = Math.max(0, Math.min(100, instantPct));
+  const needleDeg = pctToDeg(clampedInstant);
+  const needleTip = polar(needleDeg, rTrack - 8);
+  const needleBack = polar(needleDeg + 180, 18);
+  const needleLeft = polar(needleDeg - 90, 5.5);
+  const needleRight = polar(needleDeg + 90, 5.5);
+
+  const zoneColor =
+    instantPct >= 80 ? COLORS.bad : instantPct >= 50 ? COLORS.warn : COLORS.good;
+
+  const majorTicks = [0, 25, 50, 75, 100];
+  const minorTicks: number[] = [];
+  for (let p = 0; p <= 100; p += 5) {
+    if (!majorTicks.includes(p)) minorTicks.push(p);
+  }
+
+  // Slight radial stagger when two period markers are very close so every dot stays readable
+  const positionedMarkers = markers
+    .filter((m) => m.pct !== null && Number.isFinite(m.pct))
+    .map((m) => ({ ...m, clamped: Math.max(0, Math.min(100, m.pct!)) }))
+    .sort((a, b) => a.clamped - b.clamped);
+
+  const markerRadii = positionedMarkers.map((m, idx) => {
+    let offset = 0;
+    for (let j = idx - 1; j >= 0; j--) {
+      if (Math.abs(m.clamped - positionedMarkers[j].clamped) < 4.5) {
+        offset = offset === 0 ? 12 : 0;
+        break;
+      }
+    }
+    return rOuter + offset;
+  });
+
+  return (
+    <div
+      className="relative w-full flex flex-col items-center"
+      onMouseLeave={() => {
+        setTip(null);
+        setHoveredKey(null);
+      }}
+    >
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className={`w-full overflow-visible ${expanded ? 'max-w-[520px]' : 'max-w-[360px]'}`}
+        role="img"
+        aria-label={`Compte-tours de charge PAC : ${frNum(instantPct, 1)} % de ${maxPowerKw} kW`}
+      >
+        <defs>
+          <linearGradient id={`${gradId}-sweep`} x1="0%" y1="100%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#10B981" />
+            <stop offset="55%" stopColor="#F59E0B" />
+            <stop offset="100%" stopColor="#EF4444" />
+          </linearGradient>
+        </defs>
+
+        {/* Outer color-coded zone band */}
+        <path
+          d={arcPath(0, 50, rOuter)}
+          fill="none"
+          stroke="#10B981"
+          strokeOpacity={0.32}
+          strokeWidth={4}
+          strokeLinecap="round"
+        />
+        <path
+          d={arcPath(50, 80, rOuter)}
+          fill="none"
+          stroke="#F59E0B"
+          strokeOpacity={0.36}
+          strokeWidth={4}
+        />
+        <path
+          d={arcPath(80, 100, rOuter)}
+          fill="none"
+          stroke="#EF4444"
+          strokeOpacity={0.42}
+          strokeWidth={4}
+          strokeLinecap="round"
+        />
+
+        {/* Main tachometer track */}
+        <path
+          d={arcPath(0, 100, rTrack)}
+          fill="none"
+          stroke={COLORS.track}
+          strokeWidth={16}
+          strokeLinecap="round"
+        />
+
+        {/* Active instantaneous load sweep */}
+        {clampedInstant > 0.3 && (
+          <path
+            d={arcPath(0, clampedInstant, rTrack)}
+            fill="none"
+            stroke={`url(#${gradId}-sweep)`}
+            strokeWidth={16}
+            strokeLinecap="round"
+            style={{ transition: 'd 380ms ease-out' }}
+          />
+        )}
+
+        {/* Minor ticks */}
+        {minorTicks.map((p) => {
+          const deg = pctToDeg(p);
+          const a = polar(deg, rTicksOuter - 2);
+          const b = polar(deg, rTicksOuter - 7);
+          return (
+            <line
+              key={p}
+              x1={a.x}
+              y1={a.y}
+              x2={b.x}
+              y2={b.y}
+              stroke={COLORS.faint}
+              strokeOpacity={0.45}
+              strokeWidth={1.2}
+              strokeLinecap="round"
+            />
+          );
+        })}
+
+        {/* Major ticks + labels */}
+        {majorTicks.map((p) => {
+          const deg = pctToDeg(p);
+          const a = polar(deg, rTicksOuter);
+          const b = polar(deg, rTicksInner);
+          const lbl = polar(deg, rTicksInner - 15);
+          return (
+            <g key={p}>
+              <line
+                x1={a.x}
+                y1={a.y}
+                x2={b.x}
+                y2={b.y}
+                stroke={COLORS.axisText}
+                strokeWidth={2}
+                strokeLinecap="round"
+              />
+              <text
+                x={lbl.x}
+                y={lbl.y + 3.5}
+                textAnchor="middle"
+                fontSize={10}
+                fill={COLORS.axisText}
+                className="font-mono-num"
+              >
+                {p}%
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Period marker lines & pins on the same dial */}
+        {positionedMarkers.map((m, idx) => {
+          const deg = pctToDeg(m.clamped);
+          const rPin = markerRadii[idx];
+          const pin = polar(deg, rPin);
+          const inner = polar(deg, rTrack - 10);
+          const isHovered = hoveredKey === m.key;
+          return (
+            <g
+              key={m.key}
+              className="cursor-pointer"
+              onMouseMove={(ev) => {
+                const rect = ev.currentTarget.ownerSVGElement?.getBoundingClientRect();
+                if (!rect) return;
+                setHoveredKey(m.key);
+                setTip({
+                  x: ((pin.x) / W) * rect.width,
+                  y: Math.max(10, (pin.y / H) * rect.height - 16),
+                  containerWidth: rect.width,
+                  title: `${m.label} (${m.detail})`,
+                  lines: [
+                    { label: 'Charge moy.', value: `${frNum(m.pct, 1)} %`, color: m.color },
+                    {
+                      label: 'Puissance moy.',
+                      value: `${frNum(m.avgKw, 2)} / ${frNum(maxPowerKw, 0)} kW`,
+                    },
+                    ...(m.totalKwh !== null
+                      ? [{ label: 'Énergie prod.', value: `${frNum(m.totalKwh, 1)} kWh` }]
+                      : []),
+                  ],
+                });
+              }}
+            >
+              <line
+                x1={inner.x}
+                y1={inner.y}
+                x2={pin.x}
+                y2={pin.y}
+                stroke={m.color}
+                strokeWidth={isHovered ? 3 : 2.2}
+                strokeLinecap="round"
+                opacity={isHovered ? 1 : 0.9}
+              />
+              <circle
+                cx={pin.x}
+                cy={pin.y}
+                r={isHovered ? 7.5 : 6}
+                fill={m.color}
+                stroke={COLORS.dotStroke}
+                strokeWidth={2}
+              />
+              <circle
+                cx={pin.x}
+                cy={pin.y}
+                r={12}
+                fill="transparent"
+              />
+            </g>
+          );
+        })}
+
+        {/* Tapered tachometer needle */}
+        <g
+          className="cursor-pointer"
+          onMouseMove={(ev) => {
+            const rect = ev.currentTarget.ownerSVGElement?.getBoundingClientRect();
+            if (!rect) return;
+            setHoveredKey('instant');
+            setTip({
+              x: (cx / W) * rect.width,
+              y: 20,
+              containerWidth: rect.width,
+              title: `Puissance instantanée · ${modelLabel}`,
+              lines: [
+                { label: 'Charge', value: `${frNum(instantPct, 1)} %`, color: zoneColor },
+                {
+                  label: 'Puissance',
+                  value: `${frNum(instantKw, 2)} / ${frNum(maxPowerKw, 0)} kW`,
+                },
+                { label: 'Base', value: 'Pc nominale 14 kW (Zubadan R32)' },
+              ],
+            });
+          }}
+        >
+          <polygon
+            points={`${needleTip.x.toFixed(1)},${needleTip.y.toFixed(1)} ${needleLeft.x.toFixed(1)},${needleLeft.y.toFixed(1)} ${needleBack.x.toFixed(1)},${needleBack.y.toFixed(1)} ${needleRight.x.toFixed(1)},${needleRight.y.toFixed(1)}`}
+            fill={zoneColor}
+            opacity={0.95}
+          />
+          <circle
+            cx={cx}
+            cy={cy}
+            r={9}
+            fill={COLORS.navy}
+            stroke={COLORS.dotStroke}
+            strokeWidth={2.5}
+          />
+          <circle cx={cx} cy={cy} r={3.5} fill={zoneColor} />
+        </g>
+
+        {/* Central digital readout */}
+        <text
+          x={cx}
+          y={cy + 42}
+          textAnchor="middle"
+          fontSize={30}
+          fontWeight={700}
+          fill={zoneColor}
+          className="font-mono-num"
+        >
+          {frNum(instantPct, 1)} %
+        </text>
+        <text
+          x={cx}
+          y={cy + 61}
+          textAnchor="middle"
+          fontSize={12}
+          fontWeight={600}
+          fill={COLORS.navy}
+          className="font-mono-num"
+        >
+          {frNum(instantKw, 2)} kW / {frNum(maxPowerKw, 0)} kW max
+        </text>
+        <text
+          x={cx}
+          y={cy + 77}
+          textAnchor="middle"
+          fontSize={10}
+          fill={COLORS.axisText}
+        >
+          Instantané · {modelLabel}
+        </text>
+      </svg>
+      <ChartTooltip tip={tip} width={W} />
+    </div>
+  );
+}
+
+export function DailyGainsBarChart({
+  model,
+  selectedDate,
+  onSelectDate,
+  compact = false,
+}: {
+  model: PacModel;
+  selectedDate?: string;
+  onSelectDate?: (iso: string) => void;
+  compact?: boolean;
+}) {
+  const expanded = useChartExpanded();
+  const hasAnyN1 = model.days.some((d) => d.depense !== null && d.eco_n1 !== null);
+  const [refMode, setRefMode] = useState<'n1' | 'mean'>(hasAnyN1 ? 'n1' : 'mean');
+  const [horizon, setHorizon] = useState<15 | 30 | 0>(30);
+  const [tip, setTip] = useState<TooltipState | null>(null);
+
+  const effectiveRefMode: 'n1' | 'mean' =
+    refMode === 'n1' && !hasAnyN1 ? 'mean' : refMode;
+
+  const allPts = model.days.filter((d) => {
+    if (d.depense === null) return false;
+    const val = effectiveRefMode === 'n1' ? d.eco_n1 : d.eco_mean;
+    return val !== null && Number.isFinite(val);
+  });
+
+  const pts = horizon > 0 ? allPts.slice(-horizon) : allPts;
+
+  if (!pts.length) {
+    return (
+      <div className="flex h-40 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 px-4 text-center text-xs text-slate-500">
+        Aucun gain journalier calculable pour le moment (saisies EDF + références N-1 requises).
+      </div>
+    );
+  }
+
+  const values = pts.map((d) => (effectiveRefMode === 'n1' ? d.eco_n1! : d.eco_mean!));
+  const totalGain = values.reduce((s, v) => s + v, 0);
+  const avgGain = totalGain / values.length;
+  const winningDays = values.filter((v) => v >= 0).length;
+
+  const maxV = Math.max(2, ...values.map((v) => (v > 0 ? v : 0))) * 1.16;
+  const minV = Math.min(-1, ...values.map((v) => (v < 0 ? v : 0))) * 1.16;
+
+  const W = expanded ? 720 : 460;
+  const H = expanded ? 320 : compact ? 205 : 230;
+  const m = { t: 18, r: 10, b: 30, l: 44 };
+  const pw = W - m.l - m.r;
+  const ph = H - m.t - m.b;
+
+  const yPos = (v: number) => m.t + ((maxV - v) / (maxV - minV || 1)) * ph;
+  const zeroY = yPos(0);
+  const step = pw / pts.length;
+  const barW = Math.max(3, Math.min(24, step * 0.72));
+
+  const yTicks = [maxV / 1.16, (maxV / 1.16) * 0.5, 0, (minV / 1.16) * 0.5, minV / 1.16].filter(
+    (v, idx, arr) =>
+      Math.abs(v) < 0.01 ? idx === 2 : arr.findIndex((o) => Math.abs(o - v) < 0.3) === idx
+  );
+  const labelEvery = Math.max(1, Math.ceil(pts.length / (expanded ? 14 : 6)));
+
+  return (
+    <div className="space-y-3">
+      {/* Controls row */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px]">
+          <button
+            type="button"
+            disabled={!hasAnyN1}
+            onClick={() => setRefMode('n1')}
+            className={`rounded-md px-2 py-0.5 font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
+              effectiveRefMode === 'n1'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            vs N-1
+          </button>
+          <button
+            type="button"
+            onClick={() => setRefMode('mean')}
+            className={`rounded-md px-2 py-0.5 font-medium transition-colors whitespace-nowrap ${
+              effectiveRefMode === 'mean'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            vs moy.
+          </button>
+        </div>
+
+        <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px]">
+          {([15, 30, 0] as const).map((h) => (
+            <button
+              key={h}
+              type="button"
+              onClick={() => setHorizon(h)}
+              className={`rounded-md px-2 py-0.5 font-medium transition-colors whitespace-nowrap ${
+                horizon === h
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {h === 0 ? 'Tout' : `${h} j`}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Compact summary stats */}
+      <div className="grid grid-cols-3 gap-2 rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2 text-[11px]">
+        <div className="min-w-0">
+          <div className="text-slate-500 truncate">Cumul ({pts.length} j)</div>
+          <div
+            className={`font-mono-num font-bold truncate ${
+              totalGain >= 0 ? 'text-emerald-700' : 'text-red-700'
+            }`}
+          >
+            {frNum(totalGain, 2, true)} €
+          </div>
+        </div>
+        <div className="min-w-0">
+          <div className="text-slate-500 truncate">Jours gagnants</div>
+          <div className="font-mono-num font-bold text-slate-900 truncate">
+            {winningDays}/{pts.length} j
+          </div>
+        </div>
+        <div className="min-w-0 text-right">
+          <div className="text-slate-500 truncate">Moy. / jour</div>
+          <div
+            className={`font-mono-num font-bold truncate ${
+              avgGain >= 0 ? 'text-emerald-700' : 'text-red-700'
+            }`}
+          >
+            {frNum(avgGain, 2, true)} €
+          </div>
+        </div>
+      </div>
+
+      {/* SVG Diverging Bar Chart */}
+      <div className="relative w-full" onMouseLeave={() => setTip(null)}>
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          className="w-full h-auto overflow-visible"
+          role="img"
+          aria-label="Diagramme bâton des gains jour par jour en euros"
+        >
+          {yTicks.map((tv, idx) => {
+            const y = yPos(tv);
+            const isZero = Math.abs(tv) < 0.01;
+            return (
+              <g key={idx}>
+                <line
+                  x1={m.l}
+                  x2={W - m.r}
+                  y1={y}
+                  y2={y}
+                  stroke={isZero ? COLORS.axisText : COLORS.grid}
+                  strokeWidth={isZero ? 1.2 : 1}
+                  strokeOpacity={isZero ? 0.65 : 1}
+                />
+                <text
+                  x={m.l - 6}
+                  y={y + 3.5}
+                  textAnchor="end"
+                  fontSize={9.5}
+                  fill={COLORS.axisText}
+                  className="font-mono-num"
+                >
+                  {frNum(tv, 0, tv > 0)} €
+                </text>
+              </g>
+            );
+          })}
+
+          {pts.map((d, i) => {
+            const val = effectiveRefMode === 'n1' ? d.eco_n1! : d.eco_mean!;
+            const refVal = effectiveRefMode === 'n1' ? d.ref_n1 : d.ref_mean;
+            const pct = refVal && refVal > 0 ? (val / refVal) * 100 : null;
+            const cx = m.l + step * i + step / 2;
+            const topY = val >= 0 ? yPos(val) : zeroY;
+            const barH = Math.max(2, Math.abs(yPos(val) - zeroY));
+            const isSelected = Boolean(selectedDate && d.date === selectedDate);
+            const showLabel = i % labelEvery === 0 || i === pts.length - 1;
+
+            return (
+              <g
+                key={d.date}
+                className={onSelectDate ? 'cursor-pointer' : ''}
+                onClick={() => onSelectDate?.(d.date)}
+                onMouseMove={(ev) => {
+                  const rect = ev.currentTarget.ownerSVGElement?.getBoundingClientRect();
+                  if (!rect) return;
+                  setTip({
+                    x: (cx / W) * rect.width,
+                    y: 16,
+                    containerWidth: rect.width,
+                    title: `${fmtShortDateFr(d.date)} (${d.date.slice(0, 4)})`,
+                    lines: [
+                      {
+                        label: effectiveRefMode === 'n1' ? 'Gain vs N-1' : 'Gain vs moy.',
+                        value: `${frNum(val, 2, true)} €${pct !== null ? ` (${frNum(pct, 0, true)} %)` : ''}`,
+                        color: val >= 0 ? COLORS.good : COLORS.bad,
+                      },
+                      { label: 'Dépense EDF', value: `${frNum(d.depense, 2)} €` },
+                      ...(refVal !== null
+                        ? [{ label: effectiveRefMode === 'n1' ? 'Réf. N-1' : 'Réf. moy.', value: `${frNum(refVal, 2)} €` }]
+                        : []),
+                      ...(d.entry.temp !== null
+                        ? [{ label: 'T° ext.', value: `${frNum(d.entry.temp, 1)} °C` }]
+                        : []),
+                    ],
+                  });
+                }}
+              >
+                {/* Invisible wider hit target for easy hover/click */}
+                <rect x={cx - step / 2} y={m.t} width={step} height={ph} fill="transparent" />
+                <motion.rect
+                  x={cx - barW / 2}
+                  y={topY}
+                  width={barW}
+                  height={barH}
+                  rx={Math.min(3, barW / 3)}
+                  fill={val >= 0 ? COLORS.good : COLORS.bad}
+                  fillOpacity={isSelected ? 1 : 0.82}
+                  stroke={isSelected ? COLORS.ref : 'none'}
+                  strokeWidth={isSelected ? 2 : 0}
+                  initial={{ scaleY: 0 }}
+                  animate={{ scaleY: 1 }}
+                  style={{ transformOrigin: `${cx}px ${zeroY}px` }}
+                  transition={{ duration: 0.25, delay: Math.min(0.25, i * 0.008) }}
+                />
+                {isSelected && (
+                  <circle cx={cx} cy={H - 18} r={2.8} fill={COLORS.ref} />
+                )}
+                {showLabel && (
+                  <text
+                    x={cx}
+                    y={H - 6}
+                    textAnchor="middle"
+                    fontSize={9}
+                    fontWeight={isSelected ? 700 : 400}
+                    fill={isSelected ? COLORS.ref : COLORS.axisText}
+                    className="font-mono-num"
+                  >
+                    {fmtShortDateFr(d.date)}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+        <ChartTooltip tip={tip} width={W} />
+      </div>
+    </div>
+  );
+}
+

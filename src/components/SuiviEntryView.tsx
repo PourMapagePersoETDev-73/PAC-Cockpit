@@ -53,6 +53,7 @@ import {
 } from '../lib/excelInPlaceWriter.ts';
 import {
   AnnualSavingsGauge,
+  DailyGainsBarChart,
   DayComparisonChart,
   ExtraComparisonChart,
   SeasonEquivGazChart,
@@ -173,7 +174,7 @@ export function SuiviEntryView({
   );
   const [awaitingExcelForReveal, setAwaitingExcelForReveal] = useState(false);
   const [zoomedChart, setZoomedChart] = useState<
-    'comparison' | 'gauge' | 'extra' | 'extra_season' | 'extra_profile' | null
+    'comparison' | 'gauge' | 'extra' | 'extra_season' | 'extra_profile' | 'daily_gains' | null
   >(null);
   const [aboTtcInput, setAboTtcInput] = useState<string>(() => {
     try {
@@ -757,9 +758,10 @@ export function SuiviEntryView({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {!readOnly && (
+          <div className="lg:col-span-5 space-y-6">
           <form
             onSubmit={handleSaveBothSubmit}
-            className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-6"
+            className="rounded-xl border border-slate-200 bg-white p-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100">
               <div>
@@ -1277,6 +1279,31 @@ export function SuiviEntryView({
               Champs facultatifs : COP affiché, EDF €, gaz, remarques. Si EDF € est vide, il est calculé avec le tarif base ({frNum(reference.params.pe, 4)} €/kWh TTC + {frNum(reference.params.abo, 2)} €/j).
             </p>
           </form>
+
+          <section className="rounded-xl border border-slate-200 bg-white p-6">
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100 mb-3">
+              <div>
+                <h3 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
+                  <TrendingDown className="h-4 w-4 text-emerald-600 shrink-0" />
+                  Gains jour par jour (€)
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Économies quotidiennes (vert) et surcoûts (rouge). Cliquez sur une barre pour ouvrir la journée.
+                </p>
+              </div>
+              <ChartZoomButton
+                onClick={() => setZoomedChart('daily_gains')}
+                title="Agrandir le diagramme des gains jour par jour"
+              />
+            </div>
+            <DailyGainsBarChart
+              model={model}
+              selectedDate={selectedDate}
+              onSelectDate={onChangeDate}
+              compact
+            />
+          </section>
+          </div>
         )}
 
         <div className={`${readOnly ? 'lg:col-span-12' : 'lg:col-span-7'} space-y-6`}>
@@ -2187,6 +2214,8 @@ export function SuiviEntryView({
               ? `Extra — Depuis le ${fmtDateFr(seasonEquivGaz.sinceIso)} vs équivalent gaz à T° égale`
               : zoomedChart === 'extra_profile' && tempProfile.ready
               ? 'Extra — Profil de rentabilité PAC vs Gaz (-15 °C → +20 °C)'
+              : zoomedChart === 'daily_gains'
+              ? 'Gains jour par jour (€)'
               : ''
           }
         >
@@ -2208,6 +2237,16 @@ export function SuiviEntryView({
           )}
           {zoomedChart === 'extra_profile' && tempProfile.ready && (
             <TempProfileChart analysis={tempProfile} />
+          )}
+          {zoomedChart === 'daily_gains' && (
+            <DailyGainsBarChart
+              model={model}
+              selectedDate={selectedDate}
+              onSelectDate={(iso) => {
+                onChangeDate(iso);
+                setZoomedChart(null);
+              }}
+            />
           )}
         </ChartZoomModal>
       </div>
