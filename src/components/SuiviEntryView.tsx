@@ -57,6 +57,7 @@ import {
   DayComparisonChart,
   ExtraComparisonChart,
   SeasonEquivGazChart,
+  TempBandPerfChart,
   TempProfileChart,
 } from './Charts.tsx';
 import { ChartZoomButton, ChartZoomModal } from './ChartZoomModal.tsx';
@@ -174,7 +175,7 @@ export function SuiviEntryView({
   );
   const [awaitingExcelForReveal, setAwaitingExcelForReveal] = useState(false);
   const [zoomedChart, setZoomedChart] = useState<
-    'comparison' | 'gauge' | 'extra' | 'extra_season' | 'extra_profile' | 'daily_gains' | null
+    'comparison' | 'gauge' | 'extra' | 'extra_season' | 'extra_profile' | 'daily_gains' | 'temp_bands' | null
   >(null);
   const [aboTtcInput, setAboTtcInput] = useState<string>(() => {
     try {
@@ -1303,6 +1304,25 @@ export function SuiviEntryView({
               compact
             />
           </section>
+
+          <section className="rounded-xl border border-slate-200 bg-white p-6">
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100 mb-3">
+              <div>
+                <h3 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
+                  <Thermometer className="h-4 w-4 text-sky-600 shrink-0" />
+                  Performances par tranche de température
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  COP pondéré, coût €/j vs N-1, énergie kWh/j et gain selon la température extérieure réelle.
+                </p>
+              </div>
+              <ChartZoomButton
+                onClick={() => setZoomedChart('temp_bands')}
+                title="Agrandir le graphique par tranches de température"
+              />
+            </div>
+            <TempBandPerfChart model={model} compact />
+          </section>
           </div>
         )}
 
@@ -2216,6 +2236,8 @@ export function SuiviEntryView({
               ? 'Extra — Profil de rentabilité PAC vs Gaz (-15 °C → +20 °C)'
               : zoomedChart === 'daily_gains'
               ? 'Gains jour par jour (€)'
+              : zoomedChart === 'temp_bands'
+              ? 'Performances par tranche de température'
               : ''
           }
         >
@@ -2248,6 +2270,7 @@ export function SuiviEntryView({
               }}
             />
           )}
+          {zoomedChart === 'temp_bands' && <TempBandPerfChart model={model} />}
         </ChartZoomModal>
       </div>
     </div>

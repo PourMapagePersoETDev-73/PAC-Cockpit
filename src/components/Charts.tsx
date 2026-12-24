@@ -3461,3 +3461,612 @@ export function DailyGainsBarChart({
   );
 }
 
+interface TempBandDef {
+  id: string;
+  label: string;
+  shortLabel: string;
+  hint: string;
+  min: number;
+  max: number;
+  match: (t: number) => boolean;
+}
+
+const TEMP_BANDS: TempBandDef[] = [
+  { id: 'lt0', label: '< 0 °C', shortLabel: '< 0°', hint: 'Gel · très froid', min: -20, max: 0, match: (t) => t < 0 },
+  { id: '0_4', label: '0 → 4 °C', shortLabel: '0–4°', hint: 'Froid humide · dégivrage', min: 0, max: 4, match: (t) => t >= 0 && t < 4 },
+  { id: '4_8', label: '4 → 8 °C', shortLabel: '4–8°', hint: 'Frais · cœur d’hiver', min: 4, max: 8, match: (t) => t >= 4 && t < 8 },
+  { id: '8_12', label: '8 → 12 °C', shortLabel: '8–12°', hint: 'Doux · mi-saison', min: 8, max: 12, match: (t) => t >= 8 && t < 12 },
+  { id: '12_16', label: '12 → 16 °C', shortLabel: '12–16°', hint: 'Tempéré · chauf. léger', min: 12, max: 16, match: (t) => t >= 12 && t < 16 },
+  { id: 'ge16', label: '≥ 16 °C', shortLabel: '≥ 16°', hint: 'Douceur · ECS maj.', min: 16, max: 35, match: (t) => t >= 16 },
+];
+
+export function TempBandPerfChart({
+  model,
+  compact = false,
+}: {
+  model: PacModel;
+  compact?: boolean;
+}) {
+  const expanded = useChartExpanded();
+  const [metric, setMetric] = useState<'cop' | 'eur' | 'kwh' | 'gain'>('cop');
+  const [tip, setTip] = useState<TooltipState | null>(null);
+
+  const buckets = TEMP_BANDS.map((band) => {
+    const items = model.days.filter(
+      (d) => d.entry.temp !== null && Number.isFinite(d.entry.temp) && band.match(d.entry.temp)
+    );
+    const n = items.length;
+    const avgTemp = n ? items.reduce((s, d) => s + d.entry.temp!, 0) / n : null;
+
+    const pacItems = items.filter(
+      (d) =>
+        d.entry.pac_conso !== null &&
+        d.entry.pac_prod !== null &&
+        d.entry.pac_conso > 0 &&
+        d.entry.pac_prod >= 0
+    );
+    const sumConso = pacItems.reduce((s, d) => s + d.entry.pac_conso!, 0);
+    const sumProd = pacItems.reduce((s, d) => s + d.entry.pac_prod!, 0);
+    const weightedCop = sumConso > 0 ? sumProd / sumConso : null;
+    const avgConsoKwh = pacItems.length ? sumConso / pacItems.length : null;
+    const avgProdKwh = pacItems.length ? sumProd / pacItems.length : null;
+    const avgLoadPct = avgProdKwh !== null ? (avgProdKwh / 24 / 14) * 100 : null;
+
+    const eurItems = items.filter((d) => d.depense !== null);
+    const avgSpend = eurItems.length
+      ? eurItems.reduce((s, d) => s + d.depense!, 0) / eurItems.length
+      : null;
+
+    const refItems = items.filter((d) => d.depense !== null && d.ref_n1 !== null);
+    const avgRefN1 = refItems.length
+      ? refItems.reduce((s, d) => s + d.ref_n1!, 0) / refItems.length
+      : null;
+    const avgGain = refItems.length
+      ? refItems.reduce((s, d) => s + (d.eco_n1 ?? d.ref_n1! - d.depense!), 0) / refItems.length
+      : null;
+
+    return {
+      ...band,
+      days: n,
+      pacDays: pacItems.length,
+      eurDays: eurItems.length,
+      refDays: refItems.length,
+      avgTemp,
+      weightedCop,
+      avgConsoKwh,
+      avgProdKwh,
+      avgLoadPct,
+      avgSpend,
+      avgRefN1,
+      avgGain,
+    };
+  });
+
+  const totalDays = buckets.reduce((s, b) => s + b.days, 0);
+  if (totalDays === 0) {
+    return (
+      <div className="flex h-40 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 px-4 text-center text-xs text-slate-500">
+        Aucune donnée avec température extérieure renseignée pour calculer les tranches.
+      </div>
+    );
+  }
+
+  const copRentab = model.kpi.cop_rentab > 0 ? model.kpi.cop_rentab : 2.5;
+  const copCible = model.kpi.cop_cible > 0 ? model.kpi.cop_cible : 3.57;
+
+  const bestCopBucket = buckets
+    .filter((b) => b.weightedCop !== null && b.pacDays >= 1)
+    .sort((a, b) => (b.weightedCop ?? 0) - (a.weightedCop ?? 0))[0];
+  const topFreqBucket = [...buckets].sort((a, b) => b.days - a.days)[0];
+  const coldItems = model.days.filter(
+    (d) => d.entry.temp !== null && d.entry.temp < 8 && d.eco_n1 !== null
+  );
+  const coldAvgGain = coldItems.length
+    ? coldItems.reduce((s, d) => s + d.eco_n1!, 0) / coldItems.length
+    : null;
+
+  const hasAnyRef = buckets.some((b) => b.avgRefN1 !== null);
+  const hasAnyKwh = buckets.some((b) => b.avgProdKwh !== null);
+
+  const W = expanded ? 720 : compact ? 470 : 620;
+  const H = expanded ? 320 : compact ? 220 : 250;
+  const m = { t: 24, r: 12, b: 42, l: 44 };
+  const pw = W - m.l - m.r;
+  const ph = H - m.t - m.b;
+  const step = pw / buckets.length;
+
+  let maxV = 5;
+  let minV = 0;
+  if (metric === 'cop') {
+    const vals = buckets.map((b) => b.weightedCop ?? 0);
+    maxV = Math.max(copCible * 1.15, ...vals, 4.5) * 1.14;
+    minV = 0;
+  } else if (metric === 'eur') {
+    const vals = buckets.flatMap((b) => [b.avgSpend ?? 0, b.avgRefN1 ?? 0]);
+    maxV = Math.max(5, ...vals) * 1.18;
+    minV = 0;
+  } else if (metric === 'kwh') {
+    const vals = buckets.flatMap((b) => [b.avgConsoKwh ?? 0, b.avgProdKwh ?? 0]);
+    maxV = Math.max(10, ...vals) * 1.18;
+    minV = 0;
+  } else {
+    const vals = buckets.map((b) => b.avgGain ?? 0);
+    maxV = Math.max(2, ...vals.filter((v) => v > 0)) * 1.22;
+    minV = Math.min(-1, ...vals.filter((v) => v < 0)) * 1.22;
+  }
+
+  const yPos = (v: number) => m.t + ((maxV - v) / (maxV - minV || 1)) * ph;
+  const zeroY = yPos(0);
+
+  const yTickCount = 4;
+  const yTicks = Array.from({ length: yTickCount + 1 }, (_, idx) => {
+    if (metric === 'gain') {
+      return minV + ((maxV - minV) * idx) / yTickCount;
+    }
+    return (maxV * idx) / yTickCount;
+  });
+
+  const formatTick = (v: number) => {
+    if (metric === 'cop') return frNum(v, 1);
+    if (metric === 'kwh') return `${frNum(v, 0)}`;
+    return `${frNum(v, 0, metric === 'gain' && v > 0)} €`;
+  };
+
+  return (
+    <div className="space-y-3">
+      {/* Metric switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px]">
+          {(
+            [
+              { id: 'cop', label: 'COP' },
+              { id: 'eur', label: '€/j vs N-1', disabled: !hasAnyRef && !buckets.some((b) => b.avgSpend !== null) },
+              { id: 'kwh', label: 'kWh/j PAC', disabled: !hasAnyKwh },
+              { id: 'gain', label: 'Gain €/j', disabled: !hasAnyRef },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              disabled={'disabled' in opt && opt.disabled}
+              onClick={() => setMetric(opt.id)}
+              className={`rounded-md px-2 py-0.5 font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
+                metric === opt.id
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Inline mini-legend */}
+        <div className="flex flex-wrap items-center gap-2.5 text-[10.5px] text-slate-500">
+          {metric === 'cop' && (
+            <>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="inline-block w-2 h-2 rounded-xs bg-emerald-500" />≥ cible ({frNum(copCible, 1)})
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="inline-block w-2 h-2 rounded-xs bg-sky-500" />≥ gaz ({frNum(copRentab, 1)})
+              </span>
+            </>
+          )}
+          {metric === 'eur' && (
+            <>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="inline-block w-2 h-2 rounded-xs" style={{ backgroundColor: COLORS.pac }} />PAC EDF
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="inline-block w-2 h-2 rounded-xs" style={{ backgroundColor: COLORS.gaz }} />Réf. N-1
+              </span>
+            </>
+          )}
+          {metric === 'kwh' && (
+            <>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="inline-block w-2 h-2 rounded-xs" style={{ backgroundColor: COLORS.ref }} />Élec. PAC
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="inline-block w-2 h-2 rounded-xs" style={{ backgroundColor: COLORS.warn }} />Chaleur prod.
+              </span>
+            </>
+          )}
+          {metric === 'gain' && (
+            <>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="inline-block w-2 h-2 rounded-xs bg-emerald-500" />Économie
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span className="inline-block w-2 h-2 rounded-xs bg-red-500" />Surcoût
+              </span>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Compact insights row */}
+      <div className="grid grid-cols-3 gap-2 rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2 text-[11px]">
+        <div className="min-w-0">
+          <div className="text-slate-500 truncate">Meilleur COP</div>
+          <div className="font-mono-num font-bold text-emerald-700 truncate">
+            {bestCopBucket
+              ? `${frNum(bestCopBucket.weightedCop, 2)} (${bestCopBucket.shortLabel})`
+              : '—'}
+          </div>
+        </div>
+        <div className="min-w-0">
+          <div className="text-slate-500 truncate">Tranche fréquente</div>
+          <div className="font-mono-num font-bold text-slate-900 truncate">
+            {topFreqBucket ? `${topFreqBucket.shortLabel} (${topFreqBucket.days} j)` : '—'}
+          </div>
+        </div>
+        <div className="min-w-0 text-right">
+          <div className="text-slate-500 truncate">Gain moy. &lt; 8°</div>
+          <div
+            className={`font-mono-num font-bold truncate ${
+              coldAvgGain === null
+                ? 'text-slate-400'
+                : coldAvgGain >= 0
+                ? 'text-emerald-700'
+                : 'text-red-700'
+            }`}
+          >
+            {coldAvgGain !== null ? `${frNum(coldAvgGain, 2, true)} €/j` : '—'}
+          </div>
+        </div>
+      </div>
+
+      {/* SVG chart */}
+      <div className="relative w-full" onMouseLeave={() => setTip(null)}>
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          className="w-full h-auto overflow-visible"
+          role="img"
+          aria-label="Performances de la PAC par tranche de température extérieure"
+        >
+          {yTicks.map((tv, idx) => {
+            const y = yPos(tv);
+            const isZero = Math.abs(tv) < 0.01;
+            return (
+              <g key={idx}>
+                <line
+                  x1={m.l}
+                  x2={W - m.r}
+                  y1={y}
+                  y2={y}
+                  stroke={isZero ? COLORS.axisText : COLORS.grid}
+                  strokeWidth={isZero ? 1.2 : 1}
+                  strokeOpacity={isZero ? 0.65 : 1}
+                />
+                <text
+                  x={m.l - 6}
+                  y={y + 3.5}
+                  textAnchor="end"
+                  fontSize={9.5}
+                  fill={COLORS.axisText}
+                  className="font-mono-num"
+                >
+                  {formatTick(tv)}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Reference dashed threshold lines for COP */}
+          {metric === 'cop' && (
+            <>
+              <line
+                x1={m.l}
+                x2={W - m.r}
+                y1={yPos(copRentab)}
+                y2={yPos(copRentab)}
+                stroke={COLORS.gaz}
+                strokeWidth={1.3}
+                strokeDasharray="4 3"
+              />
+              <text
+                x={W - m.r - 2}
+                y={yPos(copRentab) - 3}
+                textAnchor="end"
+                fontSize={8.5}
+                fill={COLORS.gaz}
+                className="font-mono-num"
+              >
+                Gaz {frNum(copRentab, 2)}
+              </text>
+            </>
+          )}
+
+          {buckets.map((b, i) => {
+            const cx = m.l + step * i + step / 2;
+            const singleW = Math.max(14, Math.min(42, step * 0.58));
+            const pairW = Math.max(9, Math.min(24, step * 0.34));
+            const pairGap = 3;
+
+            const showTooltip = (ev: React.MouseEvent<SVGGElement>) => {
+              const rect = ev.currentTarget.ownerSVGElement?.getBoundingClientRect();
+              if (!rect) return;
+              setTip({
+                x: (cx / W) * rect.width,
+                y: 16,
+                containerWidth: rect.width,
+                title: `${b.label} · ${b.days} j${b.avgTemp !== null ? ` (moy. ${frNum(b.avgTemp, 1)} °C)` : ''}`,
+                lines:
+                  b.days === 0
+                    ? [{ label: 'Base', value: `Aucune journée mesurée dans cette tranche (${b.hint})` }]
+                    : [
+                        ...(b.weightedCop !== null
+                          ? [
+                              {
+                                label: 'COP pondéré',
+                                value: frNum(b.weightedCop, 2),
+                                color:
+                                  b.weightedCop >= copCible
+                                    ? COLORS.good
+                                    : b.weightedCop >= copRentab
+                                    ? COLORS.ref
+                                    : COLORS.bad,
+                              },
+                            ]
+                          : []),
+                        ...(b.avgConsoKwh !== null && b.avgProdKwh !== null
+                          ? [
+                              {
+                                label: 'PAC moy./j',
+                                value: `${frNum(b.avgConsoKwh, 1)} → ${frNum(b.avgProdKwh, 1)} kWh`,
+                              },
+                            ]
+                          : []),
+                        ...(b.avgSpend !== null
+                          ? [{ label: 'Dépense EDF', value: `${frNum(b.avgSpend, 2)} €/j` }]
+                          : []),
+                        ...(b.avgRefN1 !== null
+                          ? [{ label: 'Réf. N-1', value: `${frNum(b.avgRefN1, 2)} €/j` }]
+                          : []),
+                        ...(b.avgGain !== null
+                          ? [
+                              {
+                                label: 'Gain vs N-1',
+                                value: `${frNum(b.avgGain, 2, true)} €/j`,
+                                color: b.avgGain >= 0 ? COLORS.good : COLORS.bad,
+                              },
+                            ]
+                          : []),
+                        ...(b.avgLoadPct !== null
+                          ? [{ label: 'Charge 14 kW', value: `${frNum(b.avgLoadPct, 1)} %` }]
+                          : []),
+                        { label: 'Base', value: b.hint },
+                      ],
+              });
+            };
+
+            return (
+              <g
+                key={b.id}
+                className="cursor-pointer"
+                onMouseMove={showTooltip}
+              >
+                {/* Invisible wider hit zone */}
+                <rect x={cx - step / 2} y={m.t} width={step} height={ph} fill="transparent" />
+
+                {b.days === 0 ? (
+                  <rect
+                    x={cx - singleW / 2}
+                    y={zeroY - 12}
+                    width={singleW}
+                    height={12}
+                    rx={3}
+                    fill="none"
+                    stroke={COLORS.faint}
+                    strokeOpacity={0.45}
+                    strokeDasharray="3 2"
+                  />
+                ) : metric === 'cop' && b.weightedCop !== null ? (
+                  <>
+                    <motion.rect
+                      x={cx - singleW / 2}
+                      y={yPos(b.weightedCop)}
+                      width={singleW}
+                      height={Math.max(2, zeroY - yPos(b.weightedCop))}
+                      rx={4}
+                      fill={
+                        b.weightedCop >= copCible
+                          ? COLORS.good
+                          : b.weightedCop >= copRentab
+                          ? COLORS.ref
+                          : COLORS.bad
+                      }
+                      initial={{ scaleY: 0 }}
+                      animate={{ scaleY: 1 }}
+                      style={{ transformOrigin: `${cx}px ${zeroY}px` }}
+                      transition={{ duration: 0.28, delay: i * 0.03 }}
+                    />
+                    <text
+                      x={cx}
+                      y={yPos(b.weightedCop) - 5}
+                      textAnchor="middle"
+                      fontSize={9.5}
+                      fontWeight={700}
+                      fill={COLORS.navy}
+                      className="font-mono-num"
+                    >
+                      {frNum(b.weightedCop, 2)}
+                    </text>
+                  </>
+                ) : metric === 'eur' ? (
+                  <>
+                    {b.avgSpend !== null && (
+                      <>
+                        <motion.rect
+                          x={cx - pairW - pairGap / 2}
+                          y={yPos(b.avgSpend)}
+                          width={pairW}
+                          height={Math.max(2, zeroY - yPos(b.avgSpend))}
+                          rx={3}
+                          fill={COLORS.pac}
+                          initial={{ scaleY: 0 }}
+                          animate={{ scaleY: 1 }}
+                          style={{ transformOrigin: `${cx}px ${zeroY}px` }}
+                          transition={{ duration: 0.28, delay: i * 0.03 }}
+                        />
+                        <text
+                          x={cx - pairW / 2 - pairGap / 2}
+                          y={yPos(b.avgSpend) - 4}
+                          textAnchor="middle"
+                          fontSize={8.5}
+                          fontWeight={600}
+                          fill={COLORS.pac}
+                          className="font-mono-num"
+                        >
+                          {frNum(b.avgSpend, 1)}
+                        </text>
+                      </>
+                    )}
+                    {b.avgRefN1 !== null && (
+                      <>
+                        <motion.rect
+                          x={cx + pairGap / 2}
+                          y={yPos(b.avgRefN1)}
+                          width={pairW}
+                          height={Math.max(2, zeroY - yPos(b.avgRefN1))}
+                          rx={3}
+                          fill={COLORS.gaz}
+                          initial={{ scaleY: 0 }}
+                          animate={{ scaleY: 1 }}
+                          style={{ transformOrigin: `${cx}px ${zeroY}px` }}
+                          transition={{ duration: 0.28, delay: i * 0.03 + 0.04 }}
+                        />
+                        <text
+                          x={cx + pairW / 2 + pairGap / 2}
+                          y={yPos(b.avgRefN1) - 4}
+                          textAnchor="middle"
+                          fontSize={8.5}
+                          fontWeight={600}
+                          fill={COLORS.gaz}
+                          className="font-mono-num"
+                        >
+                          {frNum(b.avgRefN1, 1)}
+                        </text>
+                      </>
+                    )}
+                  </>
+                ) : metric === 'kwh' ? (
+                  <>
+                    {b.avgConsoKwh !== null && (
+                      <>
+                        <motion.rect
+                          x={cx - pairW - pairGap / 2}
+                          y={yPos(b.avgConsoKwh)}
+                          width={pairW}
+                          height={Math.max(2, zeroY - yPos(b.avgConsoKwh))}
+                          rx={3}
+                          fill={COLORS.ref}
+                          initial={{ scaleY: 0 }}
+                          animate={{ scaleY: 1 }}
+                          style={{ transformOrigin: `${cx}px ${zeroY}px` }}
+                          transition={{ duration: 0.28, delay: i * 0.03 }}
+                        />
+                        <text
+                          x={cx - pairW / 2 - pairGap / 2}
+                          y={yPos(b.avgConsoKwh) - 4}
+                          textAnchor="middle"
+                          fontSize={8.5}
+                          fontWeight={600}
+                          fill={COLORS.ref}
+                          className="font-mono-num"
+                        >
+                          {frNum(b.avgConsoKwh, 0)}
+                        </text>
+                      </>
+                    )}
+                    {b.avgProdKwh !== null && (
+                      <>
+                        <motion.rect
+                          x={cx + pairGap / 2}
+                          y={yPos(b.avgProdKwh)}
+                          width={pairW}
+                          height={Math.max(2, zeroY - yPos(b.avgProdKwh))}
+                          rx={3}
+                          fill={COLORS.warn}
+                          initial={{ scaleY: 0 }}
+                          animate={{ scaleY: 1 }}
+                          style={{ transformOrigin: `${cx}px ${zeroY}px` }}
+                          transition={{ duration: 0.28, delay: i * 0.03 + 0.04 }}
+                        />
+                        <text
+                          x={cx + pairW / 2 + pairGap / 2}
+                          y={yPos(b.avgProdKwh) - 4}
+                          textAnchor="middle"
+                          fontSize={8.5}
+                          fontWeight={600}
+                          fill={COLORS.warn}
+                          className="font-mono-num"
+                        >
+                          {frNum(b.avgProdKwh, 0)}
+                        </text>
+                      </>
+                    )}
+                  </>
+                ) : metric === 'gain' && b.avgGain !== null ? (
+                  <>
+                    <motion.rect
+                      x={cx - singleW / 2}
+                      y={b.avgGain >= 0 ? yPos(b.avgGain) : zeroY}
+                      width={singleW}
+                      height={Math.max(2, Math.abs(yPos(b.avgGain) - zeroY))}
+                      rx={4}
+                      fill={b.avgGain >= 0 ? COLORS.good : COLORS.bad}
+                      initial={{ scaleY: 0 }}
+                      animate={{ scaleY: 1 }}
+                      style={{ transformOrigin: `${cx}px ${zeroY}px` }}
+                      transition={{ duration: 0.28, delay: i * 0.03 }}
+                    />
+                    <text
+                      x={cx}
+                      y={b.avgGain >= 0 ? yPos(b.avgGain) - 5 : yPos(b.avgGain) + 11}
+                      textAnchor="middle"
+                      fontSize={9}
+                      fontWeight={700}
+                      fill={b.avgGain >= 0 ? COLORS.good : COLORS.bad}
+                      className="font-mono-num"
+                    >
+                      {frNum(b.avgGain, 1, true)}€
+                    </text>
+                  </>
+                ) : null}
+
+                {/* X-axis band label + day count */}
+                <text
+                  x={cx}
+                  y={H - 20}
+                  textAnchor="middle"
+                  fontSize={10}
+                  fontWeight={b.days > 0 ? 600 : 400}
+                  fill={b.days > 0 ? COLORS.navy : COLORS.faint}
+                  className="font-mono-num"
+                >
+                  {b.shortLabel}
+                </text>
+                <text
+                  x={cx}
+                  y={H - 7}
+                  textAnchor="middle"
+                  fontSize={8.8}
+                  fill={COLORS.axisText}
+                  className="font-mono-num"
+                >
+                  {b.days} j
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+        <ChartTooltip tip={tip} width={W} />
+      </div>
+    </div>
+  );
+}
+
+

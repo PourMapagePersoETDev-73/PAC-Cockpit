@@ -63,6 +63,7 @@ import {
   type PacPowerMarker,
   PacPowerTachometer,
   SeasonEquivGazChart,
+  TempBandPerfChart,
 } from './Charts.tsx';
 import { ChartZoomButton, ChartZoomModal } from './ChartZoomModal.tsx';
 
@@ -584,6 +585,7 @@ export function DashboardView({
     | 'season_gaz'
     | 'heating_year'
     | 'power_tach'
+    | 'temp_bands'
     | null
   >(null);
 
@@ -3249,6 +3251,26 @@ export function DashboardView({
         </div>
       </div>
 
+      {/* Row 6: Performances par tranches de température significatives */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+              <Thermometer className="w-4 h-4 text-sky-600 shrink-0" />
+              Performances par tranche de température extérieure
+            </h2>
+            <p className="text-xs text-slate-500">
+              COP pondéré, coût €/j vs N-1, énergie kWh/j et gain quotidien sur 6 tranches significatives (gel → douceur)
+            </p>
+          </div>
+          <ChartZoomButton
+            onClick={() => setZoomedChart('temp_bands')}
+            title="Agrandir le graphique par tranches de température"
+          />
+        </div>
+        <TempBandPerfChart model={suiviModel} />
+      </div>
+
       <ChartZoomModal
         open={zoomedChart !== null}
         onClose={() => setZoomedChart(null)}
@@ -3267,6 +3289,8 @@ export function DashboardView({
             ? '4. Année de chauffage : N-1 gaz, élec et PAC (€)'
             : zoomedChart === 'power_tach'
             ? 'Charge de puissance PAC · PUZ-SHWM140VAA (14 kW max)'
+            : zoomedChart === 'temp_bands'
+            ? 'Performances par tranche de température extérieure'
             : ''
         }
       >
@@ -3312,6 +3336,7 @@ export function DashboardView({
           <SeasonEquivGazChart analysis={seasonEquivGaz} />
         )}
         {zoomedChart === 'heating_year' && <HeatingYearChart model={suiviModel} />}
+        {zoomedChart === 'temp_bands' && <TempBandPerfChart model={suiviModel} />}
         {zoomedChart === 'power_tach' && (
           <div className="flex flex-col items-center gap-4">
             <PacPowerTachometer
