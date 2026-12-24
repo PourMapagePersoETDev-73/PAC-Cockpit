@@ -2872,27 +2872,33 @@ export function PacPowerTachometer({
   instantPct,
   maxPowerKw = 14,
   markers,
-  modelLabel = 'PUZ-SHWM140VAA',
+  hoveredKey: controlledHoveredKey,
+  onHoverKeyChange,
 }: {
   instantKw: number;
   instantPct: number;
   maxPowerKw?: number;
   markers: PacPowerMarker[];
   modelLabel?: string;
+  hoveredKey?: string | null;
+  onHoverKeyChange?: (key: string | null) => void;
 }) {
-  const gradId = useId();
   const expanded = useChartExpanded();
-  const [tip, setTip] = useState<TooltipState | null>(null);
-  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [internalHoveredKey, setInternalHoveredKey] = useState<string | null>(null);
+  const hoveredKey = controlledHoveredKey !== undefined ? controlledHoveredKey : internalHoveredKey;
+  const setHoveredKey = (k: string | null) => {
+    setInternalHoveredKey(k);
+    onHoverKeyChange?.(k);
+  };
 
-  const W = 380;
-  const H = 262;
-  const cx = 190;
-  const cy = 158;
-  const rOuter = 122;
-  const rTrack = 101;
-  const rTicksOuter = 113;
-  const rTicksInner = 89;
+  const W = 340;
+  const H = 250;
+  const cx = 170;
+  const cy = 146;
+  const rOuter = 114;
+  const rTrack = 95;
+  const rTicksOuter = 105;
+  const rTicksInner = 85;
   const startDeg = 140;
   const sweepDeg = 260;
 
@@ -2916,12 +2922,12 @@ export function PacPowerTachometer({
   const clampedInstant = Math.max(0, Math.min(100, instantPct));
   const needleDeg = pctToDeg(clampedInstant);
   const needleTip = polar(needleDeg, rTrack - 8);
-  const needleBack = polar(needleDeg + 180, 18);
-  const needleLeft = polar(needleDeg - 90, 5.5);
-  const needleRight = polar(needleDeg + 90, 5.5);
+  const needleBack = polar(needleDeg + 180, 16);
+  const needleLeft = polar(needleDeg - 90, 5);
+  const needleRight = polar(needleDeg + 90, 5);
 
   const zoneColor =
-    instantPct >= 80 ? COLORS.bad : instantPct >= 50 ? COLORS.warn : COLORS.good;
+    instantPct >= 80 ? '#EF4444' : instantPct >= 50 ? '#F59E0B' : '#10B981';
 
   const majorTicks = [0, 25, 50, 75, 100];
   const minorTicks: number[] = [];
@@ -2929,68 +2935,65 @@ export function PacPowerTachometer({
     if (!majorTicks.includes(p)) minorTicks.push(p);
   }
 
-  // Slight radial stagger when two period markers are very close so every dot stays readable
+  // Multi-level radial stagger so colliding markers clearly stack in height without touching
   const positionedMarkers = markers
     .filter((m) => m.pct !== null && Number.isFinite(m.pct))
     .map((m) => ({ ...m, clamped: Math.max(0, Math.min(100, m.pct!)) }))
     .sort((a, b) => a.clamped - b.clamped);
 
-  const markerRadii = positionedMarkers.map((m, idx) => {
-    let offset = 0;
-    for (let j = idx - 1; j >= 0; j--) {
-      if (Math.abs(m.clamped - positionedMarkers[j].clamped) < 4.5) {
-        offset = offset === 0 ? 12 : 0;
-        break;
+  const assignedLevels: Array<{ clamped: number; level: number }> = [];
+  const markerRadii = positionedMarkers.map((m) => {
+    const usedLevels = new Set<number>();
+    for (const prev of assignedLevels) {
+      if (Math.abs(m.clamped - prev.clamped) < 7.5) {
+        usedLevels.add(prev.level);
       }
     }
-    return rOuter + offset;
+    let level = 0;
+    while (usedLevels.has(level)) level++;
+    assignedLevels.push({ clamped: m.clamped, level });
+    return rOuter + level * 16;
   });
+
+  const maxLevel = assignedLevels.reduce((mx, item) => Math.max(mx, item.level), 0);
+  const end0 = polar(pctToDeg(0), rTrack);
+  const end100 = polar(pctToDeg(100), rTrack);
+
+  // Subtle top padding if markers stagger upward
+  const topPad = maxLevel > 0 ? maxLevel * 12 : 0;
 
   return (
     <div
       className="relative w-full flex flex-col items-center"
-      onMouseLeave={() => {
-        setTip(null);
-        setHoveredKey(null);
-      }}
+      onMouseLeave={() => setHoveredKey(null)}
     >
       <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className={`w-full overflow-visible ${expanded ? 'max-w-[520px]' : 'max-w-[360px]'}`}
+        viewBox={`0 ${-topPad} ${W} ${H + topPad}`}
+        className={`w-full overflow-visible ${expanded ? 'max-w-[440px]' : 'max-w-[270px]'}`}
         role="img"
         aria-label={`Compte-tours de charge PAC : ${frNum(instantPct, 1)} % de ${maxPowerKw} kW`}
       >
-        <defs>
-          <linearGradient id={`${gradId}-sweep`} x1="0%" y1="100%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#10B981" />
-            <stop offset="55%" stopColor="#F59E0B" />
-            <stop offset="100%" stopColor="#EF4444" />
-          </linearGradient>
-        </defs>
-
         {/* Outer color-coded zone band */}
         <path
           d={arcPath(0, 50, rOuter)}
           fill="none"
           stroke="#10B981"
-          strokeOpacity={0.32}
-          strokeWidth={4}
-          strokeLinecap="round"
+          strokeOpacity={0.35}
+          strokeWidth={3.5}
         />
         <path
           d={arcPath(50, 80, rOuter)}
           fill="none"
           stroke="#F59E0B"
-          strokeOpacity={0.36}
-          strokeWidth={4}
+          strokeOpacity={0.38}
+          strokeWidth={3.5}
         />
         <path
           d={arcPath(80, 100, rOuter)}
           fill="none"
           stroke="#EF4444"
           strokeOpacity={0.42}
-          strokeWidth={4}
-          strokeLinecap="round"
+          strokeWidth={3.5}
         />
 
         {/* Main tachometer track */}
@@ -2998,17 +3001,17 @@ export function PacPowerTachometer({
           d={arcPath(0, 100, rTrack)}
           fill="none"
           stroke={COLORS.track}
-          strokeWidth={16}
+          strokeWidth={15}
           strokeLinecap="round"
         />
 
-        {/* Active instantaneous load sweep */}
+        {/* Active instantaneous load sweep (solid zone color matching needle) */}
         {clampedInstant > 0.3 && (
           <path
             d={arcPath(0, clampedInstant, rTrack)}
             fill="none"
-            stroke={`url(#${gradId}-sweep)`}
-            strokeWidth={16}
+            stroke={zoneColor}
+            strokeWidth={15}
             strokeLinecap="round"
             style={{ transition: 'd 380ms ease-out' }}
           />
@@ -3017,8 +3020,8 @@ export function PacPowerTachometer({
         {/* Minor ticks */}
         {minorTicks.map((p) => {
           const deg = pctToDeg(p);
-          const a = polar(deg, rTicksOuter - 2);
-          const b = polar(deg, rTicksOuter - 7);
+          const a = polar(deg, rTicksOuter - 1);
+          const b = polar(deg, rTicksOuter - 6);
           return (
             <line
               key={p}
@@ -3027,19 +3030,20 @@ export function PacPowerTachometer({
               x2={b.x}
               y2={b.y}
               stroke={COLORS.faint}
-              strokeOpacity={0.45}
-              strokeWidth={1.2}
+              strokeOpacity={0.42}
+              strokeWidth={1.1}
               strokeLinecap="round"
             />
           );
         })}
 
-        {/* Major ticks + labels */}
+        {/* Major ticks + well-separated labels */}
         {majorTicks.map((p) => {
           const deg = pctToDeg(p);
           const a = polar(deg, rTicksOuter);
           const b = polar(deg, rTicksInner);
-          const lbl = polar(deg, rTicksInner - 15);
+          const showInside = p !== 0 && p !== 100;
+          const lbl = polar(deg, rTicksInner - 14);
           return (
             <g key={p}>
               <line
@@ -3048,80 +3052,92 @@ export function PacPowerTachometer({
                 x2={b.x}
                 y2={b.y}
                 stroke={COLORS.axisText}
-                strokeWidth={2}
+                strokeWidth={1.9}
                 strokeLinecap="round"
               />
-              <text
-                x={lbl.x}
-                y={lbl.y + 3.5}
-                textAnchor="middle"
-                fontSize={10}
-                fill={COLORS.axisText}
-                className="font-mono-num"
-              >
-                {p}%
-              </text>
+              {showInside && (
+                <text
+                  x={lbl.x}
+                  y={lbl.y + 3.5}
+                  textAnchor="middle"
+                  fontSize={9.5}
+                  fill={COLORS.axisText}
+                  className="font-mono-num"
+                >
+                  {p}%
+                </text>
+              )}
             </g>
           );
         })}
 
-        {/* Period marker lines & pins on the same dial */}
+        {/* 0% and 100% labels cleanly below the track endpoints (never colliding with readout) */}
+        <text
+          x={end0.x - 2}
+          y={end0.y + 22}
+          textAnchor="middle"
+          fontSize={9.5}
+          fontWeight={600}
+          fill={COLORS.axisText}
+          className="font-mono-num"
+        >
+          0%
+        </text>
+        <text
+          x={end100.x + 2}
+          y={end100.y + 22}
+          textAnchor="middle"
+          fontSize={9.5}
+          fontWeight={600}
+          fill={COLORS.axisText}
+          className="font-mono-num"
+        >
+          100%
+        </text>
+
+        {/* Period marker stems & sharp high-contrast pins */}
         {positionedMarkers.map((m, idx) => {
           const deg = pctToDeg(m.clamped);
           const rPin = markerRadii[idx];
           const pin = polar(deg, rPin);
-          const inner = polar(deg, rTrack - 10);
+          const inner = polar(deg, rTrack - 8);
           const isHovered = hoveredKey === m.key;
+          const isDimmed = hoveredKey !== null && hoveredKey !== m.key;
           return (
             <g
               key={m.key}
               className="cursor-pointer"
-              onMouseMove={(ev) => {
-                const rect = ev.currentTarget.ownerSVGElement?.getBoundingClientRect();
-                if (!rect) return;
-                setHoveredKey(m.key);
-                setTip({
-                  x: ((pin.x) / W) * rect.width,
-                  y: Math.max(10, (pin.y / H) * rect.height - 16),
-                  containerWidth: rect.width,
-                  title: `${m.label} (${m.detail})`,
-                  lines: [
-                    { label: 'Charge moy.', value: `${frNum(m.pct, 1)} %`, color: m.color },
-                    {
-                      label: 'Puissance moy.',
-                      value: `${frNum(m.avgKw, 2)} / ${frNum(maxPowerKw, 0)} kW`,
-                    },
-                    ...(m.totalKwh !== null
-                      ? [{ label: 'Énergie prod.', value: `${frNum(m.totalKwh, 1)} kWh` }]
-                      : []),
-                  ],
-                });
-              }}
+              opacity={isDimmed ? 0.38 : 1}
+              onMouseEnter={() => setHoveredKey(m.key)}
+              onMouseMove={() => setHoveredKey(m.key)}
             >
               <line
                 x1={inner.x}
                 y1={inner.y}
                 x2={pin.x}
                 y2={pin.y}
-                stroke={m.color}
-                strokeWidth={isHovered ? 3 : 2.2}
+                stroke={COLORS.dotStroke}
+                strokeWidth={isHovered ? 5 : 4}
                 strokeLinecap="round"
-                opacity={isHovered ? 1 : 0.9}
+              />
+              <line
+                x1={inner.x}
+                y1={inner.y}
+                x2={pin.x}
+                y2={pin.y}
+                stroke={m.color}
+                strokeWidth={isHovered ? 3 : 2.3}
+                strokeLinecap="round"
               />
               <circle
                 cx={pin.x}
                 cy={pin.y}
-                r={isHovered ? 7.5 : 6}
+                r={isHovered ? 8 : 6.2}
                 fill={m.color}
                 stroke={COLORS.dotStroke}
-                strokeWidth={2}
+                strokeWidth={2.2}
               />
-              <circle
-                cx={pin.x}
-                cy={pin.y}
-                r={12}
-                fill="transparent"
-              />
+              <circle cx={pin.x} cy={pin.y} r={13} fill="transparent" />
             </g>
           );
         })}
@@ -3129,48 +3145,31 @@ export function PacPowerTachometer({
         {/* Tapered tachometer needle */}
         <g
           className="cursor-pointer"
-          onMouseMove={(ev) => {
-            const rect = ev.currentTarget.ownerSVGElement?.getBoundingClientRect();
-            if (!rect) return;
-            setHoveredKey('instant');
-            setTip({
-              x: (cx / W) * rect.width,
-              y: 20,
-              containerWidth: rect.width,
-              title: `Puissance instantanée · ${modelLabel}`,
-              lines: [
-                { label: 'Charge', value: `${frNum(instantPct, 1)} %`, color: zoneColor },
-                {
-                  label: 'Puissance',
-                  value: `${frNum(instantKw, 2)} / ${frNum(maxPowerKw, 0)} kW`,
-                },
-                { label: 'Base', value: 'Pc nominale 14 kW (Zubadan R32)' },
-              ],
-            });
-          }}
+          onMouseEnter={() => setHoveredKey('instant')}
+          onMouseMove={() => setHoveredKey('instant')}
         >
           <polygon
             points={`${needleTip.x.toFixed(1)},${needleTip.y.toFixed(1)} ${needleLeft.x.toFixed(1)},${needleLeft.y.toFixed(1)} ${needleBack.x.toFixed(1)},${needleBack.y.toFixed(1)} ${needleRight.x.toFixed(1)},${needleRight.y.toFixed(1)}`}
             fill={zoneColor}
-            opacity={0.95}
+            opacity={0.96}
           />
           <circle
             cx={cx}
             cy={cy}
-            r={9}
+            r={8.5}
             fill={COLORS.navy}
             stroke={COLORS.dotStroke}
-            strokeWidth={2.5}
+            strokeWidth={2.2}
           />
-          <circle cx={cx} cy={cy} r={3.5} fill={zoneColor} />
+          <circle cx={cx} cy={cy} r={3.2} fill={zoneColor} />
         </g>
 
-        {/* Central digital readout */}
+        {/* Central digital readout (no duplicate model name) */}
         <text
           x={cx}
-          y={cy + 42}
+          y={cy + 40}
           textAnchor="middle"
-          fontSize={30}
+          fontSize={27}
           fontWeight={700}
           fill={zoneColor}
           className="font-mono-num"
@@ -3179,26 +3178,25 @@ export function PacPowerTachometer({
         </text>
         <text
           x={cx}
-          y={cy + 61}
+          y={cy + 58}
           textAnchor="middle"
-          fontSize={12}
+          fontSize={11.5}
           fontWeight={600}
           fill={COLORS.navy}
           className="font-mono-num"
         >
-          {frNum(instantKw, 2)} kW / {frNum(maxPowerKw, 0)} kW max
+          {frNum(instantKw, 2)} / {frNum(maxPowerKw, 0)} kW
         </text>
         <text
           x={cx}
-          y={cy + 77}
+          y={cy + 73}
           textAnchor="middle"
-          fontSize={10}
+          fontSize={9.5}
           fill={COLORS.axisText}
         >
-          Instantané · {modelLabel}
+          Instantané
         </text>
       </svg>
-      <ChartTooltip tip={tip} width={W} />
     </div>
   );
 }

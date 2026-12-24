@@ -588,6 +588,7 @@ export function DashboardView({
     | 'temp_bands'
     | null
   >(null);
+  const [hoveredTachKey, setHoveredTachKey] = useState<string | null>(null);
 
   const extraAboTtc = useMemo(() => {
     try {
@@ -835,13 +836,13 @@ export function DashboardView({
       {
         key: 'season',
         label: `Depuis ${fmtShortDateFr(seasonStartYmd)}`,
-        shortLabel: 'Depuis début',
+        shortLabel: `Depuis ${fmtShortDateFr(seasonStartYmd)}`,
         detail: `${season.days} j cumulés`,
         avgKw: season.avgKw,
         pct: season.pct,
         totalKwh: season.totalKwh,
         hours: season.hours,
-        color: '#2DD4BF',
+        color: '#A3E635',
       },
     ];
 
@@ -1323,87 +1324,175 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* Row 1.75: Compte-tours de charge PAC (% de puissance max 14 kW · PUZ-SHWM140VAA) */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-              <Gauge className="w-4 h-4 text-amber-500 shrink-0" />
-              Charge de puissance PAC · Compte-tours (% de 14 kW max)
-            </h2>
-            <p className="text-xs text-slate-500">
-              Modèle Mitsubishi Ecodan Zubadan Silence · PUZ-SHWM140VAA (Pc nominale 14 kW, monophasé R32)
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-mono tabular-nums text-slate-500 whitespace-nowrap">
-              Aiguille = instantané · repères = moyennes
-            </span>
+      {/* Row 1.75: Compte-tours (50%) + Performances par tranche de température (50%) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+        {/* Left 6 cols: Compte-tours de charge PAC (% de 14 kW max) */}
+        <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-3">
+          <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                <Gauge className="w-4 h-4 text-amber-500 shrink-0" />
+                Charge PAC · Compte-tours (% de 14 kW)
+              </h2>
+              <p className="text-xs text-slate-500 truncate">
+                Mitsubishi Zubadan Silence · PUZ-SHWM140VAA (Pc 14 kW, R32)
+              </p>
+            </div>
             <ChartZoomButton
               onClick={() => setZoomedChart('power_tach')}
               title="Agrandir le compte-tours de charge PAC"
             />
           </div>
+
+          <div
+            className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center flex-1"
+            onMouseLeave={() => setHoveredTachKey(null)}
+          >
+            {/* Dial */}
+            <div className="sm:col-span-7 flex justify-center">
+              <PacPowerTachometer
+                instantKw={powerLoadStats.instantKw}
+                instantPct={powerLoadStats.instantPct}
+                maxPowerKw={powerLoadStats.maxPowerKw}
+                markers={powerLoadStats.markers}
+                hoveredKey={hoveredTachKey}
+                onHoverKeyChange={setHoveredTachKey}
+              />
+            </div>
+
+            {/* Compact side legend + non-obscuring hover detail popup */}
+            <div className="sm:col-span-5 relative flex flex-col justify-center gap-1.5">
+              {powerLoadStats.markers.map((m) => {
+                const isActive = hoveredTachKey === m.key;
+                return (
+                  <button
+                    key={m.key}
+                    type="button"
+                    onMouseEnter={() => setHoveredTachKey(m.key)}
+                    onFocus={() => setHoveredTachKey(m.key)}
+                    className={`w-full text-left rounded-lg border px-2.5 py-1.5 transition-colors flex items-center justify-between gap-2 ${
+                      isActive
+                        ? 'border-sky-400/70 bg-slate-100'
+                        : 'border-slate-200/70 bg-slate-50/60 hover:bg-slate-100/80'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 whitespace-nowrap min-w-0">
+                      <span
+                        className="inline-block w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-black/15"
+                        style={{ backgroundColor: m.color }}
+                      />
+                      <span className="truncate">{m.shortLabel}</span>
+                    </span>
+                    <span className="font-mono-num text-xs font-bold text-slate-900 whitespace-nowrap">
+                      {m.pct !== null ? `${frNum(m.pct, 1)} %` : '—'}
+                    </span>
+                  </button>
+                );
+              })}
+
+              {/* Anchored hover popup rendered OUTSIDE the dial (right side) */}
+              {(() => {
+                const activeMarker =
+                  hoveredTachKey && hoveredTachKey !== 'instant'
+                    ? powerLoadStats.markers.find((m) => m.key === hoveredTachKey)
+                    : null;
+                if (hoveredTachKey === 'instant') {
+                  const zoneHex =
+                    powerLoadStats.instantPct >= 80
+                      ? '#EF4444'
+                      : powerLoadStats.instantPct >= 50
+                      ? '#F59E0B'
+                      : '#10B981';
+                  return (
+                    <div className="chart-tooltip mt-1 rounded-xl border px-3 py-2 text-xs">
+                      <div className="chart-tooltip-title border-b pb-1 mb-1.5 font-semibold text-[11.5px]">
+                        Puissance instantanée
+                      </div>
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="chart-tooltip-label whitespace-nowrap flex items-center gap-1.5">
+                            <span
+                              className="w-2 h-2 rounded-xs shrink-0"
+                              style={{ backgroundColor: zoneHex }}
+                            />
+                            Charge
+                          </span>
+                          <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                            {frNum(powerLoadStats.instantPct, 1)} %
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="chart-tooltip-label whitespace-nowrap">Puissance</span>
+                          <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                            {frNum(powerLoadStats.instantKw, 2)} / 14 kW
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+                if (!activeMarker) return null;
+                return (
+                  <div className="chart-tooltip mt-1 rounded-xl border px-3 py-2 text-xs">
+                    <div className="chart-tooltip-title border-b pb-1 mb-1.5 font-semibold text-[11.5px]">
+                      {activeMarker.label}
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="chart-tooltip-label whitespace-nowrap flex items-center gap-1.5">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: activeMarker.color }}
+                          />
+                          Charge moy.
+                        </span>
+                        <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                          {frNum(activeMarker.pct, 1)} %
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="chart-tooltip-label whitespace-nowrap">Puissance moy.</span>
+                        <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                          {frNum(activeMarker.avgKw, 2)} / 14 kW
+                        </span>
+                      </div>
+                      {activeMarker.totalKwh !== null && (
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="chart-tooltip-label whitespace-nowrap">Énergie prod.</span>
+                          <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                            {frNum(activeMarker.totalKwh, 1)} kWh
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    <div className="chart-tooltip-note mt-1.5 pt-1 border-t text-[10.5px] chart-tooltip-label">
+                      {activeMarker.detail}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
-          <div className="lg:col-span-5 flex justify-center">
-            <PacPowerTachometer
-              instantKw={powerLoadStats.instantKw}
-              instantPct={powerLoadStats.instantPct}
-              maxPowerKw={powerLoadStats.maxPowerKw}
-              markers={powerLoadStats.markers}
-              modelLabel="PUZ-SHWM140VAA"
+        {/* Right 6 cols: Performances par tranches de température significatives */}
+        <div className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-3">
+          <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                <Thermometer className="w-4 h-4 text-sky-600 shrink-0" />
+                Performances par tranche de T°
+              </h2>
+              <p className="text-xs text-slate-500 truncate">
+                COP pondéré, €/j vs N-1, kWh/j et gain (gel → douceur)
+              </p>
+            </div>
+            <ChartZoomButton
+              onClick={() => setZoomedChart('temp_bands')}
+              title="Agrandir le graphique par tranches de température"
             />
           </div>
-
-          <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {powerLoadStats.markers.map((m) => (
-              <div
-                key={m.key}
-                className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-3.5 py-3 flex flex-col justify-between gap-1.5 min-w-0"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 whitespace-nowrap">
-                    <span
-                      className="inline-block w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: m.color }}
-                    />
-                    {m.label}
-                  </span>
-                  <span className="text-[10.5px] font-mono tabular-nums text-slate-500 whitespace-nowrap">
-                    {m.detail}
-                  </span>
-                </div>
-
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-2xl font-mono font-bold tabular-nums text-slate-900 whitespace-nowrap">
-                    {m.pct !== null ? `${frNum(m.pct, 1)} %` : '—'}
-                  </span>
-                  <span className="text-xs font-mono tabular-nums text-slate-600 whitespace-nowrap">
-                    {m.avgKw !== null ? `${frNum(m.avgKw, 2)} kW moy.` : '—'}
-                  </span>
-                </div>
-
-                <div className="relative h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{
-                      width: `${m.pct !== null ? Math.min(100, Math.max(0, m.pct)) : 0}%`,
-                      backgroundColor: m.color,
-                    }}
-                  />
-                </div>
-
-                <div className="text-[10.5px] font-mono tabular-nums text-slate-500 flex items-center justify-between gap-2">
-                  <span className="truncate">
-                    {m.totalKwh !== null ? `${frNum(m.totalKwh, 1)} kWh produits` : '—'}
-                  </span>
-                  <span className="whitespace-nowrap">sur 14 kW</span>
-                </div>
-              </div>
-            ))}
-          </div>
+          <TempBandPerfChart model={suiviModel} compact />
         </div>
       </div>
 
@@ -3249,26 +3338,6 @@ export function DashboardView({
             </button>
           </div>
         </div>
-      </div>
-
-      {/* Row 6: Performances par tranches de température significatives */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-              <Thermometer className="w-4 h-4 text-sky-600 shrink-0" />
-              Performances par tranche de température extérieure
-            </h2>
-            <p className="text-xs text-slate-500">
-              COP pondéré, coût €/j vs N-1, énergie kWh/j et gain quotidien sur 6 tranches significatives (gel → douceur)
-            </p>
-          </div>
-          <ChartZoomButton
-            onClick={() => setZoomedChart('temp_bands')}
-            title="Agrandir le graphique par tranches de température"
-          />
-        </div>
-        <TempBandPerfChart model={suiviModel} />
       </div>
 
       <ChartZoomModal
