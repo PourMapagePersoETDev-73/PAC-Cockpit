@@ -14,10 +14,13 @@ import {
   Minus,
   PieChart,
   Plus,
+  SlidersHorizontal,
   Target,
   Thermometer,
   TrendingDown,
   TrendingUp,
+  Waves,
+  X,
   Zap,
 } from 'lucide-react';
 import type { DayZoneArchive, EcodanState, ZoneStatRegime } from '../shared/types.ts';
@@ -455,6 +458,154 @@ export function DashboardView({
     return fillOutdoorGaps(raw, 23);
   }, [yesterdaySlots24]);
 
+  // --- La Biolle (73410) weather forecast ---
+  const [weatherForecast, setWeatherForecast] = useState<{
+    city: string;
+    dateIso: string;
+    hourlyTemps: Array<number | null>;
+    tempMin: number | null;
+    tempMax: number | null;
+    fetchedAt: string;
+    stale?: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadWeather = async () => {
+      try {
+        const res = await fetch('/api/weather/la-biolle');
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          city?: string;
+          dateIso?: string;
+          hourlyTemps?: Array<number | null>;
+          tempMin?: number | null;
+          tempMax?: number | null;
+          fetchedAt?: string;
+          stale?: boolean;
+        };
+        if (cancelled || !Array.isArray(data.hourlyTemps)) return;
+        setWeatherForecast({
+          city: data.city || 'La Biolle (73410)',
+          dateIso: data.dateIso || getParisTodayYmd(),
+          hourlyTemps: data.hourlyTemps,
+          tempMin: typeof data.tempMin === 'number' ? data.tempMin : null,
+          tempMax: typeof data.tempMax === 'number' ? data.tempMax : null,
+          fetchedAt: data.fetchedAt || new Date().toISOString(),
+          stale: data.stale,
+        });
+      } catch {
+        // Silently keep observed-only view if offline
+      }
+    };
+    void loadWeather();
+    const timer = window.setInterval(() => void loadWeather(), 20 * 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const forecastOut24 = useMemo<Array<number | null>>(() => {
+    const todayYmd = getParisTodayYmd();
+    if (!weatherForecast || weatherForecast.dateIso !== todayYmd) {
+      return new Array(24).fill(null);
+    }
+    return Array.from({ length: 24 }, (_, h) => {
+      const v = weatherForecast.hourlyTemps[h];
+      return typeof v === 'number' && Number.isFinite(v) ? v : null;
+    });
+  }, [weatherForecast]);
+
+  // --- Summer pool pump configuration (persisted in localStorage) ---
+  const POOL_KEY = 'ecodan_pool_pump_config_v1';
+  const [poolCfg, setPoolCfg] = useState<{
+    enabled: boolean;
+    powerW: number;
+    startHour: number;
+    endHour: number;
+    activeStartMonth: number;
+    activeEndMonth: number;
+  }>(() => {
+    const defaults = {
+      enabled: true,
+      powerW: 800,
+      startHour: 9,
+      endHour: 17,
+      activeStartMonth: 5,
+      activeEndMonth: 9,
+    };
+    try {
+      const raw = window.localStorage.getItem(POOL_KEY);
+      if (raw) {
+        const p = JSON.parse(raw) as Partial<typeof defaults>;
+        return {
+          enabled: typeof p.enabled === 'boolean' ? p.enabled : defaults.enabled,
+          powerW:
+            typeof p.powerW === 'number' && Number.isFinite(p.powerW) && p.powerW >= 0
+              ? Math.round(p.powerW)
+              : defaults.powerW,
+          startHour:
+            typeof p.startHour === 'number' && p.startHour >= 0 && p.startHour <= 23
+              ? Math.floor(p.startHour)
+              : defaults.startHour,
+          endHour:
+            typeof p.endHour === 'number' && p.endHour >= 0 && p.endHour <= 23
+              ? Math.floor(p.endHour)
+              : defaults.endHour,
+          activeStartMonth:
+            typeof p.activeStartMonth === 'number' &&
+            p.activeStartMonth >= 1 &&
+            p.activeStartMonth <= 12
+              ? Math.floor(p.activeStartMonth)
+              : defaults.activeStartMonth,
+          activeEndMonth:
+            typeof p.activeEndMonth === 'number' &&
+            p.activeEndMonth >= 1 &&
+            p.activeEndMonth <= 12
+              ? Math.floor(p.activeEndMonth)
+              : defaults.activeEndMonth,
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return defaults;
+  });
+  const [showPoolModal, setShowPoolModal] = useState(false);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(POOL_KEY, JSON.stringify(poolCfg));
+    } catch {
+      // ignore storage errors
+    }
+  }, [poolCfg]);
+
+  const poolRunsAtHour = (h: number) => {
+    if (poolCfg.startHour === poolCfg.endHour) return false;
+    if (poolCfg.startHour < poolCfg.endHour) {
+      return h >= poolCfg.startHour && h < poolCfg.endHour;
+    }
+    return h >= poolCfg.startHour || h < poolCfg.endHour;
+  };
+  const poolDailyHours =
+    poolCfg.startHour === poolCfg.endHour
+      ? 0
+      : poolCfg.startHour < poolCfg.endHour
+      ? poolCfg.endHour - poolCfg.startHour
+      : 24 - poolCfg.startHour + poolCfg.endHour;
+  const currentParisMonth = Number.parseInt(getParisTodayYmd().slice(5, 7), 10) || 12;
+  const poolMonthActive =
+    poolCfg.activeStartMonth <= poolCfg.activeEndMonth
+      ? currentParisMonth >= poolCfg.activeStartMonth &&
+        currentParisMonth <= poolCfg.activeEndMonth
+      : currentParisMonth >= poolCfg.activeStartMonth ||
+        currentParisMonth <= poolCfg.activeEndMonth;
+  const poolActiveToday = poolCfg.enabled && poolMonthActive && poolCfg.powerW > 0 && poolDailyHours > 0;
+  const poolDailyKwhCfg = poolCfg.enabled ? (poolCfg.powerW / 1000) * poolDailyHours : 0;
+  const poolTodayKwh = poolActiveToday ? poolDailyKwhCfg : 0;
+
   // Today's pie breakdown from zoneStats
   const todayStats = state.zoneStats;
   const pieSlices = useMemo(() => {
@@ -826,10 +977,43 @@ export function DashboardView({
     const monthPrefix = todayYmd.slice(0, 7);
     const seasonStartYmd = reference.params.start || '2026-09-18';
 
+    const peakFromHourly = (pts: EcodanState['hourlyHistory'] | undefined, prefix: string) => {
+      let bestKw = 0;
+      let bestLabel = '';
+      for (const p of pts ?? []) {
+        const kw = isElec
+          ? Math.max(0, (p.elecPeakKwh || 0) + (p.elecOffPeakKwh || 0))
+          : Math.max(0, p.thermalKwh || 0);
+        if (kw > bestKw) {
+          bestKw = kw;
+          bestLabel = `${prefix}${p.label ? ` ${p.label}` : ''}`.trim();
+        }
+      }
+      return { kw: bestKw, label: bestLabel };
+    };
+
+    const todayHourlyPeak = peakFromHourly(state.hourlyHistory, 'Pic');
+    const todayPeak =
+      instantKw >= todayHourlyPeak.kw
+        ? { kw: instantKw, label: 'Pic live' }
+        : todayHourlyPeak;
+
+    const yestYmd = addDaysIso(todayYmd, -1);
+    const yestPeak = peakFromHourly(state.yesterdayHourlyHistory, 'Pic hier');
+
     const buildPeriod = (
       startIso: string,
       onlyMonthPrefix?: string
-    ): { avgKw: number | null; pct: number | null; totalKwh: number; hours: number; days: number } => {
+    ): {
+      avgKw: number | null;
+      pct: number | null;
+      maxKw: number | null;
+      maxPct: number | null;
+      maxLabel: string;
+      totalKwh: number;
+      hours: number;
+      days: number;
+    } => {
       const completed = suiviModel.days.filter((d) => {
         if (d.date >= todayYmd || d.date < startIso) return false;
         if (onlyMonthPrefix && !d.date.startsWith(onlyMonthPrefix)) return false;
@@ -843,13 +1027,43 @@ export function DashboardView({
       const completedHours = completed.length * 24;
       const totalKwh = completedKwh + liveTodayKwh;
       const totalHours = completedHours + hoursToday;
+
+      let bestMaxKw = todayPeak.kw;
+      let bestMaxLabel = todayPeak.label;
+      const yestInPeriod =
+        yestYmd >= startIso && (!onlyMonthPrefix || yestYmd.startsWith(onlyMonthPrefix));
+      if (yestInPeriod && yestPeak.kw > bestMaxKw) {
+        bestMaxKw = yestPeak.kw;
+        bestMaxLabel = yestPeak.label;
+      }
+      for (const d of completed) {
+        const val = (isElec ? d.entry.pac_conso : d.entry.pac_prod) || 0;
+        const dayAvgKw = val / 24;
+        if (dayAvgKw > bestMaxKw) {
+          bestMaxKw = dayAvgKw;
+          bestMaxLabel = `Moy. max ${fmtShortDateFr(d.date)}`;
+        }
+      }
+
       if (totalHours <= 0) {
-        return { avgKw: null, pct: null, totalKwh: 0, hours: 0, days: 0 };
+        return {
+          avgKw: null,
+          pct: null,
+          maxKw: null,
+          maxPct: null,
+          maxLabel: '',
+          totalKwh: 0,
+          hours: 0,
+          days: 0,
+        };
       }
       const avgKw = totalKwh / totalHours;
       return {
         avgKw,
         pct: (avgKw / MAX_POWER_KW) * 100,
+        maxKw: bestMaxKw > 0 ? bestMaxKw : null,
+        maxPct: bestMaxKw > 0 ? (bestMaxKw / MAX_POWER_KW) * 100 : null,
+        maxLabel: bestMaxLabel,
         totalKwh,
         hours: totalHours,
         days: completed.length + 1,
@@ -872,6 +1086,9 @@ export function DashboardView({
         detail: todayDetail,
         avgKw: dayAvgKw,
         pct: dayPct,
+        maxKw: todayPeak.kw > 0 ? todayPeak.kw : null,
+        maxPct: todayPeak.kw > 0 ? (todayPeak.kw / MAX_POWER_KW) * 100 : null,
+        maxLabel: todayPeak.label,
         totalKwh: liveTodayKwh,
         hours: hoursToday,
         color: '#38BDF8',
@@ -883,6 +1100,9 @@ export function DashboardView({
         detail: `${week.days} j glissants`,
         avgKw: week.avgKw,
         pct: week.pct,
+        maxKw: week.maxKw,
+        maxPct: week.maxPct,
+        maxLabel: week.maxLabel,
         totalKwh: week.totalKwh,
         hours: week.hours,
         color: '#A78BFA',
@@ -894,6 +1114,9 @@ export function DashboardView({
         detail: `${month.days} j · ${monthPrefix.slice(5)}/${monthPrefix.slice(0, 4)}`,
         avgKw: month.avgKw,
         pct: month.pct,
+        maxKw: month.maxKw,
+        maxPct: month.maxPct,
+        maxLabel: month.maxLabel,
         totalKwh: month.totalKwh,
         hours: month.hours,
         color: '#F59E0B',
@@ -905,6 +1128,9 @@ export function DashboardView({
         detail: `${season.days} j cumulés`,
         avgKw: season.avgKw,
         pct: season.pct,
+        maxKw: season.maxKw,
+        maxPct: season.maxPct,
+        maxLabel: season.maxLabel,
         totalKwh: season.totalKwh,
         hours: season.hours,
         color: '#A3E635',
@@ -928,9 +1154,207 @@ export function DashboardView({
     state.telemetry.dailyElecKwh,
     state.telemetry.thermalPowerW,
     state.telemetry.dailyThermalKwh,
+    state.hourlyHistory,
+    state.yesterdayHourlyHistory,
     state.connection?.lastSyncAt,
     suiviModel.days,
     reference.params.start,
+  ]);
+
+  // 24h extrapolated forecast for PAC + household general electricity + summer pool pump
+  const dayForecast = useMemo(() => {
+    const obsElec = Math.max(0, state.telemetry.dailyElecKwh || 0);
+    const obsTherm = Math.max(0, state.telemetry.dailyThermalKwh || 0);
+    const obsCost = Math.max(0, state.telemetry.dailyCostEur || 0);
+    const elapsedHours = Math.max(0.5, Math.min(24, currentParisHour + currentParisMinute / 60));
+
+    const priceForHour = (h: number): number => {
+      const t = state.tariff;
+      if (t.plan === 'base') return t.basePriceEur;
+      const isOffPeak =
+        t.hcStartHour < t.hcEndHour
+          ? h >= t.hcStartHour && h < t.hcEndHour
+          : h >= t.hcStartHour || h < t.hcEndHour;
+      if (t.plan === 'hphc') return isOffPeak ? t.hcPriceEur : t.hpPriceEur;
+      if (t.tempoColorToday === 'rouge') return isOffPeak ? t.tempoRougeHcEur : t.tempoRougeHpEur;
+      if (t.tempoColorToday === 'blanc') return isOffPeak ? t.tempoBlancHcEur : t.tempoBlancHpEur;
+      return isOffPeak ? t.tempoBleuHcEur : t.tempoBleuHpEur;
+    };
+
+    const validPacDays = suiviModel.days.filter(
+      (d) => d.entry.temp !== null && d.entry.pac_conso !== null && d.entry.pac_conso >= 0
+    );
+    const mildDays = validPacDays.filter((d) => (d.entry.temp ?? 0) >= 16);
+    const ecsDailyElec =
+      mildDays.length >= 2
+        ? mildDays.reduce((s, d) => s + (d.entry.pac_conso || 0), 0) / mildDays.length
+        : 2.0;
+    const ecsDaysWithProd = mildDays.filter((d) => d.entry.pac_prod !== null && (d.entry.pac_conso || 0) > 0);
+    const ecsCop =
+      ecsDaysWithProd.length >= 1
+        ? ecsDaysWithProd.reduce((s, d) => s + (d.entry.pac_prod || 0), 0) /
+          Math.max(0.1, ecsDaysWithProd.reduce((s, d) => s + (d.entry.pac_conso || 0), 0))
+        : 2.8;
+
+    const heatDays = validPacDays.filter((d) => (d.entry.temp ?? 0) < 16);
+    let regA = 32;
+    let regB = -1.6;
+    let hasReg = false;
+    if (heatDays.length >= 3) {
+      const n = heatDays.length;
+      const sumX = heatDays.reduce((s, d) => s + d.entry.temp!, 0);
+      const sumY = heatDays.reduce((s, d) => s + d.entry.pac_conso!, 0);
+      const meanX = sumX / n;
+      const meanY = sumY / n;
+      let num = 0;
+      let den = 0;
+      for (const d of heatDays) {
+        const dx = d.entry.temp! - meanX;
+        num += dx * (d.entry.pac_conso! - meanY);
+        den += dx * dx;
+      }
+      if (den > 2) {
+        regB = Math.min(-0.2, Math.max(-4.5, num / den));
+        regA = meanY - regB * meanX;
+        hasReg = true;
+      }
+    }
+
+    const basePacElecForTemp = (tempC: number): number => {
+      if (tempC >= 16) return ecsDailyElec / 24;
+      if (!hasReg) return Math.max(ecsDailyElec / 24, obsElec / elapsedHours);
+      const predDaily = Math.max(ecsDailyElec, Math.min(90, regA + regB * tempC));
+      return predDaily / 24;
+    };
+
+    const copForTemp = (tempC: number): number => {
+      const near = validPacDays.filter(
+        (d) =>
+          d.entry.temp !== null &&
+          Math.abs(d.entry.temp - tempC) <= 2.5 &&
+          d.entry.pac_prod !== null &&
+          (d.entry.pac_conso || 0) > 0.2
+      );
+      if (near.length >= 2) {
+        const sumP = near.reduce((s, d) => s + (d.entry.pac_prod || 0), 0);
+        const sumC = near.reduce((s, d) => s + (d.entry.pac_conso || 0), 0);
+        if (sumC > 0.1) return Math.max(1.5, Math.min(5.5, sumP / sumC));
+      }
+      return dailyCop > 0 ? dailyCop : state.telemetry.seasonalCop || 3.2;
+    };
+
+    // Calibrate historical model slightly toward today's actual observed pace
+    let modelElapsedSum = 0;
+    for (let h = 0; h <= currentParisHour; h++) {
+      const w = h < currentParisHour ? 1 : Math.max(0.05, currentParisMinute / 60);
+      const tObs = todayOut24[h] ?? state.telemetry.outdoorTemp;
+      modelElapsedSum += basePacElecForTemp(tObs) * w;
+    }
+    const rawRatio = modelElapsedSum > 0.2 ? obsElec / modelElapsedSum : 1;
+    const confidence = Math.min(1, elapsedHours / 8);
+    const calibFactor = 1 + (Math.max(0.65, Math.min(1.45, rawRatio)) - 1) * confidence;
+
+    let remPacElec = 0;
+    let remPacTherm = 0;
+    let remPacCost = 0;
+    let hasWeatherRem = false;
+    let summerEcsOnlyHours = 0;
+
+    for (let h = currentParisHour; h < 24; h++) {
+      const w = h === currentParisHour ? Math.max(0, 1 - currentParisMinute / 60) : 1;
+      if (w <= 0.01) continue;
+      const fcTemp = forecastOut24[h];
+      if (fcTemp !== null) hasWeatherRem = true;
+      const tH = fcTemp ?? state.telemetry.outdoorTemp;
+      const isSummerPoolHour = poolActiveToday && poolRunsAtHour(h) && tH >= 12;
+      const isWarmHour = tH >= 16;
+      if (isSummerPoolHour || isWarmHour) summerEcsOnlyHours += w;
+
+      const hourElec =
+        isWarmHour || isSummerPoolHour
+          ? (ecsDailyElec / 24) * w
+          : Math.max(ecsDailyElec / 24, Math.min(6.5, basePacElecForTemp(tH) * calibFactor)) * w;
+      const hourCop = isWarmHour || isSummerPoolHour ? ecsCop : copForTemp(tH);
+      remPacElec += hourElec;
+      remPacTherm += hourElec * hourCop;
+      remPacCost += hourElec * priceForHour(h);
+    }
+
+    const pacElec24h = obsElec + remPacElec;
+    const pacTherm24h = obsTherm + remPacTherm;
+    const pacCost24h = obsCost + remPacCost;
+    const pacCop24h = pacElec24h > 0.1 ? pacTherm24h / pacElec24h : dailyCop;
+
+    // General household non-PAC baseline from real EDF history (recent same-season preferred)
+    const edfDays = suiviModel.days
+      .filter(
+        (d) =>
+          d.entry.edf_kwh !== null &&
+          d.entry.pac_conso !== null &&
+          d.entry.edf_kwh >= d.entry.pac_conso
+      )
+      .sort((a, b) => b.date.localeCompare(a.date));
+    const currentIsWarm = (weatherForecast?.tempMax ?? state.telemetry.outdoorTemp) >= 16;
+    const seasonEdfDays = edfDays.filter((d) =>
+      currentIsWarm ? (d.entry.temp ?? 0) >= 14 : (d.entry.temp ?? 0) < 14
+    );
+    const poolBase = (seasonEdfDays.length >= 4 ? seasonEdfDays : edfDays).slice(0, 21);
+    const usedEdfHistory = poolBase.length > 0;
+    const maisonBaseKwh = usedEdfHistory
+      ? poolBase.reduce(
+          (s, d) => s + Math.max(0, (d.entry.edf_kwh || 0) - (d.entry.pac_conso || 0)),
+          0
+        ) / poolBase.length
+      : 11.5;
+
+    let avgTariffSum = 0;
+    for (let h = 0; h < 24; h++) avgTariffSum += priceForHour(h);
+    const avgTariff = avgTariffSum / 24;
+
+    const totalElec24h = pacElec24h + maisonBaseKwh + poolTodayKwh;
+    const totalCost24h = pacCost24h + (maisonBaseKwh + poolTodayKwh) * avgTariff;
+    const pacSharePct = totalElec24h > 0 ? Math.round((pacElec24h / totalElec24h) * 100) : 0;
+    const poolSharePct =
+      totalElec24h > 0 && poolTodayKwh > 0
+        ? Math.max(1, Math.round((poolTodayKwh / totalElec24h) * 100))
+        : 0;
+    const maisonSharePct = Math.max(0, 100 - pacSharePct - poolSharePct);
+
+    return {
+      pacElec24h,
+      pacTherm24h,
+      pacCost24h,
+      pacCop24h,
+      maisonBaseKwh,
+      poolTodayKwh,
+      totalElec24h,
+      totalCost24h,
+      pacSharePct,
+      maisonSharePct,
+      poolSharePct,
+      hasWeatherRem,
+      summerEcsOnlyHours,
+      usedEdfHistory,
+      avgTariff,
+    };
+  }, [
+    state.telemetry.dailyElecKwh,
+    state.telemetry.dailyThermalKwh,
+    state.telemetry.dailyCostEur,
+    state.telemetry.outdoorTemp,
+    state.telemetry.seasonalCop,
+    state.tariff,
+    currentParisHour,
+    currentParisMinute,
+    todayOut24,
+    forecastOut24,
+    weatherForecast?.tempMax,
+    suiviModel.days,
+    dailyCop,
+    poolActiveToday,
+    poolTodayKwh,
+    poolCfg.startHour,
+    poolCfg.endHour,
   ]);
 
   return (
@@ -965,6 +1389,72 @@ export function DashboardView({
                   : state.tariff.currentIsOffPeak
                   ? `Heures Creuses (${state.tariff.hcPriceEur.toFixed(4)} €/kWh)`
                   : `Heures Pleines (${state.tariff.hpPriceEur.toFixed(4)} €/kWh)`}
+              </div>
+
+              {/* Extrapolated 24h forecast (PAC + general household + summer pool pump) */}
+              <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-2.5 py-1.5 space-y-1">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-slate-600 font-medium whitespace-nowrap">
+                    Prévu 24h PAC
+                    {dayForecast.hasWeatherRem && (
+                      <span
+                        className="ml-1 text-[10px] text-amber-600 font-normal"
+                        title="Extrapolation horaire calibrée sur la météo prévue à La Biolle (73410)"
+                      >
+                        · météo
+                      </span>
+                    )}
+                  </span>
+                  <span className="font-mono font-semibold tabular-nums text-sky-600 whitespace-nowrap">
+                    {frNum(dayForecast.pacElec24h, 1)} kWh · {frNum(dayForecast.pacCost24h, 2)} €
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-slate-500 inline-flex items-center gap-1 whitespace-nowrap">
+                    Général prévu
+                    <button
+                      type="button"
+                      onClick={() => setShowPoolModal(true)}
+                      title="Régler la pompe à piscine d'été (800 W)"
+                      className={`inline-flex items-center gap-0.5 rounded px-1 py-0.25 text-[10px] border transition-colors ${
+                        poolActiveToday
+                          ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-600 font-semibold'
+                          : 'border-slate-200 bg-white text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      <SlidersHorizontal className="w-2.5 h-2.5" />
+                      Piscine
+                    </button>
+                  </span>
+                  <span className="font-mono font-semibold tabular-nums text-slate-800 whitespace-nowrap">
+                    ~{frNum(dayForecast.totalElec24h, 1)} kWh · ~{frNum(dayForecast.totalCost24h, 2)} €
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="flex-1 h-1.5 rounded-full overflow-hidden flex bg-slate-200/80">
+                    <div
+                      className="h-full bg-sky-500"
+                      style={{ width: `${dayForecast.pacSharePct}%` }}
+                      title={`PAC : ${dayForecast.pacSharePct} % (${frNum(dayForecast.pacElec24h, 1)} kWh)`}
+                    />
+                    {dayForecast.poolSharePct > 0 && (
+                      <div
+                        className="h-full bg-cyan-400"
+                        style={{ width: `${dayForecast.poolSharePct}%` }}
+                        title={`Piscine : ${dayForecast.poolSharePct} % (${frNum(dayForecast.poolTodayKwh, 1)} kWh)`}
+                      />
+                    )}
+                    <div
+                      className="h-full bg-slate-400/70"
+                      style={{ width: `${dayForecast.maisonSharePct}%` }}
+                      title={`Maison hors PAC : ${dayForecast.maisonSharePct} % (${frNum(dayForecast.maisonBaseKwh, 1)} kWh)`}
+                    />
+                  </div>
+                  <span className="text-[10px] font-mono text-slate-500 whitespace-nowrap shrink-0">
+                    PAC {dayForecast.pacSharePct}%
+                    {poolActiveToday ? ` · Pisc. ${frNum(dayForecast.poolTodayKwh, 1)}` : ''}
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -1449,7 +1939,7 @@ export function DashboardView({
           </div>
 
           <div
-            className="grid grid-cols-1 sm:grid-cols-[minmax(0,1.45fr)_minmax(185px,1fr)] gap-3 sm:gap-4 items-center"
+            className="grid grid-cols-1 sm:grid-cols-[minmax(0,1.35fr)_minmax(215px,1fr)] gap-3 sm:gap-4 items-center"
             onMouseLeave={() => setHoveredTachKey(null)}
           >
             {/* Dial */}
@@ -1529,8 +2019,8 @@ export function DashboardView({
                 <span className="font-mono-num text-[10px] opacity-85 shrink-0">6 kW</span>
               </div>
 
-              {/* Anchored hover popup rendered OUTSIDE the dial (right side, fixed slot avoids jump) */}
-              <div className="min-h-[88px] flex flex-col justify-start">
+              {/* Fixed-height hover popup slot (zero layout jump on hover) */}
+              <div className="h-[154px] shrink-0 overflow-hidden">
                 {(() => {
                   const activeMarker =
                     hoveredTachKey && hoveredTachKey !== 'instant'
@@ -1551,102 +2041,119 @@ export function DashboardView({
                       ? '#F59E0B'
                       : '#10B981';
                     return (
-                      <div className="chart-tooltip rounded-xl border px-3 py-2 text-xs">
-                        <div className="chart-tooltip-title border-b pb-1 mb-1.5 font-semibold text-[11.5px]">
-                          {isElecMode ? 'Puissance élec. instantanée' : 'Puissance thermique instant.'}
-                        </div>
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between gap-3">
-                            <span className="chart-tooltip-label whitespace-nowrap flex items-center gap-1.5">
-                              <span
-                                className="w-2 h-2 rounded-xs shrink-0"
-                                style={{ backgroundColor: zoneHex }}
-                              />
-                              Puissance
-                            </span>
-                            <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
-                              {frNum(powerLoadStats.instantKw, 2)} kW
-                            </span>
+                      <div className="chart-tooltip h-full rounded-xl border px-3 py-2 text-xs flex flex-col justify-between">
+                        <div>
+                          <div className="chart-tooltip-title border-b pb-1 mb-1.5 font-semibold text-[11.5px]">
+                            {isElecMode ? 'Puissance élec. instantanée' : 'Puissance thermique instant.'}
                           </div>
-                          {isElecMode ? (
-                            <>
-                              <div className="flex items-center justify-between gap-3">
-                                <span className="chart-tooltip-label whitespace-nowrap">Sur 7 kW (comp.)</span>
-                                <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
-                                  {frNum((powerLoadStats.instantKw / 7) * 100, 1)} %
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-3">
-                                <span className="chart-tooltip-label whitespace-nowrap">Sur 13 kW (total)</span>
-                                <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
-                                  {frNum((powerLoadStats.instantKw / 13) * 100, 1)} %
-                                </span>
-                              </div>
-                            </>
-                          ) : (
+                          <div className="space-y-1">
                             <div className="flex items-center justify-between gap-3">
-                              <span className="chart-tooltip-label whitespace-nowrap">Sur 14 kW th.</span>
+                              <span className="chart-tooltip-label whitespace-nowrap flex items-center gap-1.5">
+                                <span
+                                  className="w-2 h-2 rounded-xs shrink-0"
+                                  style={{ backgroundColor: zoneHex }}
+                                />
+                                Puissance
+                              </span>
                               <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
-                                {frNum(powerLoadStats.instantPct, 1)} %
+                                {frNum(powerLoadStats.instantKw, 2)} kW
                               </span>
                             </div>
-                          )}
+                            {isElecMode ? (
+                              <>
+                                <div className="flex items-center justify-between gap-3">
+                                  <span className="chart-tooltip-label whitespace-nowrap">Sur 7 kW (comp.)</span>
+                                  <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                                    {frNum((powerLoadStats.instantKw / 7) * 100, 1)} %
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between gap-3">
+                                  <span className="chart-tooltip-label whitespace-nowrap">Sur 13 kW (total)</span>
+                                  <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                                    {frNum((powerLoadStats.instantKw / 13) * 100, 1)} %
+                                  </span>
+                                </div>
+                              </>
+                            ) : (
+                              <div className="flex items-center justify-between gap-3">
+                                <span className="chart-tooltip-label whitespace-nowrap">Sur 14 kW th.</span>
+                                <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                                  {frNum(powerLoadStats.instantPct, 1)} %
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <div className="chart-tooltip-note pt-1 border-t text-[10.5px] chart-tooltip-label">
+                          Aiguille en direct
                         </div>
                       </div>
                     );
                   }
                   if (activeMarker) {
                     return (
-                      <div className="chart-tooltip rounded-xl border px-3 py-2 text-xs">
-                        <div className="chart-tooltip-title border-b pb-1 mb-1.5 font-semibold text-[11.5px]">
-                          {activeMarker.label}
-                        </div>
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between gap-3">
-                            <span className="chart-tooltip-label whitespace-nowrap flex items-center gap-1.5">
-                              <span
-                                className="w-2 h-2 rounded-full shrink-0"
-                                style={{ backgroundColor: activeMarker.color }}
-                              />
-                              Puissance moy.
-                            </span>
-                            <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
-                              {frNum(activeMarker.avgKw, 2)} kW
-                            </span>
+                      <div className="chart-tooltip h-full rounded-xl border px-3 py-2 text-xs flex flex-col justify-between">
+                        <div>
+                          <div className="chart-tooltip-title border-b pb-1 mb-1.5 font-semibold text-[11.5px] truncate">
+                            {activeMarker.label}
                           </div>
-                          {isElecMode && activeMarker.avgKw !== null ? (
-                            <div className="flex items-center justify-between gap-3">
-                              <span className="chart-tooltip-label whitespace-nowrap">Comp. / Total</span>
+                          <div className="space-y-0.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="chart-tooltip-label whitespace-nowrap flex items-center gap-1.5">
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: activeMarker.color }}
+                                />
+                                Moy.
+                              </span>
                               <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
-                                {frNum((activeMarker.avgKw / 7) * 100, 1)} % · {frNum((activeMarker.avgKw / 13) * 100, 1)} %
+                                {frNum(activeMarker.avgKw, 2)} kW · {frNum(isElecMode && activeMarker.avgKw !== null ? (activeMarker.avgKw / 7) * 100 : activeMarker.pct, 1)} %
                               </span>
                             </div>
-                          ) : (
-                            <div className="flex items-center justify-between gap-3">
-                              <span className="chart-tooltip-label whitespace-nowrap">Charge moy.</span>
-                              <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
-                                {frNum(activeMarker.pct, 1)} %
-                              </span>
-                            </div>
-                          )}
-                          {activeMarker.totalKwh !== null && (
-                            <div className="flex items-center justify-between gap-3">
-                              <span className="chart-tooltip-label whitespace-nowrap">{unitEnergyLabel}</span>
-                              <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
-                                {frNum(activeMarker.totalKwh, 1)} kWh
-                              </span>
-                            </div>
-                          )}
+                            {activeMarker.maxKw !== null && activeMarker.maxKw !== undefined && (
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="chart-tooltip-label whitespace-nowrap flex items-center gap-1.5">
+                                  <span
+                                    className="w-2 h-2 rounded-full shrink-0 border-2"
+                                    style={{ borderColor: activeMarker.color }}
+                                  />
+                                  Max
+                                </span>
+                                <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                                  {frNum(activeMarker.maxKw, 2)} kW · {frNum(isElecMode ? (activeMarker.maxKw / 7) * 100 : activeMarker.maxPct, 1)} %
+                                </span>
+                              </div>
+                            )}
+                            {activeMarker.totalKwh !== null && (
+                              <div className="flex items-center justify-between gap-3">
+                                <span className="chart-tooltip-label whitespace-nowrap">{unitEnergyLabel}</span>
+                                <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap">
+                                  {frNum(activeMarker.totalKwh, 1)} kWh
+                                </span>
+                              </div>
+                            )}
+                          </div>
                         </div>
-                        <div className="chart-tooltip-note mt-1.5 pt-1 border-t text-[10.5px] chart-tooltip-label">
+                        <div className="chart-tooltip-note pt-1 border-t text-[10.5px] chart-tooltip-label truncate">
+                          {activeMarker.maxLabel ? `${activeMarker.maxLabel} · ` : ''}
                           {activeMarker.detail}
                         </div>
                       </div>
                     );
                   }
                   return (
-                    <div className="rounded-lg border border-dashed border-slate-200/70 px-2.5 py-2 text-[11px] text-slate-400 text-center">
-                      Survolez un curseur ou l’aiguille
+                    <div className="h-full rounded-xl border border-dashed border-slate-200/70 px-3 py-2 text-[11px] text-slate-400 flex flex-col items-center justify-center gap-1.5 text-center">
+                      <span>Survolez un curseur ou l’aiguille</span>
+                      <span className="inline-flex items-center gap-3 text-[10.5px] opacity-85">
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-2 h-2 rounded-full bg-slate-400 inline-block" />
+                          Moy.
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-2 h-2 rounded-full border border-slate-400 inline-block" />
+                          Max (pointillé)
+                        </span>
+                      </span>
                     </div>
                   );
                 })()}
@@ -2205,7 +2712,13 @@ export function DashboardView({
             const deltaNowVsYest =
               yestSameHour !== null ? state.telemetry.outdoorTemp - yestSameHour : null;
 
-            const allVals = [...todayVals, ...yestVals, state.telemetry.outdoorTemp];
+            const forecastSeries24 = Array.from({ length: 24 }, (_, h) => {
+              if (h < currentParisHour) return null;
+              if (h === currentParisHour) return state.telemetry.outdoorTemp;
+              return forecastOut24[h];
+            });
+            const forecastVals = forecastSeries24.filter((v): v is number => v !== null);
+            const allVals = [...todayVals, ...yestVals, ...forecastVals, state.telemetry.outdoorTemp];
             const rawMin = allVals.length > 0 ? Math.min(...allVals) : 0;
             const rawMax = allVals.length > 0 ? Math.max(...allVals) : 10;
             const yMin = Math.floor(rawMin - 1);
@@ -2253,14 +2766,19 @@ export function DashboardView({
 
             const todayRuns = buildRuns(todayOut24);
             const yestRuns = buildRuns(yestOut24);
+            const forecastRuns = buildRuns(forecastSeries24);
+            const hasForecastLine = forecastRuns.some((r) => r.pts.length >= 2);
             const lastTodayPt = todayRuns.length > 0 ? todayRuns[todayRuns.length - 1].pts.slice(-1)[0] : null;
 
             const activeHour = hoveredOutHour;
             const activeTodayVal = activeHour !== null ? todayOut24[activeHour] : null;
+            const activeForecastVal =
+              activeHour !== null && activeHour > currentParisHour ? forecastOut24[activeHour] : null;
             const activeYestVal = activeHour !== null ? yestOut24[activeHour] : null;
+            const activeCompareVal = activeTodayVal ?? activeForecastVal;
             const activeHourDelta =
-              activeTodayVal !== null && activeYestVal !== null
-                ? activeTodayVal - activeYestVal
+              activeCompareVal !== null && activeYestVal !== null
+                ? activeCompareVal - activeYestVal
                 : null;
 
             return (
@@ -2275,6 +2793,15 @@ export function DashboardView({
                       <span className="w-3 h-0.5 bg-sky-500 rounded-full" />
                       Aujourd’hui
                     </span>
+                    {hasForecastLine && (
+                      <span
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap"
+                        title={`Prévision horaire ${weatherForecast?.city || 'La Biolle'} (Open-Meteo)`}
+                      >
+                        <span className="w-3 h-0 border-t-2 border-dashed border-amber-500" />
+                        Prévu La Biolle
+                      </span>
+                    )}
                     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                       <span className="w-3 h-0 border-t-2 border-dashed border-slate-400" />
                       Hier
@@ -2301,7 +2828,12 @@ export function DashboardView({
                     <div className="min-w-0">
                       <div className="text-[10.5px] font-semibold text-slate-500 whitespace-nowrap">Moy. auj.</div>
                       <div className="text-[10px] font-mono text-slate-500 whitespace-nowrap truncate">
-                        {todayMin.toFixed(1)}° / {todayMax.toFixed(1)}°
+                        {weatherForecast?.tempMin !== null &&
+                        weatherForecast?.tempMin !== undefined &&
+                        weatherForecast?.tempMax !== null &&
+                        weatherForecast?.tempMax !== undefined
+                          ? `Prév. ${weatherForecast.tempMin.toFixed(0)}°/${weatherForecast.tempMax.toFixed(0)}°`
+                          : `${todayMin.toFixed(1)}° / ${todayMax.toFixed(1)}°`}
                       </div>
                     </div>
                     <div className="text-base sm:text-lg font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap shrink-0">
@@ -2330,9 +2862,15 @@ export function DashboardView({
                       <>
                         <span className="font-semibold text-slate-800 whitespace-nowrap">
                           {String(activeHour).padStart(2, '0')}h00 :{' '}
-                          <span className="text-sky-600">
-                            Auj. {activeTodayVal !== null ? `${activeTodayVal.toFixed(1)} °C` : '—'}
-                          </span>
+                          {activeForecastVal !== null ? (
+                            <span className="text-amber-600">
+                              Prévu {activeForecastVal.toFixed(1)} °C
+                            </span>
+                          ) : (
+                            <span className="text-sky-600">
+                              Auj. {activeTodayVal !== null ? `${activeTodayVal.toFixed(1)} °C` : '—'}
+                            </span>
+                          )}
                           {' · '}
                           <span className="text-slate-500">
                             Hier {activeYestVal !== null ? `${activeYestVal.toFixed(1)} °C` : '—'}
@@ -2350,7 +2888,11 @@ export function DashboardView({
                         )}
                       </>
                     ) : (
-                      <span className="truncate">Survolez une heure pour comparer aujourd’hui et hier</span>
+                      <span className="truncate">
+                        {hasForecastLine
+                          ? 'Survolez une heure · pointillé ambre = prévision La Biolle'
+                          : 'Survolez une heure pour comparer aujourd’hui et hier'}
+                      </span>
                     )}
                   </div>
 
@@ -2358,7 +2900,7 @@ export function DashboardView({
                     viewBox={`0 0 ${svgW} ${svgH}`}
                     className="w-full h-[94px] select-none overflow-visible"
                     role="img"
-                    aria-label="Comparaison des températures extérieures aujourd’hui et hier"
+                    aria-label="Comparaison des températures extérieures aujourd’hui, prévision La Biolle et hier"
                     onMouseLeave={() => setHoveredOutHour(null)}
                   >
                     <defs>
@@ -2444,6 +2986,20 @@ export function DashboardView({
                       />
                     ))}
 
+                    {hasForecastLine &&
+                      forecastRuns.map((run, idx) => (
+                        <polyline
+                          key={`f-${idx}`}
+                          points={run.line}
+                          fill="none"
+                          stroke="#F59E0B"
+                          strokeWidth="2.1"
+                          strokeDasharray="4 3"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      ))}
+
                     {todayRuns.map((run, idx) => (
                       <g key={`t-${idx}`}>
                         <polygon points={run.area} fill="url(#dashOutTodayGrad)" />
@@ -2488,6 +3044,16 @@ export function DashboardView({
                             fill="#94A3B8"
                             stroke="var(--chart-dot-stroke)"
                             strokeWidth="1.2"
+                          />
+                        )}
+                        {activeForecastVal !== null && (
+                          <circle
+                            cx={xForHour(activeHour)}
+                            cy={yForTemp(activeForecastVal)}
+                            r="3.4"
+                            fill="#F59E0B"
+                            stroke="var(--chart-dot-stroke)"
+                            strokeWidth="1.3"
                           />
                         )}
                         {activeTodayVal !== null && (
@@ -3622,6 +4188,11 @@ export function DashboardView({
                     <div className="text-[11px] font-mono text-slate-500">
                       {m.avgKw !== null ? `${frNum(m.avgKw, 2)} kW moy.` : '—'}
                     </div>
+                    {m.maxKw !== null && m.maxKw !== undefined && (
+                      <div className="text-[10.5px] font-mono text-slate-500/80">
+                        Max : {frNum(m.maxKw, 2)} kW
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -3629,6 +4200,182 @@ export function DashboardView({
           </div>
         )}
       </ChartZoomModal>
+
+      {/* Modal de réglage de la pompe à piscine (été) */}
+      {showPoolModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+          onClick={() => setShowPoolModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 pb-2 border-b border-slate-100">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                  <Waves className="w-4 h-4 text-cyan-500 shrink-0" />
+                  Pompe à piscine (prévision été)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Ajuste le prévisionnel électrique 24h et la part ECS seule
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPoolModal(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                aria-label="Fermer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <label className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 cursor-pointer">
+                <span className="font-medium text-slate-800">Activer la prise en compte piscine</span>
+                <input
+                  type="checkbox"
+                  checked={poolCfg.enabled}
+                  onChange={(e) => setPoolCfg((prev) => ({ ...prev, enabled: e.target.checked }))}
+                  className="h-4 w-4 accent-cyan-500"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="space-y-1">
+                  <span className="text-[11px] font-medium text-slate-600">Puissance (W)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={5000}
+                    step={50}
+                    value={poolCfg.powerW}
+                    onChange={(e) =>
+                      setPoolCfg((prev) => ({
+                        ...prev,
+                        powerW: Math.max(0, Math.min(5000, Number(e.target.value) || 0)),
+                      }))
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-slate-900"
+                  />
+                </label>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 flex flex-col justify-center">
+                  <span className="text-[10.5px] text-slate-500">Impact / jour actif</span>
+                  <span className="font-mono font-semibold text-cyan-600">
+                    {frNum(poolDailyKwhCfg, 1)} kWh · {frNum(poolDailyKwhCfg * dayForecast.avgTariff, 2)} €
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="space-y-1">
+                  <span className="text-[11px] font-medium text-slate-600">Heure début</span>
+                  <select
+                    value={poolCfg.startHour}
+                    onChange={(e) =>
+                      setPoolCfg((prev) => ({ ...prev, startHour: Number(e.target.value) }))
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-slate-900"
+                  >
+                    {Array.from({ length: 24 }, (_, h) => (
+                      <option key={h} value={h}>
+                        {String(h).padStart(2, '0')}h00
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[11px] font-medium text-slate-600">Heure fin</span>
+                  <select
+                    value={poolCfg.endHour}
+                    onChange={(e) =>
+                      setPoolCfg((prev) => ({ ...prev, endHour: Number(e.target.value) }))
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-slate-900"
+                  >
+                    {Array.from({ length: 24 }, (_, h) => (
+                      <option key={h} value={h}>
+                        {String(h).padStart(2, '0')}h00
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="space-y-1">
+                  <span className="text-[11px] font-medium text-slate-600">Mois début (été)</span>
+                  <select
+                    value={poolCfg.activeStartMonth}
+                    onChange={(e) =>
+                      setPoolCfg((prev) => ({
+                        ...prev,
+                        activeStartMonth: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-900"
+                  >
+                    {['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'].map(
+                      (mName, idx) => (
+                        <option key={mName} value={idx + 1}>
+                          {mName}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[11px] font-medium text-slate-600">Mois fin (été)</span>
+                  <select
+                    value={poolCfg.activeEndMonth}
+                    onChange={(e) =>
+                      setPoolCfg((prev) => ({
+                        ...prev,
+                        activeEndMonth: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-900"
+                  >
+                    {['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'].map(
+                      (mName, idx) => (
+                        <option key={mName} value={idx + 1}>
+                          {mName}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </label>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600 space-y-1">
+                <div className="flex items-center justify-between font-medium text-slate-800">
+                  <span>Statut aujourd’hui</span>
+                  <span className={poolActiveToday ? 'text-cyan-600' : 'text-slate-500'}>
+                    {poolActiveToday
+                      ? `Active (${poolDailyHours} h · +${frNum(poolTodayKwh, 1)} kWh)`
+                      : 'Arrêtée (hors plage / saison)'}
+                  </span>
+                </div>
+                <p className="text-[10.5px] leading-snug text-slate-500">
+                  Lorsque la pompe fonctionne par temps doux (≥ 12 °C), la prévision PAC réduit le chauffage et conserve principalement l’ECS.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setShowPoolModal(false)}
+                className="rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-700"
+              >
+                Fermer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -478,6 +478,97 @@ async function startServer() {
     res.json({ ok: true, readOnlyMode: true, timestamp: new Date().toISOString() });
   });
 
+  // Weather forecast proxy for La Biolle (73410, Savoie) via Open-Meteo (20 min cache)
+  interface WeatherCachePayload {
+    city: string;
+    source: string;
+    dateIso: string;
+    hourlyTemps: Array<number | null>;
+    hourlyCodes: Array<number | null>;
+    tempMin: number | null;
+    tempMax: number | null;
+    fetchedAt: string;
+    stale?: boolean;
+  }
+  let laBiolleWeatherCache: { data: WeatherCachePayload; expiresAt: number } | null = null;
+
+  app.get('/api/weather/la-biolle', async (_req: Request, res: Response) => {
+    const now = Date.now();
+    const todayParis = getParisTodayYmd();
+    if (
+      laBiolleWeatherCache &&
+      laBiolleWeatherCache.expiresAt > now &&
+      laBiolleWeatherCache.data.dateIso === todayParis
+    ) {
+      res.json(laBiolleWeatherCache.data);
+      return;
+    }
+    try {
+      const url =
+        'https://api.open-meteo.com/v1/forecast?latitude=45.7556&longitude=5.9286' +
+        '&hourly=temperature_2m,weather_code&daily=temperature_2m_min,temperature_2m_max' +
+        '&timezone=Europe%2FParis&forecast_days=2';
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 7000);
+      const upstream = await fetch(url, { signal: controller.signal });
+      clearTimeout(timeout);
+      if (!upstream.ok) {
+        throw new Error(`Open-Meteo HTTP ${upstream.status}`);
+      }
+      const raw = (await upstream.json()) as {
+        hourly?: { time?: string[]; temperature_2m?: Array<number | null>; weather_code?: Array<number | null> };
+        daily?: { time?: string[]; temperature_2m_min?: Array<number | null>; temperature_2m_max?: Array<number | null> };
+      };
+      const times = raw.hourly?.time ?? [];
+      const temps = raw.hourly?.temperature_2m ?? [];
+      const codes = raw.hourly?.weather_code ?? [];
+      const hourlyTemps: Array<number | null> = new Array(24).fill(null);
+      const hourlyCodes: Array<number | null> = new Array(24).fill(null);
+      for (let i = 0; i < times.length; i++) {
+        const tStr = String(times[i] ?? '');
+        if (!tStr.startsWith(`${todayParis}T`)) continue;
+        const hh = Number.parseInt(tStr.slice(11, 13), 10);
+        if (Number.isFinite(hh) && hh >= 0 && hh < 24) {
+          const tv = temps[i];
+          const cv = codes[i];
+          hourlyTemps[hh] = typeof tv === 'number' && Number.isFinite(tv) ? Math.round(tv * 10) / 10 : null;
+          hourlyCodes[hh] = typeof cv === 'number' && Number.isFinite(cv) ? cv : null;
+        }
+      }
+      const dTimes = raw.daily?.time ?? [];
+      const dIdx = dTimes.indexOf(todayParis);
+      const tempMin =
+        dIdx >= 0 && typeof raw.daily?.temperature_2m_min?.[dIdx] === 'number'
+          ? Math.round(raw.daily.temperature_2m_min[dIdx]! * 10) / 10
+          : null;
+      const tempMax =
+        dIdx >= 0 && typeof raw.daily?.temperature_2m_max?.[dIdx] === 'number'
+          ? Math.round(raw.daily.temperature_2m_max[dIdx]! * 10) / 10
+          : null;
+
+      const payload: WeatherCachePayload = {
+        city: 'La Biolle (73410)',
+        source: 'Open-Meteo',
+        dateIso: todayParis,
+        hourlyTemps,
+        hourlyCodes,
+        tempMin,
+        tempMax,
+        fetchedAt: new Date().toISOString(),
+      };
+      laBiolleWeatherCache = { data: payload, expiresAt: now + 20 * 60_000 };
+      res.json(payload);
+    } catch (err) {
+      if (laBiolleWeatherCache) {
+        res.json({ ...laBiolleWeatherCache.data, stale: true });
+        return;
+      }
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Météo La Biolle indisponible',
+      });
+    }
+  });
+
   // Fetch live Ecodan state (strictly read-only: advances simulator or polls MELCloud GET /context)
   app.get('/api/ecodan/state', async (req: Request, res: Response) => {
     const resolved = resolveReadSession(req);

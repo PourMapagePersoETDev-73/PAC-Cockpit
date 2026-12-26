@@ -2862,6 +2862,9 @@ export interface PacPowerMarker {
   detail: string;
   avgKw: number | null;
   pct: number | null;
+  maxKw?: number | null;
+  maxPct?: number | null;
+  maxLabel?: string;
   totalKwh: number | null;
   hours: number;
   color: string;
@@ -2958,25 +2961,52 @@ export function PacPowerTachometer({
     if (!majorTicks.includes(p)) minorTicks.push(p);
   }
 
-  // Multi-level radial stagger so colliding markers clearly stack in height without touching
-  const positionedMarkers = markers
-    .filter((m) => m.pct !== null && Number.isFinite(m.pct))
-    .map((m) => ({ ...m, clamped: Math.max(0, Math.min(100, m.pct!)) }))
-    .sort((a, b) => a.clamped - b.clamped);
+  // Pool solid average pins AND dashed peak-hold (max) pins into one collision-avoidance solver
+  type DialPin = {
+    id: string;
+    key: PacPowerMarker['key'];
+    kind: 'avg' | 'max';
+    clamped: number;
+    color: string;
+    level: number;
+    radius: number;
+  };
 
-  const assignedLevels: Array<{ clamped: number; level: number }> = [];
-  const markerRadii = positionedMarkers.map((m) => {
+  const rawPins: Array<Omit<DialPin, 'level' | 'radius'>> = [];
+  for (const m of markers) {
+    if (m.pct !== null && Number.isFinite(m.pct)) {
+      rawPins.push({
+        id: `${m.key}-avg`,
+        key: m.key,
+        kind: 'avg',
+        clamped: Math.max(0, Math.min(100, m.pct)),
+        color: m.color,
+      });
+    }
+    if (typeof m.maxPct === 'number' && Number.isFinite(m.maxPct) && m.maxPct > 0) {
+      rawPins.push({
+        id: `${m.key}-max`,
+        key: m.key,
+        kind: 'max',
+        clamped: Math.max(0, Math.min(100, m.maxPct)),
+        color: m.color,
+      });
+    }
+  }
+  rawPins.sort((a, b) => a.clamped - b.clamped || (a.kind === 'avg' ? -1 : 1));
+
+  const assignedPins: DialPin[] = [];
+  for (const p of rawPins) {
     const usedLevels = new Set<number>();
-    for (const prev of assignedLevels) {
-      if (Math.abs(m.clamped - prev.clamped) < 7.5) {
+    for (const prev of assignedPins) {
+      if (Math.abs(p.clamped - prev.clamped) < 6.8) {
         usedLevels.add(prev.level);
       }
     }
     let level = 0;
     while (usedLevels.has(level)) level++;
-    assignedLevels.push({ clamped: m.clamped, level });
-    return rOuter + level * 16;
-  });
+    assignedPins.push({ ...p, level, radius: rOuter + level * 14 });
+  }
 
   const end0 = polar(pctToDeg(0), rTrack);
   const end100 = polar(pctToDeg(100), rTrack);
@@ -2987,7 +3017,7 @@ export function PacPowerTachometer({
   const thOuter = hasDoubleMax ? polar(thDeg, rOuter + 6) : null;
   const thLabel = hasDoubleMax ? polar(thDeg, rOuter + 18) : null;
 
-  // Tightly fit the SVG viewBox to the outer arc, bottom labels, threshold badge, and actual staggered marker pins
+  // Tightly fit the SVG viewBox to the outer arc, bottom labels, threshold badge, and all pins
   let vbMinX = cx - rOuter - 8;
   let vbMaxX = cx + rOuter + 8;
   let vbMinY = cy - rOuter - 8;
@@ -2997,13 +3027,13 @@ export function PacPowerTachometer({
     vbMaxX = Math.max(vbMaxX, thLabel.x + 26);
     vbMinX = Math.min(vbMinX, thLabel.x - 26);
   }
-  positionedMarkers.forEach((m, idx) => {
-    const pin = polar(pctToDeg(m.clamped), markerRadii[idx]);
-    vbMinX = Math.min(vbMinX, pin.x - 12);
-    vbMaxX = Math.max(vbMaxX, pin.x + 12);
-    vbMinY = Math.min(vbMinY, pin.y - 12);
-    vbMaxY = Math.max(vbMaxY, pin.y + 12);
-  });
+  for (const p of assignedPins) {
+    const pin = polar(pctToDeg(p.clamped), p.radius);
+    vbMinX = Math.min(vbMinX, pin.x - 11);
+    vbMaxX = Math.max(vbMaxX, pin.x + 11);
+    vbMinY = Math.min(vbMinY, pin.y - 11);
+    vbMaxY = Math.max(vbMaxY, pin.y + 11);
+  }
   const vbW = vbMaxX - vbMinX;
   const vbH = vbMaxY - vbMinY;
 
@@ -3181,52 +3211,103 @@ export function PacPowerTachometer({
           {hasDoubleMax || showKwEndpoints ? `${frNum(maxPowerKw, 0)} kW` : '100%'}
         </text>
 
-        {/* Period marker stems & sharp high-contrast pins */}
-        {positionedMarkers.map((m, idx) => {
-          const deg = pctToDeg(m.clamped);
-          const rPin = markerRadii[idx];
-          const pin = polar(deg, rPin);
-          const inner = polar(deg, rTrack - 8);
-          const isHovered = hoveredKey === m.key;
-          const isDimmed = hoveredKey !== null && hoveredKey !== m.key;
-          return (
-            <g
-              key={m.key}
-              className="cursor-pointer"
-              opacity={isDimmed ? 0.38 : 1}
-              onMouseEnter={() => setHoveredKey(m.key)}
-              onMouseMove={() => setHoveredKey(m.key)}
-            >
-              <line
-                x1={inner.x}
-                y1={inner.y}
-                x2={pin.x}
-                y2={pin.y}
-                stroke={COLORS.dotStroke}
-                strokeWidth={isHovered ? 5 : 4}
-                strokeLinecap="round"
-              />
-              <line
-                x1={inner.x}
-                y1={inner.y}
-                x2={pin.x}
-                y2={pin.y}
-                stroke={m.color}
-                strokeWidth={isHovered ? 3 : 2.3}
-                strokeLinecap="round"
-              />
-              <circle
-                cx={pin.x}
-                cy={pin.y}
-                r={isHovered ? 8.2 : 6.4}
-                fill={m.color}
-                stroke={COLORS.dotStroke}
-                strokeWidth={2.2}
-              />
-              <circle cx={pin.x} cy={pin.y} r={13} fill="transparent" />
-            </g>
-          );
-        })}
+        {/* Dashed peak-hold (max reached) markers rendered behind solid averages */}
+        {assignedPins
+          .filter((p) => p.kind === 'max')
+          .map((p) => {
+            const deg = pctToDeg(p.clamped);
+            const pin = polar(deg, p.radius);
+            const inner = polar(deg, rTrack - 8);
+            const isHovered = hoveredKey === p.key;
+            const isDimmed = hoveredKey !== null && hoveredKey !== p.key;
+            return (
+              <g
+                key={p.id}
+                className="cursor-pointer"
+                opacity={isDimmed ? 0.25 : 0.95}
+                onMouseEnter={() => setHoveredKey(p.key)}
+                onMouseMove={() => setHoveredKey(p.key)}
+              >
+                <line
+                  x1={inner.x}
+                  y1={inner.y}
+                  x2={pin.x}
+                  y2={pin.y}
+                  stroke={COLORS.dotStroke}
+                  strokeWidth={isHovered ? 4.4 : 3.4}
+                  strokeDasharray="3.5 3"
+                  strokeLinecap="round"
+                />
+                <line
+                  x1={inner.x}
+                  y1={inner.y}
+                  x2={pin.x}
+                  y2={pin.y}
+                  stroke={p.color}
+                  strokeWidth={isHovered ? 2.6 : 1.9}
+                  strokeDasharray="3.5 3"
+                  strokeLinecap="round"
+                />
+                <circle
+                  cx={pin.x}
+                  cy={pin.y}
+                  r={isHovered ? 6.6 : 5}
+                  fill={COLORS.navy}
+                  stroke={p.color}
+                  strokeWidth={isHovered ? 2.6 : 2.1}
+                />
+                <circle cx={pin.x} cy={pin.y} r={12} fill="transparent" />
+              </g>
+            );
+          })}
+
+        {/* Solid period average marker stems & high-contrast pins */}
+        {assignedPins
+          .filter((p) => p.kind === 'avg')
+          .map((p) => {
+            const deg = pctToDeg(p.clamped);
+            const pin = polar(deg, p.radius);
+            const inner = polar(deg, rTrack - 8);
+            const isHovered = hoveredKey === p.key;
+            const isDimmed = hoveredKey !== null && hoveredKey !== p.key;
+            return (
+              <g
+                key={p.id}
+                className="cursor-pointer"
+                opacity={isDimmed ? 0.35 : 1}
+                onMouseEnter={() => setHoveredKey(p.key)}
+                onMouseMove={() => setHoveredKey(p.key)}
+              >
+                <line
+                  x1={inner.x}
+                  y1={inner.y}
+                  x2={pin.x}
+                  y2={pin.y}
+                  stroke={COLORS.dotStroke}
+                  strokeWidth={isHovered ? 5 : 4}
+                  strokeLinecap="round"
+                />
+                <line
+                  x1={inner.x}
+                  y1={inner.y}
+                  x2={pin.x}
+                  y2={pin.y}
+                  stroke={p.color}
+                  strokeWidth={isHovered ? 3 : 2.3}
+                  strokeLinecap="round"
+                />
+                <circle
+                  cx={pin.x}
+                  cy={pin.y}
+                  r={isHovered ? 8.2 : 6.4}
+                  fill={p.color}
+                  stroke={COLORS.dotStroke}
+                  strokeWidth={2.2}
+                />
+                <circle cx={pin.x} cy={pin.y} r={13} fill="transparent" />
+              </g>
+            );
+          })}
 
         {/* Tapered tachometer needle */}
         <g
