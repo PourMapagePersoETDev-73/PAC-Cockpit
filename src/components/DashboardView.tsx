@@ -1361,77 +1361,247 @@ export function DashboardView({
     <div className="space-y-6">
       {/* Row 1: KPI 1 (Performance) + Grouped Conso/Prod Bubble + KPI Puissance */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {/* Grouped KPI 1+2 Bubble: Consommation aujourd'hui + Production thermique aujourd'hui */}
-        <div className="sm:col-span-2 xl:col-span-2 bg-white border border-slate-200 rounded-xl p-5 grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Left half: Consommation aujourd'hui */}
-          <div className="flex flex-col justify-between gap-3 md:pr-6 md:border-r md:border-slate-100">
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-500">
-                  Consommation aujourd’hui
-                </span>
-                <Zap className="w-4 h-4 text-sky-600 shrink-0" />
-              </div>
-              <div className="flex items-baseline justify-between gap-2">
-                <div className="flex items-baseline">
-                  <span className="text-[26px] 2xl:text-3xl font-mono font-semibold tabular-nums text-sky-600">
-                    {state.telemetry.dailyElecKwh.toFixed(1)}
+        {/* Grouped KPI 1+2 Bubble: Consommation aujourd'hui + Production thermique aujourd'hui + Prévision 24h pleine largeur */}
+        <div className="sm:col-span-2 xl:col-span-2 bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* Left half: Consommation aujourd'hui */}
+            <div className="flex flex-col justify-between gap-3 md:pr-6 md:border-r md:border-slate-100">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-500">
+                    Consommation aujourd’hui
                   </span>
-                  <span className="text-sm font-mono font-medium text-sky-600 ml-1">kWh</span>
+                  <Zap className="w-4 h-4 text-sky-600 shrink-0" />
                 </div>
-                <span className="text-lg font-mono font-semibold tabular-nums text-slate-900">
-                  {state.telemetry.dailyCostEur.toFixed(2)} €
-                </span>
-              </div>
-              <div className="text-[11px] font-mono text-slate-500">
-                {state.tariff.plan === 'base'
-                  ? `Tarif Base (${state.tariff.basePriceEur.toFixed(4)} €/kWh)`
-                  : state.tariff.currentIsOffPeak
-                  ? `Heures Creuses (${state.tariff.hcPriceEur.toFixed(4)} €/kWh)`
-                  : `Heures Pleines (${state.tariff.hpPriceEur.toFixed(4)} €/kWh)`}
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="flex items-baseline">
+                    <span className="text-[26px] 2xl:text-3xl font-mono font-semibold tabular-nums text-sky-600">
+                      {state.telemetry.dailyElecKwh.toFixed(1)}
+                    </span>
+                    <span className="text-sm font-mono font-medium text-sky-600 ml-1">kWh</span>
+                  </div>
+                  <span className="text-lg font-mono font-semibold tabular-nums text-slate-900">
+                    {state.telemetry.dailyCostEur.toFixed(2)} €
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono text-slate-500">
+                  {state.tariff.plan === 'base'
+                    ? `Tarif Base (${state.tariff.basePriceEur.toFixed(4)} €/kWh)`
+                    : state.tariff.currentIsOffPeak
+                    ? `Heures Creuses (${state.tariff.hcPriceEur.toFixed(4)} €/kWh)`
+                    : `Heures Pleines (${state.tariff.hpPriceEur.toFixed(4)} €/kWh)`}
+                </div>
               </div>
 
-              {/* Extrapolated 24h forecast (PAC + general household + summer pool pump) */}
-              <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 px-2.5 py-1.5 space-y-1">
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="text-slate-600 font-medium whitespace-nowrap">
-                    Prévu 24h PAC
-                    {dayForecast.hasWeatherRem && (
-                      <span
-                        className="ml-1 text-[10px] text-amber-600 font-normal"
-                        title="Extrapolation horaire calibrée sur la météo prévue à La Biolle (73410)"
-                      >
-                        · météo
-                      </span>
-                    )}
+              <svg viewBox="0 0 220 40" className="w-full h-10" aria-hidden="true">
+                {hourlyBars.map((val, idx) => {
+                  const barW = 220 / 24 - 2;
+                  const x = idx * (220 / 24) + 1;
+                  const isElapsed = idx <= currentParisHour;
+                  const isActive = isElapsed && val > 0.05;
+                  const h = isElapsed ? Math.max(2, (val / maxBarKwh) * 36) : 2;
+                  return (
+                    <rect
+                      key={idx}
+                      x={x}
+                      y={38 - h}
+                      width={barW}
+                      height={h}
+                      rx={1.5}
+                      fill={isActive ? '#0284C7' : '#94A3B8'}
+                      opacity={isActive ? 0.92 : isElapsed ? 0.35 : 0.4}
+                    />
+                  );
+                })}
+              </svg>
+
+              <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500">
+                <span
+                  className="whitespace-nowrap truncate"
+                  title={
+                    yestFullElec > 0
+                      ? `Hier à la même heure (00h00 → ${currentParisTimeLabel}) : ${yestSameHourElec.toFixed(1)} kWh (${yestSameHourCost.toFixed(2)} €) · Journée complète hier : ${yestFullElec.toFixed(1)} kWh (${yestFullCost.toFixed(2)} €)`
+                      : undefined
+                  }
+                >
+                  Hier {currentParisTimeLabel} :{' '}
+                  {yestSameHourElec > 0 || yestFullElec > 0
+                    ? `${yestSameHourElec.toFixed(1)} kWh (${yestSameHourCost.toFixed(2)} €)`
+                    : '—'}
+                </span>
+                <span className="whitespace-nowrap shrink-0">
+                  ~{state.telemetry.monthlyProjectedEur.toFixed(0)} €/m
+                </span>
+              </div>
+            </div>
+
+            {/* Right half: Production thermique aujourd'hui */}
+            <div className="flex flex-col justify-between gap-3 pt-4 border-t border-slate-100 md:pt-0 md:border-t-0">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-500">
+                    Production thermique aujourd’hui
                   </span>
-                  <span className="font-mono font-semibold tabular-nums text-sky-600 whitespace-nowrap">
-                    {frNum(dayForecast.pacElec24h, 1)} kWh · {frNum(dayForecast.pacCost24h, 2)} €
-                  </span>
+                  <Flame className="w-4 h-4 text-amber-600 shrink-0" />
                 </div>
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="text-slate-500 inline-flex items-center gap-1 whitespace-nowrap">
-                    Général prévu
-                    <button
-                      type="button"
-                      onClick={() => setShowPoolModal(true)}
-                      title="Régler la pompe à piscine d'été (800 W)"
-                      className={`inline-flex items-center gap-0.5 rounded px-1 py-0.25 text-[10px] border transition-colors ${
-                        poolActiveToday
-                          ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-600 font-semibold'
-                          : 'border-slate-200 bg-white text-slate-500 hover:text-slate-800'
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="flex items-baseline">
+                    <span className="text-[26px] 2xl:text-3xl font-mono font-semibold tabular-nums text-amber-600">
+                      {state.telemetry.dailyThermalKwh.toFixed(1)}
+                    </span>
+                    <span className="text-sm font-mono font-medium text-amber-600 ml-1">kWh</span>
+                  </div>
+                </div>
+                <div className="text-[11px] font-mono text-amber-700 font-medium">
+                  Chaleur gratuite air : {state.telemetry.dailyFreeAirKwh.toFixed(1)} kWh ({freeAirPct}%)
+                </div>
+              </div>
+
+              <svg viewBox="0 0 220 44" className="w-full h-11 overflow-visible" aria-hidden="true">
+                <defs>
+                  <linearGradient id="dashThermGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#F59E0B" stopOpacity="0.3" />
+                    <stop offset="100%" stopColor="#F59E0B" stopOpacity="0" />
+                  </linearGradient>
+                </defs>
+                {thermSpark.remainingLine && (
+                  <polyline
+                    points={thermSpark.remainingLine}
+                    fill="none"
+                    stroke="#94A3B8"
+                    strokeOpacity="0.55"
+                    strokeWidth="2"
+                    strokeDasharray="4 3"
+                    strokeLinecap="round"
+                  />
+                )}
+                <polygon points={thermSpark.elapsedArea} fill="url(#dashThermGrad)" />
+                <polyline
+                  points={thermSpark.elapsedLine}
+                  fill="none"
+                  stroke="#F59E0B"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <circle
+                  cx={thermSpark.lastX}
+                  cy={thermSpark.lastY}
+                  r="3"
+                  fill="#F59E0B"
+                  stroke="var(--chart-dot-stroke)"
+                  strokeWidth="1.2"
+                />
+              </svg>
+
+              <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500">
+                <span
+                  className="whitespace-nowrap truncate"
+                  title={
+                    yestFullTherm > 0
+                      ? `Hier à la même heure (00h00 → ${currentParisTimeLabel}) : ${yestSameHourTherm.toFixed(1)} kWh · Journée complète hier : ${yestFullTherm.toFixed(1)} kWh`
+                      : undefined
+                  }
+                >
+                  Hier {currentParisTimeLabel} :{' '}
+                  {yestSameHourTherm > 0 || yestFullTherm > 0
+                    ? `${yestSameHourTherm.toFixed(1)} kWh`
+                    : '—'}
+                </span>
+                <span className="whitespace-nowrap shrink-0">
+                  Gain air :{' '}
+                  {(
+                    state.telemetry.dailyFreeAirKwh * state.tariff.currentPriceEurPerKwh
+                  ).toFixed(2)}{' '}
+                  €
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Full-width 24h forecast strip (spans both Consommation & Production thermique) */}
+          {(() => {
+            const mNames = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
+            const poolSeasonTxt = `${mNames[(poolCfg.activeStartMonth - 1) % 12]}–${mNames[(poolCfg.activeEndMonth - 1) % 12]}`;
+            return (
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="font-semibold text-slate-800 whitespace-nowrap">
+                      Prévision 24h (00h → minuit)
+                    </span>
+                    <span
+                      className={`text-[10px] font-medium whitespace-nowrap ${
+                        dayForecast.hasWeatherRem ? 'text-amber-600' : 'text-slate-500'
                       }`}
+                      title="Passé : relevés sonde extérieure MELCloud · Reste du jour : prévision horaire Open-Meteo (La Biolle 73410)"
                     >
-                      <SlidersHorizontal className="w-2.5 h-2.5" />
-                      Piscine
-                    </button>
-                  </span>
-                  <span className="font-mono font-semibold tabular-nums text-slate-800 whitespace-nowrap">
-                    ~{frNum(dayForecast.totalElec24h, 1)} kWh · ~{frNum(dayForecast.totalCost24h, 2)} €
-                  </span>
+                      · {dayForecast.hasWeatherRem ? 'Open-Meteo La Biolle' : 'sur relevés PAC'}
+                    </span>
+                  </div>
+
+                  {/* Always-visible pool pump status button */}
+                  <button
+                    type="button"
+                    onClick={() => setShowPoolModal(true)}
+                    title={
+                      poolActiveToday
+                        ? `Pompe piscine comptée dans la prévision (+${frNum(poolTodayKwh, 1)} kWh · ${poolDailyHours} h à ${poolCfg.powerW} W). Cliquez pour régler.`
+                        : !poolCfg.enabled
+                        ? 'Pompe piscine désactivée. Cliquez pour activer/régler.'
+                        : `Pompe piscine hors saison aujourd’hui (programmée ${poolSeasonTxt}, ${poolCfg.powerW} W). Cliquez pour régler.`
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      poolActiveToday
+                        ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-500 font-semibold'
+                        : 'border-slate-200/80 bg-white text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        poolActiveToday ? 'bg-cyan-400' : 'bg-slate-400'
+                      }`}
+                    />
+                    {poolActiveToday
+                      ? `Piscine ON (+${frNum(poolTodayKwh, 1)} kWh)`
+                      : !poolCfg.enabled
+                      ? 'Piscine désactivée'
+                      : `Piscine OFF (${poolSeasonTxt})`}
+                    <SlidersHorizontal className="w-2.5 h-2.5 opacity-75 shrink-0" />
+                  </button>
                 </div>
-                <div className="flex items-center gap-2">
-                  <div className="flex-1 h-1.5 rounded-full overflow-hidden flex bg-slate-200/80">
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="rounded-lg border border-slate-200/70 bg-white px-2.5 py-1.5 flex flex-col gap-0.5 min-w-0">
+                    <span className="text-[10.5px] font-medium text-slate-500 whitespace-nowrap">
+                      PAC élec.
+                    </span>
+                    <span className="font-mono text-xs font-semibold tabular-nums text-sky-600 whitespace-nowrap">
+                      {frNum(dayForecast.pacElec24h, 1)} kWh · {frNum(dayForecast.pacCost24h, 2)} €
+                    </span>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-200/70 bg-white px-2.5 py-1.5 flex flex-col gap-0.5 min-w-0">
+                    <span className="text-[10.5px] font-medium text-slate-500 whitespace-nowrap">
+                      Therm. / COP
+                    </span>
+                    <span className="font-mono text-xs font-semibold tabular-nums text-amber-600 whitespace-nowrap">
+                      ~{frNum(dayForecast.pacTherm24h, 0)} kWh · {frNum(dayForecast.pacCop24h, 2)}
+                    </span>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-200/70 bg-white px-2.5 py-1.5 flex flex-col gap-0.5 min-w-0">
+                    <span className="text-[10.5px] font-medium text-slate-500 whitespace-nowrap">
+                      Général élec.
+                    </span>
+                    <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                      ~{frNum(dayForecast.totalElec24h, 1)} kWh · ~{frNum(dayForecast.totalCost24h, 2)} €
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <div className="flex-1 min-w-[140px] h-1.5 rounded-full overflow-hidden flex bg-slate-200/80">
                     <div
                       className="h-full bg-sky-500"
                       style={{ width: `${dayForecast.pacSharePct}%` }}
@@ -1445,143 +1615,31 @@ export function DashboardView({
                       />
                     )}
                     <div
-                      className="h-full bg-slate-400/70"
+                      className="h-full bg-slate-400/75"
                       style={{ width: `${dayForecast.maisonSharePct}%` }}
                       title={`Maison hors PAC : ${dayForecast.maisonSharePct} % (${frNum(dayForecast.maisonBaseKwh, 1)} kWh)`}
                     />
                   </div>
-                  <span className="text-[10px] font-mono text-slate-500 whitespace-nowrap shrink-0">
-                    PAC {dayForecast.pacSharePct}%
-                    {poolActiveToday ? ` · Pisc. ${frNum(dayForecast.poolTodayKwh, 1)}` : ''}
-                  </span>
+                  <div className="flex items-center gap-2.5 text-[10.5px] font-mono text-slate-500 whitespace-nowrap shrink-0">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-xs bg-sky-500" />
+                      PAC {dayForecast.pacSharePct}%
+                    </span>
+                    {dayForecast.poolSharePct > 0 && (
+                      <span className="inline-flex items-center gap-1 text-cyan-500 font-semibold">
+                        <span className="w-2 h-2 rounded-xs bg-cyan-400" />
+                        Pisc. {dayForecast.poolSharePct}%
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-xs bg-slate-400/75" />
+                      Maison {dayForecast.maisonSharePct}%
+                    </span>
+                  </div>
                 </div>
               </div>
-            </div>
-
-            <svg viewBox="0 0 220 40" className="w-full h-10" aria-hidden="true">
-              {hourlyBars.map((val, idx) => {
-                const barW = 220 / 24 - 2;
-                const x = idx * (220 / 24) + 1;
-                const isElapsed = idx <= currentParisHour;
-                const isActive = isElapsed && val > 0.05;
-                const h = isElapsed ? Math.max(2, (val / maxBarKwh) * 36) : 2;
-                return (
-                  <rect
-                    key={idx}
-                    x={x}
-                    y={38 - h}
-                    width={barW}
-                    height={h}
-                    rx={1.5}
-                    fill={isActive ? '#0284C7' : '#94A3B8'}
-                    opacity={isActive ? 0.92 : isElapsed ? 0.35 : 0.4}
-                  />
-                );
-              })}
-            </svg>
-
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500">
-              <span
-                className="whitespace-nowrap truncate"
-                title={
-                  yestFullElec > 0
-                    ? `Hier à la même heure (00h00 → ${currentParisTimeLabel}) : ${yestSameHourElec.toFixed(1)} kWh (${yestSameHourCost.toFixed(2)} €) · Journée complète hier : ${yestFullElec.toFixed(1)} kWh (${yestFullCost.toFixed(2)} €)`
-                    : undefined
-                }
-              >
-                Hier {currentParisTimeLabel} :{' '}
-                {yestSameHourElec > 0 || yestFullElec > 0
-                  ? `${yestSameHourElec.toFixed(1)} kWh (${yestSameHourCost.toFixed(2)} €)`
-                  : '—'}
-              </span>
-              <span className="whitespace-nowrap shrink-0">
-                ~{state.telemetry.monthlyProjectedEur.toFixed(0)} €/m
-              </span>
-            </div>
-          </div>
-
-          {/* Right half: Production thermique aujourd'hui */}
-          <div className="flex flex-col justify-between gap-3 pt-4 border-t border-slate-100 md:pt-0 md:border-t-0">
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-500">
-                  Production thermique aujourd’hui
-                </span>
-                <Flame className="w-4 h-4 text-amber-600 shrink-0" />
-              </div>
-              <div className="flex items-baseline justify-between gap-2">
-                <div className="flex items-baseline">
-                  <span className="text-[26px] 2xl:text-3xl font-mono font-semibold tabular-nums text-amber-600">
-                    {state.telemetry.dailyThermalKwh.toFixed(1)}
-                  </span>
-                  <span className="text-sm font-mono font-medium text-amber-600 ml-1">kWh</span>
-                </div>
-              </div>
-              <div className="text-[11px] font-mono text-amber-700 font-medium">
-                Chaleur gratuite air : {state.telemetry.dailyFreeAirKwh.toFixed(1)} kWh ({freeAirPct}%)
-              </div>
-            </div>
-
-            <svg viewBox="0 0 220 44" className="w-full h-11 overflow-visible" aria-hidden="true">
-              <defs>
-                <linearGradient id="dashThermGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#F59E0B" stopOpacity="0.3" />
-                  <stop offset="100%" stopColor="#F59E0B" stopOpacity="0" />
-                </linearGradient>
-              </defs>
-              {thermSpark.remainingLine && (
-                <polyline
-                  points={thermSpark.remainingLine}
-                  fill="none"
-                  stroke="#94A3B8"
-                  strokeOpacity="0.55"
-                  strokeWidth="2"
-                  strokeDasharray="4 3"
-                  strokeLinecap="round"
-                />
-              )}
-              <polygon points={thermSpark.elapsedArea} fill="url(#dashThermGrad)" />
-              <polyline
-                points={thermSpark.elapsedLine}
-                fill="none"
-                stroke="#F59E0B"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <circle
-                cx={thermSpark.lastX}
-                cy={thermSpark.lastY}
-                r="3"
-                fill="#F59E0B"
-                stroke="var(--chart-dot-stroke)"
-                strokeWidth="1.2"
-              />
-            </svg>
-
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500">
-              <span
-                className="whitespace-nowrap truncate"
-                title={
-                  yestFullTherm > 0
-                    ? `Hier à la même heure (00h00 → ${currentParisTimeLabel}) : ${yestSameHourTherm.toFixed(1)} kWh · Journée complète hier : ${yestFullTherm.toFixed(1)} kWh`
-                    : undefined
-                }
-              >
-                Hier {currentParisTimeLabel} :{' '}
-                {yestSameHourTherm > 0 || yestFullTherm > 0
-                  ? `${yestSameHourTherm.toFixed(1)} kWh`
-                  : '—'}
-              </span>
-              <span className="whitespace-nowrap shrink-0">
-                Gain air :{' '}
-                {(
-                  state.telemetry.dailyFreeAirKwh * state.tariff.currentPriceEurPerKwh
-                ).toFixed(2)}{' '}
-                €
-              </span>
-            </div>
-          </div>
+            );
+          })()}
         </div>
 
         {/* KPI 3: Performance aujourd'hui (COP) */}
