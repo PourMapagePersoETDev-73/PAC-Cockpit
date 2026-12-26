@@ -54,6 +54,50 @@ function readAppPackageVersion(): string {
   }
 }
 
+let cachedModDate: { label: string; computedAtMs: number } | null = null;
+function readLastModifiedDateLabel(): string {
+  const now = Date.now();
+  if (cachedModDate && now - cachedModDate.computedAtMs < 60_000) {
+    return cachedModDate.label;
+  }
+  const cwd = process.cwd();
+  let maxMtimeMs = 0;
+  const walk = (target: string, depth: number) => {
+    if (depth > 4) return;
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(target);
+    } catch {
+      return;
+    }
+    if (stat.isDirectory()) {
+      const base = path.basename(target);
+      if (base === 'node_modules' || base === 'dist' || base === '.git' || base === 'public') return;
+      try {
+        for (const entry of fs.readdirSync(target)) {
+          walk(path.join(target, entry), depth + 1);
+        }
+      } catch {
+        // ignore
+      }
+    } else if (stat.isFile()) {
+      if (stat.mtimeMs > maxMtimeMs) maxMtimeMs = stat.mtimeMs;
+    }
+  };
+  for (const rel of ['src', 'server', 'server.ts', 'index.html', 'package.json']) {
+    walk(path.join(cwd, rel), 0);
+  }
+  const date = maxMtimeMs > 0 ? new Date(maxMtimeMs) : new Date();
+  const formatted = new Intl.DateTimeFormat('fr-FR', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Europe/Paris',
+  }).format(date);
+  cachedModDate = { label: formatted, computedAtMs: now };
+  return formatted;
+}
+
 function formatDisplayVersion(rawVer: string): string {
   const clean = rawVer.replace(/^[vV]/, '').trim();
   const parts = clean.split('.');
@@ -479,6 +523,13 @@ async function startServer() {
   });
 
   // Weather forecast proxy for La Biolle (73410, Savoie) via Open-Meteo (20 min cache)
+  interface FutureWeatherDay {
+    dateIso: string;
+    tempMin: number | null;
+    tempMax: number | null;
+    tempMean: number | null;
+    hourlyTemps: Array<number | null>;
+  }
   interface WeatherCachePayload {
     city: string;
     source: string;
@@ -487,6 +538,7 @@ async function startServer() {
     hourlyCodes: Array<number | null>;
     tempMin: number | null;
     tempMax: number | null;
+    futureDays: FutureWeatherDay[];
     fetchedAt: string;
     stale?: boolean;
   }
@@ -507,7 +559,7 @@ async function startServer() {
       const url =
         'https://api.open-meteo.com/v1/forecast?latitude=45.7556&longitude=5.9286' +
         '&hourly=temperature_2m,weather_code&daily=temperature_2m_min,temperature_2m_max' +
-        '&timezone=Europe%2FParis&forecast_days=2';
+        '&timezone=Europe%2FParis&forecast_days=7';
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 7000);
       const upstream = await fetch(url, { signal: controller.signal });
@@ -522,16 +574,26 @@ async function startServer() {
       const times = raw.hourly?.time ?? [];
       const temps = raw.hourly?.temperature_2m ?? [];
       const codes = raw.hourly?.weather_code ?? [];
+      const dayHourlyMap = new Map<string, Array<number | null>>();
       const hourlyTemps: Array<number | null> = new Array(24).fill(null);
       const hourlyCodes: Array<number | null> = new Array(24).fill(null);
       for (let i = 0; i < times.length; i++) {
         const tStr = String(times[i] ?? '');
-        if (!tStr.startsWith(`${todayParis}T`)) continue;
+        if (tStr.length < 13) continue;
+        const dayKey = tStr.slice(0, 10);
         const hh = Number.parseInt(tStr.slice(11, 13), 10);
-        if (Number.isFinite(hh) && hh >= 0 && hh < 24) {
-          const tv = temps[i];
+        if (!Number.isFinite(hh) || hh < 0 || hh >= 24) continue;
+        const tv = temps[i];
+        const cleanT = typeof tv === 'number' && Number.isFinite(tv) ? Math.round(tv * 10) / 10 : null;
+        let arr = dayHourlyMap.get(dayKey);
+        if (!arr) {
+          arr = new Array(24).fill(null);
+          dayHourlyMap.set(dayKey, arr);
+        }
+        arr[hh] = cleanT;
+        if (dayKey === todayParis) {
           const cv = codes[i];
-          hourlyTemps[hh] = typeof tv === 'number' && Number.isFinite(tv) ? Math.round(tv * 10) / 10 : null;
+          hourlyTemps[hh] = cleanT;
           hourlyCodes[hh] = typeof cv === 'number' && Number.isFinite(cv) ? cv : null;
         }
       }
@@ -546,6 +608,35 @@ async function startServer() {
           ? Math.round(raw.daily.temperature_2m_max[dIdx]! * 10) / 10
           : null;
 
+      const futureDays: FutureWeatherDay[] = [];
+      for (let i = 0; i < dTimes.length; i++) {
+        const dKey = dTimes[i];
+        if (!dKey || dKey <= todayParis) continue;
+        const hArr = dayHourlyMap.get(dKey) ?? new Array<number | null>(24).fill(null);
+        const validH = hArr.filter((x): x is number => x !== null);
+        const fMin =
+          typeof raw.daily?.temperature_2m_min?.[i] === 'number'
+            ? Math.round(raw.daily.temperature_2m_min[i]! * 10) / 10
+            : null;
+        const fMax =
+          typeof raw.daily?.temperature_2m_max?.[i] === 'number'
+            ? Math.round(raw.daily.temperature_2m_max[i]! * 10) / 10
+            : null;
+        const fMean =
+          validH.length > 0
+            ? Math.round((validH.reduce((s, v) => s + v, 0) / validH.length) * 10) / 10
+            : fMin !== null && fMax !== null
+            ? Math.round(((fMin + fMax) / 2) * 10) / 10
+            : null;
+        futureDays.push({
+          dateIso: dKey,
+          tempMin: fMin,
+          tempMax: fMax,
+          tempMean: fMean,
+          hourlyTemps: hArr,
+        });
+      }
+
       const payload: WeatherCachePayload = {
         city: 'La Biolle (73410)',
         source: 'Open-Meteo',
@@ -554,6 +645,7 @@ async function startServer() {
         hourlyCodes,
         tempMin,
         tempMax,
+        futureDays,
         fetchedAt: new Date().toISOString(),
       };
       laBiolleWeatherCache = { data: payload, expiresAt: now + 20 * 60_000 };
@@ -1043,6 +1135,7 @@ async function startServer() {
     const payload: SystemVersionInfo = {
       version,
       displayVersion: formatDisplayVersion(version),
+      lastModifiedDate: readLastModifiedDateLabel(),
       gitAvailable: gitInfo.gitAvailable,
       hasGitRemote: gitInfo.hasGitRemote,
       repoSlug: gitInfo.repoSlug ?? envRepo,

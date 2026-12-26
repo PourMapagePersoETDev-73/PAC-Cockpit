@@ -13,6 +13,7 @@ interface UpdateModalProps {
   open: boolean;
   onClose: () => void;
   appVersion: string;
+  versionDate?: string;
   staticMode?: boolean;
   onSyncData: () => Promise<void>;
 }
@@ -58,6 +59,7 @@ export function UpdateModal({
   open,
   onClose,
   appVersion,
+  versionDate,
   staticMode = false,
   onSyncData,
 }: UpdateModalProps) {
@@ -268,6 +270,7 @@ export function UpdateModal({
             <div className="flex items-center justify-between">
               <span className="font-semibold text-slate-900">
                 Version installée : {appVersion}
+                {versionDate ? ` · ${versionDate}` : ''}
               </span>
               <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">
                 Lecture seule active

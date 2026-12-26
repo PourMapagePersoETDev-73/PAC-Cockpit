@@ -4,6 +4,8 @@ import {
   ArrowRight,
   BarChart3,
   CalendarPlus,
+  ChevronLeft,
+  ChevronRight,
   Cloud,
   Compass,
   Droplets,
@@ -25,7 +27,9 @@ import {
 } from 'lucide-react';
 import type { DayZoneArchive, EcodanState, ZoneStatRegime } from '../shared/types.ts';
 import type {
+  ComputedDay,
   ConsumptionGoals,
+  DayEntry,
   EntriesMap,
   GoalMetric,
   GoalPeriod,
@@ -35,6 +39,7 @@ import type {
 import {
   addDaysIso,
   analyzePeriodBudget,
+  computeDay,
   computeDayExtra,
   computeSeasonEquivGaz,
   daysInMonth,
@@ -465,9 +470,17 @@ export function DashboardView({
     hourlyTemps: Array<number | null>;
     tempMin: number | null;
     tempMax: number | null;
+    futureDays: Array<{
+      dateIso: string;
+      tempMin: number | null;
+      tempMax: number | null;
+      tempMean: number | null;
+      hourlyTemps: Array<number | null>;
+    }>;
     fetchedAt: string;
     stale?: boolean;
   } | null>(null);
+  const [recapOffset, setRecapOffset] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -481,6 +494,13 @@ export function DashboardView({
           hourlyTemps?: Array<number | null>;
           tempMin?: number | null;
           tempMax?: number | null;
+          futureDays?: Array<{
+            dateIso?: string;
+            tempMin?: number | null;
+            tempMax?: number | null;
+            tempMean?: number | null;
+            hourlyTemps?: Array<number | null>;
+          }>;
           fetchedAt?: string;
           stale?: boolean;
         };
@@ -491,6 +511,17 @@ export function DashboardView({
           hourlyTemps: data.hourlyTemps,
           tempMin: typeof data.tempMin === 'number' ? data.tempMin : null,
           tempMax: typeof data.tempMax === 'number' ? data.tempMax : null,
+          futureDays: Array.isArray(data.futureDays)
+            ? data.futureDays
+                .filter((d): d is NonNullable<typeof d> & { dateIso: string } => typeof d?.dateIso === 'string')
+                .map((d) => ({
+                  dateIso: d.dateIso,
+                  tempMin: typeof d.tempMin === 'number' ? d.tempMin : null,
+                  tempMax: typeof d.tempMax === 'number' ? d.tempMax : null,
+                  tempMean: typeof d.tempMean === 'number' ? d.tempMean : null,
+                  hourlyTemps: Array.isArray(d.hourlyTemps) ? d.hourlyTemps : new Array(24).fill(null),
+                }))
+            : [],
           fetchedAt: data.fetchedAt || new Date().toISOString(),
           stale: data.stale,
         });
@@ -1336,6 +1367,11 @@ export function DashboardView({
       summerEcsOnlyHours,
       usedEdfHistory,
       avgTariff,
+      ecsDailyElec,
+      ecsCop,
+      basePacElecForTemp,
+      copForTemp,
+      priceForHour,
     };
   }, [
     state.telemetry.dailyElecKwh,
@@ -1355,6 +1391,164 @@ export function DashboardView({
     poolTodayKwh,
     poolCfg.startHour,
     poolCfg.endHour,
+  ]);
+
+  // Recap card: "Aujourd’hui (EDF) vs références (€)" with past/future navigation
+  const maxFutureOffset = Math.max(0, Math.min(6, weatherForecast?.futureDays.length ?? 0));
+  const minPastOffset = useMemo(() => {
+    const todayIso = getParisTodayYmd();
+    const diff = diffDaysIso(todayIso, reference.params.start);
+    return Math.min(-7, Math.max(-180, -Math.max(1, diff)));
+  }, [reference.params.start]);
+
+  const recapDayData = useMemo(() => {
+    const todayIso = getParisTodayYmd();
+    const safeOffset = Math.max(minPastOffset, Math.min(maxFutureOffset, recapOffset));
+    const targetIso = addDaysIso(todayIso, safeOffset);
+
+    const makeEmptyEntry = (): DayEntry => ({
+      temp: null,
+      pac_conso: null,
+      pac_prod: null,
+      cop_aff: null,
+      edf_kwh: null,
+      edf_eur: null,
+      gaz_kwh: null,
+      remarque: null,
+    });
+
+    let title = 'Aujourd’hui (EDF) vs réf.';
+    let legendLabel = 'Jour J (extrap.)';
+    let badgeText = 'Extrap. 24h';
+    let badgeTone: 'sky' | 'amber' | 'slate' = 'sky';
+    let computed: ComputedDay;
+    let isProjected = false;
+    let displayTemp: number | null = null;
+
+    if (safeOffset === 0) {
+      const validTodayTemps = todayOut24
+        .map((t, h) => (h <= currentParisHour ? t : forecastOut24[h] ?? t))
+        .filter((x): x is number => x !== null && Number.isFinite(x));
+      displayTemp =
+        validTodayTemps.length > 0
+          ? validTodayTemps.reduce((s, v) => s + v, 0) / validTodayTemps.length
+          : state.telemetry.outdoorTemp;
+      const extrapEntry: DayEntry = {
+        temp: displayTemp,
+        pac_conso: dayForecast.pacElec24h,
+        pac_prod: dayForecast.pacTherm24h,
+        cop_aff: dayForecast.pacCop24h,
+        edf_kwh: dayForecast.totalElec24h,
+        edf_eur: dayForecast.totalCost24h + reference.params.abo,
+        gaz_kwh: null,
+        remarque: null,
+      };
+      computed = computeDay(reference, targetIso, extrapEntry);
+      isProjected = true;
+      badgeText = dayForecast.hasWeatherRem ? 'Extrap. 24h · Météo' : 'Extrap. 24h';
+      badgeTone = 'sky';
+    } else if (safeOffset > 0) {
+      const fw = weatherForecast?.futureDays.find((d) => d.dateIso === targetIso) ?? null;
+      const targetMonth = Number.parseInt(targetIso.slice(5, 7), 10);
+      const poolMonthOn =
+        poolCfg.activeStartMonth <= poolCfg.activeEndMonth
+          ? targetMonth >= poolCfg.activeStartMonth && targetMonth <= poolCfg.activeEndMonth
+          : targetMonth >= poolCfg.activeStartMonth || targetMonth <= poolCfg.activeEndMonth;
+      const futurePoolActive =
+        poolCfg.enabled && poolMonthOn && poolCfg.powerW > 0 && poolDailyHours > 0;
+      const futurePoolKwh = futurePoolActive ? (poolCfg.powerW / 1000) * poolDailyHours : 0;
+
+      if (fw) {
+        const fallbackT = fw.tempMean ?? state.telemetry.outdoorTemp;
+        let pacElec = 0;
+        let pacTherm = 0;
+        let pacCost = 0;
+        for (let h = 0; h < 24; h++) {
+          const tH = fw.hourlyTemps[h] ?? fallbackT;
+          const isPoolH = futurePoolActive && poolRunsAtHour(h) && tH >= 12;
+          const isWarmH = tH >= 16;
+          const hElec =
+            isWarmH || isPoolH
+              ? dayForecast.ecsDailyElec / 24
+              : Math.max(dayForecast.ecsDailyElec / 24, Math.min(6.5, dayForecast.basePacElecForTemp(tH)));
+          const hCop = isWarmH || isPoolH ? dayForecast.ecsCop : dayForecast.copForTemp(tH);
+          pacElec += hElec;
+          pacTherm += hElec * hCop;
+          pacCost += hElec * dayForecast.priceForHour(h);
+        }
+        const totalElec = pacElec + dayForecast.maisonBaseKwh + futurePoolKwh;
+        const totalCost = pacCost + (dayForecast.maisonBaseKwh + futurePoolKwh) * dayForecast.avgTariff;
+        displayTemp = fw.tempMean;
+        const predEntry: DayEntry = {
+          temp: displayTemp,
+          pac_conso: pacElec,
+          pac_prod: pacTherm,
+          cop_aff: pacElec > 0.1 ? pacTherm / pacElec : null,
+          edf_kwh: totalElec,
+          edf_eur: totalCost + reference.params.abo,
+          gaz_kwh: null,
+          remarque: null,
+        };
+        computed = computeDay(reference, targetIso, predEntry);
+      } else {
+        computed = computeDay(reference, targetIso, makeEmptyEntry());
+      }
+      isProjected = true;
+      title = safeOffset === 1 ? 'Demain (prév.) vs réf.' : `J+${safeOffset} (prév.) vs réf.`;
+      legendLabel = `J+${safeOffset} (prév.)`;
+      badgeText = fw ? 'Prévision météo' : 'Réf. seule';
+      badgeTone = 'amber';
+    } else {
+      const existing = suiviModel.days.find((d) => d.date === targetIso);
+      const rawEntry = entries[targetIso] ?? makeEmptyEntry();
+      computed = existing ?? computeDay(reference, targetIso, rawEntry);
+      displayTemp = computed.entry.temp;
+      title = safeOffset === -1 ? 'Hier (EDF) vs réf.' : `${fmtShortDateFr(targetIso)} vs réf.`;
+      legendLabel = 'Réel (EDF)';
+      badgeText = computed.depense !== null ? 'Relevé réel' : 'Sans saisie EDF';
+      badgeTone = 'slate';
+    }
+
+    const refBaseline = computed.ref_mean ?? computed.ref_n1;
+    const deltaEur =
+      computed.depense !== null && refBaseline !== null ? refBaseline - computed.depense : null;
+    const deltaPct =
+      deltaEur !== null && refBaseline && refBaseline > 0 ? (deltaEur / refBaseline) * 100 : null;
+
+    return {
+      offset: safeOffset,
+      dateIso: targetIso,
+      title,
+      legendLabel,
+      badgeText,
+      badgeTone,
+      computed,
+      isProjected,
+      displayTemp,
+      refBaseline,
+      deltaEur,
+      deltaPct,
+    };
+  }, [
+    recapOffset,
+    minPastOffset,
+    maxFutureOffset,
+    todayOut24,
+    forecastOut24,
+    currentParisHour,
+    state.telemetry.outdoorTemp,
+    dayForecast,
+    reference,
+    weatherForecast?.futureDays,
+    poolCfg.activeStartMonth,
+    poolCfg.activeEndMonth,
+    poolCfg.enabled,
+    poolCfg.powerW,
+    poolCfg.startHour,
+    poolCfg.endHour,
+    poolDailyHours,
+    suiviModel.days,
+    entries,
   ]);
 
   return (
@@ -1549,7 +1743,7 @@ export function DashboardView({
                         ? `Pompe piscine comptée dans la prévision (+${frNum(poolTodayKwh, 1)} kWh · ${poolDailyHours} h à ${poolCfg.powerW} W). Cliquez pour régler.`
                         : !poolCfg.enabled
                         ? 'Pompe piscine désactivée. Cliquez pour activer/régler.'
-                        : `Pompe piscine hors saison aujourd’hui (programmée ${poolSeasonTxt}, ${poolCfg.powerW} W). Cliquez pour régler.`
+                        : `Pompe piscine actuellement arrêtée (programmée active ${poolSeasonTxt}, ${poolCfg.powerW} W). Cliquez pour régler.`
                     }
                     className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                       poolActiveToday
@@ -1566,7 +1760,7 @@ export function DashboardView({
                       ? `Piscine ON (+${frNum(poolTodayKwh, 1)} kWh)`
                       : !poolCfg.enabled
                       ? 'Piscine désactivée'
-                      : `Piscine OFF (${poolSeasonTxt})`}
+                      : `Piscine OFF · active ${poolSeasonTxt}`}
                     <SlidersHorizontal className="w-2.5 h-2.5 opacity-75 shrink-0" />
                   </button>
                 </div>
@@ -1642,171 +1836,290 @@ export function DashboardView({
           })()}
         </div>
 
-        {/* KPI 3: Performance aujourd'hui (COP) */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-3">
-          <div className="space-y-2">
+        {/* Column 3: Stacked compact Performance (COP) + Puissance active instantanée */}
+        <div className="flex flex-col gap-3 min-w-0">
+          {/* KPI 3 (compact 1/2 height): Performance aujourd'hui (COP) */}
+          <div className="flex-1 bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-col justify-between gap-1.5 min-w-0">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-500">
+              <span className="text-[11px] font-semibold text-slate-500 truncate">
                 Performance aujourd’hui (COP)
               </span>
-              <Gauge className="w-4 h-4 text-emerald-600 shrink-0" />
+              <Gauge className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             </div>
+
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-[26px] 2xl:text-3xl font-mono font-semibold tabular-nums text-emerald-600">
+              <span className="text-2xl font-mono font-semibold tabular-nums text-emerald-600 leading-none">
                 {dailyCop > 0 ? dailyCop.toFixed(2) : '—'}
               </span>
               {yestSameHourCop > 0 && (
                 <span
                   title={`COP hier à ${currentParisTimeLabel} : ${yestSameHourCop.toFixed(2)} (journée complète hier : ${yestFullCop.toFixed(2)})`}
-                  className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md ${
+                  className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded whitespace-nowrap ${
                     copDelta >= 0
                       ? 'bg-emerald-50 text-emerald-700'
                       : 'bg-amber-50 text-amber-700'
                   }`}
                 >
                   {copDelta >= 0 ? '+' : ''}
-                  {copDelta.toFixed(2)} vs hier {currentParisTimeLabel}
+                  {copDelta.toFixed(2)} vs hier
+                </span>
+              )}
+            </div>
+
+            <svg viewBox="0 0 220 30" className="w-full h-7 overflow-visible" aria-hidden="true">
+              <defs>
+                <linearGradient id="dashCopGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#10B981" stopOpacity="0.28" />
+                  <stop offset="100%" stopColor="#10B981" stopOpacity="0" />
+                </linearGradient>
+              </defs>
+              <g transform="scale(1, 0.68)">
+                {copSpark.remainingLine && (
+                  <polyline
+                    points={copSpark.remainingLine}
+                    fill="none"
+                    stroke="#94A3B8"
+                    strokeOpacity="0.55"
+                    strokeWidth="2.4"
+                    strokeDasharray="4 3"
+                    strokeLinecap="round"
+                  />
+                )}
+                <polygon points={copSpark.elapsedArea} fill="url(#dashCopGrad)" />
+                <polyline
+                  points={copSpark.elapsedLine}
+                  fill="none"
+                  stroke="#10B981"
+                  strokeWidth="2.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <circle
+                  cx={copSpark.lastX}
+                  cy={copSpark.lastY}
+                  r="3.2"
+                  fill="#10B981"
+                  stroke="var(--chart-dot-stroke)"
+                  strokeWidth="1.2"
+                />
+              </g>
+            </svg>
+
+            <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10.5px] font-mono tabular-nums text-slate-500">
+              <span title="SCOP glissant sur les 15 derniers jours">
+                SCOP 15j : {state.telemetry.seasonalCop.toFixed(2)}
+              </span>
+              <span title="Écart entre température Départ et Retour d’eau (1 K = 1 °C d’écart)">
+                ΔT : {state.telemetry.deltaTK.toFixed(1)} K
+              </span>
+            </div>
+          </div>
+
+          {/* KPI 4 (compact 1/2 height): Puissance active instantanée */}
+          <div className="flex-1 bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-col justify-between gap-1.5 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-500 truncate">
+                Puissance active instantanée
+              </span>
+              <Activity className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+            </div>
+
+            <div className="flex items-center justify-between gap-1 whitespace-nowrap">
+              <div className="flex items-baseline">
+                <span className="text-xl font-mono font-semibold tabular-nums text-sky-600 leading-none">
+                  {(state.telemetry.electricalPowerW / 1000).toFixed(2)}
+                </span>
+                <span className="text-xs font-mono font-medium text-sky-600 ml-0.5">kW</span>
+              </div>
+              <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+              <div className="flex items-baseline">
+                <span className="text-xl font-mono font-semibold tabular-nums text-amber-600 leading-none">
+                  {(state.telemetry.thermalPowerW / 1000).toFixed(2)}
+                </span>
+                <span className="text-xs font-mono font-medium text-amber-600 ml-0.5">kW</span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 text-[10.5px]">
+              <span className="font-mono font-semibold tabular-nums text-emerald-600 whitespace-nowrap">
+                COP inst. : {state.telemetry.instantCop > 0 ? state.telemetry.instantCop.toFixed(2) : '—'}
+              </span>
+              <span className="font-medium text-slate-700 truncate">
+                {operationModeLabel(state.operationMode)}
+              </span>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-1.5 text-[10px] font-mono tabular-nums">
+                <span className="text-slate-500 whitespace-nowrap">
+                  Act. {observedMinutes > 0 ? `${activeDayPct}% (${activeHoursInt}h${String(activeMinsRem).padStart(2, '0')})` : '—'}
+                </span>
+                <span
+                  title={pacHealth.title}
+                  className={`inline-flex items-center gap-1 font-sans font-semibold whitespace-nowrap ${pacHealth.textCls}`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${pacHealth.dotCls}`} />
+                  {pacHealth.label}
+                </span>
+              </div>
+              <svg viewBox="0 0 200 6" className="w-full h-1.5 rounded-full overflow-hidden" aria-hidden="true">
+                <rect x={0} y={0} width={200} height={6} rx={3} fill="#E2E8F0" />
+                <rect
+                  x={0}
+                  y={0}
+                  width={observedMinutes > 0 ? Math.max(activeDayPct > 0 ? 6 : 0, Math.min(200, activeDayPct * 2)) : 0}
+                  height={6}
+                  rx={3}
+                  fill={pacHealth.barHex}
+                />
+              </svg>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('mirror_wifi')}
+              title="Ouvrir le diagnostic signal Wi-Fi"
+              className="w-full pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[10.5px] font-mono tabular-nums text-slate-500 hover:opacity-85 transition-opacity"
+            >
+              <span className={`inline-flex items-center gap-1 font-sans font-semibold ${wifiTone.textCls}`}>
+                <svg viewBox="0 0 20 14" className="w-3.5 h-3 shrink-0" aria-hidden="true">
+                  {[4, 6.5, 9, 11.5, 14].map((barH, idx) => (
+                    <rect
+                      key={idx}
+                      x={idx * 4}
+                      y={14 - barH}
+                      width={2.6}
+                      height={barH}
+                      rx={0.8}
+                      fill={idx < wifiBarsActive ? wifiTone.hex : '#64748B'}
+                      opacity={idx < wifiBarsActive ? 1 : 0.3}
+                    />
+                  ))}
+                </svg>
+                Wi-Fi {wifiTone.label}
+              </span>
+              <span>
+                {wifi ? `${wifi.rssiDbm} dBm · ${wifi.qualityPct}%` : 'Non mesuré'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Column 4: Aujourd’hui (EDF) vs références (€) with past/future navigation */}
+        <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col justify-between gap-2 min-w-0">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-xs font-semibold text-slate-800 truncate" title={recapDayData.title}>
+                {recapDayData.title}
+              </span>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setRecapOffset((v) => Math.max(minPastOffset, v - 1))}
+                  disabled={recapDayData.offset <= minPastOffset}
+                  aria-label="Jour précédent"
+                  title="Jour précédent"
+                  className="p-1 rounded-md border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                {recapDayData.offset !== 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setRecapOffset(0)}
+                    title="Revenir à aujourd’hui (extrapolation)"
+                    className="px-1.5 py-0.5 rounded-md border border-sky-200 bg-sky-50 text-[10px] font-mono font-semibold text-sky-700 hover:bg-sky-100 transition-colors"
+                  >
+                    J
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setRecapOffset((v) => Math.min(maxFutureOffset, v + 1))}
+                  disabled={recapDayData.offset >= maxFutureOffset}
+                  aria-label="Jour suivant"
+                  title={
+                    maxFutureOffset > 0
+                      ? 'Jour suivant (prévision météo)'
+                      : 'Prévisions météo indisponibles'
+                  }
+                  className="p-1 rounded-md border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5 text-[10.5px] min-w-0">
+                <span className="font-mono text-slate-600 whitespace-nowrap">
+                  {fmtShortDateFr(recapDayData.dateIso)}
+                </span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold whitespace-nowrap ${
+                    recapDayData.badgeTone === 'sky'
+                      ? 'bg-sky-50 text-sky-700'
+                      : recapDayData.badgeTone === 'amber'
+                      ? 'bg-amber-50 text-amber-700'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {recapDayData.badgeText}
+                </span>
+              </div>
+              {recapDayData.deltaEur !== null && (
+                <span
+                  title="Écart entre la référence (moyenne N-1/N-2/N-3) et la dépense EDF du jour (abonnement inclus)"
+                  className={`font-mono text-[10.5px] font-semibold tabular-nums px-1.5 py-0.5 rounded whitespace-nowrap ${
+                    recapDayData.deltaEur >= 0
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : 'bg-amber-50 text-amber-700'
+                  }`}
+                >
+                  {recapDayData.deltaEur >= 0 ? '−' : '+'}
+                  {frNum(Math.abs(recapDayData.deltaEur), 2)} €
+                  {recapDayData.deltaPct !== null
+                    ? ` (${recapDayData.deltaEur >= 0 ? '−' : '+'}${Math.round(Math.abs(recapDayData.deltaPct))}%)`
+                    : ''}
                 </span>
               )}
             </div>
           </div>
 
-          <svg viewBox="0 0 220 44" className="w-full h-11 overflow-visible" aria-hidden="true">
-            <defs>
-              <linearGradient id="dashCopGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#10B981" stopOpacity="0.28" />
-                <stop offset="100%" stopColor="#10B981" stopOpacity="0" />
-              </linearGradient>
-            </defs>
-            {copSpark.remainingLine && (
-              <polyline
-                points={copSpark.remainingLine}
-                fill="none"
-                stroke="#94A3B8"
-                strokeOpacity="0.55"
-                strokeWidth="2"
-                strokeDasharray="4 3"
-                strokeLinecap="round"
+          <div className="min-w-0 flex-1 flex items-center">
+            <div className="w-full">
+              <DayComparisonChart
+                day={recapDayData.computed}
+                model={suiviModel}
+                compact
+                todayLabel={recapDayData.legendLabel}
               />
-            )}
-            <polygon points={copSpark.elapsedArea} fill="url(#dashCopGrad)" />
-            <polyline
-              points={copSpark.elapsedLine}
-              fill="none"
-              stroke="#10B981"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <circle
-              cx={copSpark.lastX}
-              cy={copSpark.lastY}
-              r="3"
-              fill="#10B981"
-              stroke="var(--chart-dot-stroke)"
-              strokeWidth="1.2"
-            />
-          </svg>
-
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
-            <span title="SCOP glissant sur les 15 derniers jours">
-              SCOP 15j : {state.telemetry.seasonalCop.toFixed(2)}
-            </span>
-            <span title="Écart entre température Départ et Retour d’eau (1 K = 1 °C d’écart)">
-              ΔT : {state.telemetry.deltaTK.toFixed(1)} K
-            </span>
-          </div>
-        </div>
-
-        {/* KPI 4: Puissance active instantanée */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-3">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-500">
-                Puissance active instantanée
-              </span>
-              <Activity className="w-4 h-4 text-sky-600 shrink-0" />
             </div>
-            <div className="flex items-center justify-between gap-1.5 whitespace-nowrap">
-              <div className="flex items-baseline">
-                <span className="text-[26px] 2xl:text-3xl font-mono font-semibold tabular-nums text-sky-600">
-                  {(state.telemetry.electricalPowerW / 1000).toFixed(2)}
-                </span>
-                <span className="text-sm font-mono font-medium text-sky-600 ml-0.5">kW</span>
-              </div>
-              <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
-              <div className="flex items-baseline">
-                <span className="text-[26px] 2xl:text-3xl font-mono font-semibold tabular-nums text-amber-600">
-                  {(state.telemetry.thermalPowerW / 1000).toFixed(2)}
-                </span>
-                <span className="text-sm font-mono font-medium text-amber-600 ml-0.5">kW</span>
-              </div>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-mono font-semibold tabular-nums text-emerald-600">
-                COP instantané :{' '}
-                {state.telemetry.instantCop > 0 ? state.telemetry.instantCop.toFixed(2) : '—'}
-              </span>
-              <span className="text-[11px] font-medium text-slate-700 truncate">
-                {operationModeLabel(state.operationMode)}
-              </span>
-            </div>
-          </div>
-
-          <div className="space-y-1.5 py-1">
-            <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
-              <span className="text-slate-500">
-                Activité{' '}
-                {observedMinutes > 0
-                  ? `${activeDayPct}% (${activeHoursInt}h${String(activeMinsRem).padStart(2, '0')})`
-                  : '—'}
-              </span>
-              <span
-                title={pacHealth.title}
-                className={`inline-flex items-center gap-1.5 font-sans font-semibold ${pacHealth.textCls}`}
-              >
-                <span className={`w-2 h-2 rounded-full shrink-0 ${pacHealth.dotCls}`} />
-                Santé PAC : {pacHealth.label}
-              </span>
-            </div>
-            <svg viewBox="0 0 200 8" className="w-full h-2 rounded-full overflow-hidden" aria-hidden="true">
-              <rect x={0} y={0} width={200} height={8} rx={4} fill="#E2E8F0" />
-              <rect
-                x={0}
-                y={0}
-                width={observedMinutes > 0 ? Math.max(activeDayPct > 0 ? 6 : 0, Math.min(200, activeDayPct * 2)) : 0}
-                height={8}
-                rx={4}
-                fill={pacHealth.barHex}
-              />
-            </svg>
           </div>
 
           <button
             type="button"
-            onClick={() => onNavigate('mirror_wifi')}
-            title="Ouvrir le diagnostic signal Wi-Fi"
-            className="w-full pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500 hover:opacity-85 transition-opacity"
+            onClick={() => {
+              if (recapDayData.offset <= 0) onSelectSuiviDate?.(recapDayData.dateIso);
+              onNavigate('suivi_entry');
+            }}
+            title={`Abonnement élec. inclus (${frNum(reference.params.abo, 2)} €/j) pour comparer à coût égal aux références gaz + élec. Cliquez pour ouvrir la saisie.`}
+            className="w-full pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[10.5px] font-mono tabular-nums text-slate-500 hover:text-slate-900 transition-colors"
           >
-            <span className={`inline-flex items-center gap-1.5 font-sans font-semibold ${wifiTone.textCls}`}>
-              <svg viewBox="0 0 20 14" className="w-4 h-3.5 shrink-0" aria-hidden="true">
-                {[4, 6.5, 9, 11.5, 14].map((barH, idx) => (
-                  <rect
-                    key={idx}
-                    x={idx * 4}
-                    y={14 - barH}
-                    width={2.6}
-                    height={barH}
-                    rx={0.8}
-                    fill={idx < wifiBarsActive ? wifiTone.hex : '#64748B'}
-                    opacity={idx < wifiBarsActive ? 1 : 0.3}
-                  />
-                ))}
-              </svg>
-              Wi-Fi {wifiTone.label}
+            <span className="truncate">
+              EDF{' '}
+              <span className="font-semibold text-sky-600">
+                {recapDayData.computed.depense !== null
+                  ? `${recapDayData.isProjected ? '~' : ''}${frNum(recapDayData.computed.depense, 2)} €`
+                  : '—'}
+              </span>
+              {recapDayData.displayTemp !== null ? ` · ${frNum(recapDayData.displayTemp, 1)}°` : ''}
             </span>
-            <span>
-              {wifi ? `${wifi.rssiDbm} dBm · ${wifi.qualityPct}%` : 'Non mesuré'}
+            <span className="whitespace-nowrap shrink-0">
+              Réf.{' '}
+              <span className="font-semibold text-slate-700">
+                {recapDayData.refBaseline !== null ? `${frNum(recapDayData.refBaseline, 2)} €` : '—'}
+              </span>
             </span>
           </button>
         </div>

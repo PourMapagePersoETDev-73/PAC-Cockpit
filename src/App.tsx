@@ -228,7 +228,7 @@ const STORAGE_AUTO_EXCEL = 'suivi_pac_auto_excel_v1';
 
 const VALID_THEMES: ThemeId[] = ['clair', 'sombre', 'bleu', 'vert'];
 const SHARE_KEY_RE = /^[a-f0-9]{32}$/;
-const VERSION_DATE = '12 déc. 2026';
+const VERSION_DATE = '26 déc. 2026';
 
 function isMirrorTab(tab: NavTab): tab is MirrorSectionTab {
   return tab.startsWith('mirror_');
@@ -524,6 +524,7 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [appVersion, setAppVersion] = useState('V1.1');
+  const [versionDate, setVersionDate] = useState(VERSION_DATE);
   const [theme, setTheme] = useState<ThemeId>(() => {
     try {
       const saved = window.localStorage.getItem(THEME_STORAGE_KEY) as ThemeId | null;
@@ -888,6 +889,7 @@ export default function App() {
         })
         .then((info: SystemVersionInfo | null) => {
           if (info?.displayVersion) setAppVersion(info.displayVersion);
+          if (info?.lastModifiedDate) setVersionDate(info.lastModifiedDate);
         })
         .catch(() => {
           // fallback V1.1
@@ -2143,7 +2145,7 @@ export default function App() {
                 </span>
               </div>
               <div className="text-[11px] font-mono text-slate-500 leading-tight mt-0.5">
-                {VERSION_DATE}
+                {versionDate}
               </div>
             </div>
           </a>
@@ -2222,7 +2224,7 @@ export default function App() {
                     </span>
                   </div>
                   <div className="text-[11px] font-mono text-slate-500 leading-tight mt-0.5">
-                    {VERSION_DATE}
+                    {versionDate}
                   </div>
                 </div>
               </div>
@@ -3170,6 +3172,7 @@ export default function App() {
         open={updateModalOpen}
         onClose={() => setUpdateModalOpen(false)}
         appVersion={appVersion}
+        versionDate={versionDate}
         staticMode={staticMode}
         onSyncData={async () => {
           await fetchState(true);

@@ -111,10 +111,12 @@ export function DayComparisonChart({
   day,
   model,
   compact = false,
+  todayLabel = 'Aujourd’hui (EDF)',
 }: {
   day: ComputedDay | null;
   model: PacModel;
   compact?: boolean;
+  todayLabel?: string;
 }) {
   const expanded = useChartExpanded();
   const [tip, setTip] = useState<TooltipState | null>(null);
@@ -181,7 +183,7 @@ export function DayComparisonChart({
         {hasDepense && (
           <span className="flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: COLORS.pac }} />
-            Aujourd’hui (EDF)
+            {todayLabel}
           </span>
         )}
         <span className="flex items-center gap-1.5">

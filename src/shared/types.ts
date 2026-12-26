@@ -131,6 +131,7 @@ export type ThemeId = 'clair' | 'sombre' | 'bleu' | 'vert';
 export interface SystemVersionInfo {
   version: string;
   displayVersion: string;
+  lastModifiedDate?: string;
   gitAvailable: boolean;
   hasGitRemote: boolean;
   repoSlug: string | null;
