@@ -758,6 +758,7 @@ export function DashboardView({
   // --- Suivi PAC & N-1 indicators integrated into Dashboard ---
   const [dayCompMode, setDayCompMode] = useState<'extra' | 'refs'>('extra');
   const [recapCompMode, setRecapCompMode] = useState<'extra' | 'refs'>('extra');
+  const [hoveredRecapBar, setHoveredRecapBar] = useState<string | null>(null);
   const [goalPeriod, setGoalPeriod] = useState<GoalPeriod>('monthly');
   const [goalMetric, setGoalMetric] = useState<GoalMetric>('edf_eur');
   const [zoomedChart, setZoomedChart] = useState<
@@ -2029,35 +2030,209 @@ export function DashboardView({
 
         {/* Column 4: Aujourd’hui (EDF) vs références (€) with past/future navigation */}
         {(() => {
+          const dep = recapDayData.computed.depense;
+          const extra = recapDayData.extra;
           const hasRecapExtra = Boolean(
-            recapDayData.extra?.ready &&
-              (recapDayData.extra.histMatchedEur !== null ||
-                recapDayData.extra.n1AdjustedEur !== null)
+            extra?.ready && (extra.histMatchedEur !== null || extra.n1AdjustedEur !== null)
           );
           const effectiveRecapMode =
             recapCompMode === 'extra' && hasRecapExtra ? 'extra' : 'refs';
-          const activeDeltaEur =
-            effectiveRecapMode === 'extra' ? recapDayData.extraDeltaEur : recapDayData.deltaEur;
-          const activeDeltaPct =
-            effectiveRecapMode === 'extra' ? recapDayData.extraDeltaPct : recapDayData.deltaPct;
-          const activeDeltaTitle =
-            effectiveRecapMode === 'extra' && recapDayData.extra
-              ? recapDayData.extra.histMatchedEur !== null
-                ? `Écart vs moyenne de ${recapDayData.extra.histMatchedCount} j ${
-                    recapDayData.extra.histMatchedSource || 'N-1'
-                  } à ~${frNum(
-                    recapDayData.extra.histMatchedAvgTemp ?? recapDayData.extra.tempToday,
-                    1
-                  )} °C (abonnement inclus)`
-                : 'Écart vs N-1 corrigé à température égale (abonnement inclus)'
-              : 'Écart entre la référence (moyenne N-1/N-2/N-3) et la dépense EDF du jour (abonnement inclus)';
+
+          // Always compute both gain baselines: raw calendar N-1 (fallback Moy.) & equal-T° (~T°)
+          const calRefValue = recapDayData.computed.ref_n1 ?? recapDayData.computed.ref_mean;
+          const calRefLabel =
+            recapDayData.computed.ref_n1 !== null ? 'vs N-1' : 'vs moy.';
+          const calRefSub =
+            recapDayData.computed.ref_n1 !== null
+              ? `${frNum(recapDayData.computed.ref_n1, 2)} €${
+                  extra?.tempN1Ref !== null && extra?.tempN1Ref !== undefined
+                    ? ` · ${frNum(extra.tempN1Ref, 1)}°`
+                    : ''
+                }`
+              : recapDayData.computed.ref_mean !== null
+              ? `${frNum(recapDayData.computed.ref_mean, 2)} € · moy.`
+              : '—';
+          const calGainEur = dep !== null && calRefValue !== null ? calRefValue - dep : null;
+          const calGainPct =
+            calGainEur !== null && calRefValue && calRefValue > 0
+              ? (calGainEur / calRefValue) * 100
+              : null;
+
+          const tempRefValue = extra?.histMatchedEur ?? extra?.n1AdjustedEur ?? null;
+          const tempRefTempLabel =
+            extra && extra.histMatchedEur !== null
+              ? `~${frNum(extra.histMatchedAvgTemp ?? extra.tempToday, 1)}°`
+              : extra?.tempToday !== undefined
+              ? `${frNum(extra.tempToday, 1)}°`
+              : '';
+          const tempRefLabel =
+            extra && extra.histMatchedEur !== null ? `vs ${tempRefTempLabel}` : 'vs N-1 cor.';
+          const tempRefSub =
+            extra && extra.histMatchedEur !== null
+              ? `${frNum(extra.histMatchedEur, 2)} € · ${extra.histMatchedCount} j ${
+                  extra.histMatchedSource || 'N-1'
+                }`
+              : extra && extra.n1AdjustedEur !== null
+              ? `${frNum(extra.n1AdjustedEur, 2)} € · cor.`
+              : '—';
+          const tempGainEur = dep !== null && tempRefValue !== null ? tempRefValue - dep : null;
+          const tempGainPct =
+            tempGainEur !== null && tempRefValue && tempRefValue > 0
+              ? (tempGainEur / tempRefValue) * 100
+              : null;
+
+          interface RecapBar {
+            key: string;
+            label: string;
+            sub: string;
+            value: number;
+            barClass: string;
+            valueClass: string;
+            detail: string;
+            bold?: boolean;
+          }
+
+          const shortTodayLabel =
+            recapDayData.offset === 0
+              ? 'Jour J'
+              : recapDayData.offset > 0
+              ? `J+${recapDayData.offset}`
+              : 'Réel';
+          const todayTempSub =
+            recapDayData.displayTemp !== null ? `${frNum(recapDayData.displayTemp, 1)}°` : '—';
+
+          const bars: RecapBar[] = [];
+          if (effectiveRecapMode === 'extra' && extra) {
+            if (dep !== null) {
+              bars.push({
+                key: 'today',
+                label: shortTodayLabel,
+                sub: todayTempSub,
+                value: dep,
+                barClass: 'bg-teal-400',
+                valueClass: 'text-teal-600',
+                detail: `${recapDayData.legendLabel} : ${frNum(dep, 2)} € TTC (abo incl.)`,
+                bold: true,
+              });
+            }
+            if (extra.histMatchedEur !== null) {
+              bars.push({
+                key: 'hist',
+                label: `~${frNum(extra.histMatchedAvgTemp ?? extra.tempToday, 1)}°`,
+                sub: `${extra.histMatchedCount} j ${extra.histMatchedSource || 'N-1'}`,
+                value: extra.histMatchedEur,
+                barClass: 'bg-orange-400',
+                valueClass: 'text-slate-900',
+                detail:
+                  extra.histMatchedLabel ||
+                  `Moy. de ${extra.histMatchedCount} j à température égale`,
+                bold: true,
+              });
+            }
+            if (extra.n1AdjustedEur !== null) {
+              bars.push({
+                key: 'n1adj',
+                label: 'N-1 cor.',
+                sub:
+                  extra.tempN1Ref !== null
+                    ? `${frNum(extra.tempN1Ref, 1)}→${frNum(extra.tempToday, 1)}°`
+                    : todayTempSub,
+                value: extra.n1AdjustedEur,
+                barClass: 'bg-sky-400',
+                valueClass: 'text-slate-900',
+                detail:
+                  extra.extrapSourceLabel || 'Date calendaire N-1 corrigée à température égale',
+              });
+            }
+            if (recapDayData.computed.ref_n1 !== null) {
+              bars.push({
+                key: 'n1',
+                label: 'N-1',
+                sub:
+                  extra.tempN1Ref !== null ? `${frNum(extra.tempN1Ref, 1)}°` : 'Brut',
+                value: recapDayData.computed.ref_n1,
+                barClass: 'bg-indigo-400',
+                valueClass: 'text-slate-900',
+                detail: `Même date N-1 (gaz + élec. TTC)${
+                  extra.tempN1Ref !== null ? ` à ${frNum(extra.tempN1Ref, 1)} °C` : ''
+                }`,
+              });
+            }
+          } else {
+            if (dep !== null) {
+              bars.push({
+                key: 'today',
+                label: shortTodayLabel,
+                sub: todayTempSub,
+                value: dep,
+                barClass: 'bg-teal-400',
+                valueClass: 'text-teal-600',
+                detail: `${recapDayData.legendLabel} : ${frNum(dep, 2)} € TTC (abo incl.)`,
+                bold: true,
+              });
+            }
+            const refItems: Array<{ k: string; l: string; v: number | null; c: string; d: string }> = [
+              {
+                k: 'n1',
+                l: 'N-1',
+                v: recapDayData.computed.refs[0],
+                c: 'bg-indigo-400',
+                d: 'Même date N-1 (gaz + élec. TTC)',
+              },
+              {
+                k: 'n2',
+                l: 'N-2',
+                v: recapDayData.computed.refs[1],
+                c: 'bg-sky-400',
+                d: 'Même date N-2 (gaz + élec. TTC)',
+              },
+              {
+                k: 'n3',
+                l: 'N-3',
+                v: recapDayData.computed.refs[2],
+                c: 'bg-sky-400',
+                d: 'Même date N-3 (gaz + élec. TTC)',
+              },
+              {
+                k: 'mean',
+                l: 'Moy.',
+                v: recapDayData.computed.ref_mean,
+                c: 'bg-orange-400',
+                d: 'Moyenne des années de référence',
+              },
+            ];
+            for (const it of refItems) {
+              if (it.v !== null) {
+                bars.push({
+                  key: it.k,
+                  label: it.l,
+                  sub: 'Réf.',
+                  value: it.v,
+                  barClass: it.c,
+                  valueClass: 'text-slate-900',
+                  detail: it.d,
+                  bold: it.k === 'n1' || it.k === 'mean',
+                });
+              }
+            }
+          }
+
+          const maxVal = Math.max(
+            1,
+            ...bars.map((b) => b.value)
+          );
+          const scaleMax = Math.ceil((maxVal * 1.12) / 5) * 5;
+          const activeBar = hoveredRecapBar
+            ? bars.find((b) => b.key === hoveredRecapBar) ?? null
+            : null;
 
           return (
-            <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col justify-between gap-2 min-w-0">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-2.5 min-w-0">
+              {/* Row 1: Title + Prev/Today/Next */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-1.5">
                   <span
-                    className="text-xs font-semibold text-slate-800 truncate"
+                    className="text-xs font-semibold text-slate-900 truncate"
                     title={recapDayData.title}
                   >
                     {recapDayData.title}
@@ -2100,6 +2275,7 @@ export function DashboardView({
                   </div>
                 </div>
 
+                {/* Row 2: Date + badge + toggle */}
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <div className="flex items-center gap-1.5 text-[10.5px] min-w-0">
                     <span className="font-mono text-slate-600 whitespace-nowrap">
@@ -2117,33 +2293,7 @@ export function DashboardView({
                       {recapDayData.badgeText}
                     </span>
                   </div>
-                  {activeDeltaEur !== null && (
-                    <span
-                      title={activeDeltaTitle}
-                      className={`font-mono text-[10.5px] font-semibold tabular-nums px-1.5 py-0.5 rounded whitespace-nowrap ${
-                        activeDeltaEur >= 0
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-amber-50 text-amber-700'
-                      }`}
-                    >
-                      {activeDeltaEur >= 0 ? '−' : '+'}
-                      {frNum(Math.abs(activeDeltaEur), 2)} €
-                      {activeDeltaPct !== null
-                        ? ` (${activeDeltaEur >= 0 ? '−' : '+'}${Math.round(
-                            Math.abs(activeDeltaPct)
-                          )}%)`
-                        : ''}
-                    </span>
-                  )}
-                </div>
-
-                {hasRecapExtra && (
-                  <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5">
-                    <span className="text-[10px] text-slate-500 whitespace-nowrap">
-                      {effectiveRecapMode === 'extra'
-                        ? 'Réf. à T° égale'
-                        : 'Réf. calendaire'}
-                    </span>
+                  {hasRecapExtra && (
                     <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5 text-[10px] font-medium shrink-0">
                       <button
                         type="button"
@@ -2168,29 +2318,183 @@ export function DashboardView({
                         N-1/2/3
                       </button>
                     </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="min-w-0 flex-1 flex items-center">
-                <div className="w-full">
-                  {effectiveRecapMode === 'extra' && recapDayData.extra ? (
-                    <ExtraComparisonChart
-                      extra={recapDayData.extra}
-                      compact
-                      todayLabel={recapDayData.legendLabel}
-                    />
-                  ) : (
-                    <DayComparisonChart
-                      day={recapDayData.computed}
-                      model={suiviModel}
-                      compact
-                      todayLabel={recapDayData.legendLabel}
-                    />
                   )}
                 </div>
               </div>
 
+              {/* Gain summary strip: BOTH N-1 AND same-T° always visible */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <div
+                  title={`Gain estimé par rapport à la référence calendaire ${
+                    recapDayData.computed.ref_n1 !== null ? 'N-1' : 'moyenne N-1/2/3'
+                  } (TTC, abonnement inclus)`}
+                  className={`rounded-lg border px-2 py-1.5 min-w-0 ${
+                    calGainEur === null
+                      ? 'border-slate-200 bg-slate-50'
+                      : calGainEur >= 0
+                      ? 'border-emerald-200 bg-emerald-50'
+                      : 'border-amber-200 bg-amber-50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 text-[10px] text-slate-600">
+                    <span className="font-semibold truncate">{calRefLabel}</span>
+                    {calGainPct !== null && (
+                      <span
+                        className={`font-mono font-semibold tabular-nums shrink-0 ${
+                          calGainEur! >= 0 ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {calGainEur! >= 0 ? '−' : '+'}
+                        {Math.round(Math.abs(calGainPct))}%
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    className={`font-mono text-sm font-bold tabular-nums leading-tight mt-0.5 ${
+                      calGainEur === null
+                        ? 'text-slate-500'
+                        : calGainEur >= 0
+                        ? 'text-emerald-700'
+                        : 'text-amber-700'
+                    }`}
+                  >
+                    {calGainEur !== null
+                      ? `${calGainEur >= 0 ? '−' : '+'}${frNum(Math.abs(calGainEur), 2)} €`
+                      : '—'}
+                  </div>
+                  <div className="text-[9.5px] font-mono text-slate-500 truncate mt-0.5">
+                    {calRefSub}
+                  </div>
+                </div>
+
+                <div
+                  title="Gain estimé à température extérieure égale (TTC, abonnement inclus)"
+                  className={`rounded-lg border px-2 py-1.5 min-w-0 ${
+                    tempGainEur === null
+                      ? 'border-slate-200 bg-slate-50'
+                      : tempGainEur >= 0
+                      ? 'border-emerald-200 bg-emerald-50'
+                      : 'border-amber-200 bg-amber-50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 text-[10px] text-slate-600">
+                    <span className="font-semibold truncate">{tempRefLabel}</span>
+                    {tempGainPct !== null && (
+                      <span
+                        className={`font-mono font-semibold tabular-nums shrink-0 ${
+                          tempGainEur! >= 0 ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {tempGainEur! >= 0 ? '−' : '+'}
+                        {Math.round(Math.abs(tempGainPct))}%
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    className={`font-mono text-sm font-bold tabular-nums leading-tight mt-0.5 ${
+                      tempGainEur === null
+                        ? 'text-slate-500'
+                        : tempGainEur >= 0
+                        ? 'text-emerald-700'
+                        : 'text-amber-700'
+                    }`}
+                  >
+                    {tempGainEur !== null
+                      ? `${tempGainEur >= 0 ? '−' : '+'}${frNum(Math.abs(tempGainEur), 2)} €`
+                      : '—'}
+                  </div>
+                  <div className="text-[9.5px] font-mono text-slate-500 truncate mt-0.5">
+                    {tempRefSub}
+                  </div>
+                </div>
+              </div>
+
+              {/* Full-height crisp HTML/CSS bar chart (no SVG shrinking, zero wasted space) */}
+              {bars.length > 0 ? (
+                <div
+                  className="flex-1 min-h-[188px] flex flex-col justify-end pt-1"
+                  onMouseLeave={() => setHoveredRecapBar(null)}
+                >
+                  <div className="relative flex-1 min-h-[156px]">
+                    <div className="absolute inset-0 flex items-end gap-2 px-1 pt-6 border-b border-slate-200">
+                      {/* Subtle horizontal gridlines */}
+                      {[0.25, 0.5, 0.75, 1].map((frac) => (
+                        <div
+                          key={frac}
+                          className="pointer-events-none absolute inset-x-0 border-t border-dashed border-slate-100"
+                          style={{ bottom: `${frac * 82}%` }}
+                        />
+                      ))}
+                      {bars.map((b) => {
+                        const pctH = Math.max(8, Math.min(82, (b.value / scaleMax) * 82));
+                        const isHovered = hoveredRecapBar === b.key;
+                        const diff = dep !== null ? dep - b.value : null;
+                        return (
+                          <div
+                            key={b.key}
+                            onMouseEnter={() => setHoveredRecapBar(b.key)}
+                            title={`${b.label} (${b.sub}) : ${frNum(b.value, 2)} € · ${b.detail}${
+                              b.key !== 'today' && diff !== null
+                                ? ` · Écart ${frNum(diff, 2, true)} €`
+                                : ''
+                            }`}
+                            className="relative z-10 flex-1 h-full flex flex-col items-center justify-end gap-1 min-w-0 cursor-pointer"
+                          >
+                            <span
+                              className={`font-mono text-[11px] font-bold tabular-nums leading-none whitespace-nowrap ${b.valueClass}`}
+                            >
+                              {frNum(b.value, 2)} €
+                            </span>
+                            <div
+                              className={`w-full max-w-[46px] rounded-t-md transition-all duration-300 ${
+                                b.barClass
+                              } ${isHovered ? 'brightness-110 opacity-100' : 'opacity-95'}`}
+                              style={{ height: `${pctH}%` }}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* X labels */}
+                  <div className="flex items-start gap-2 px-1 pt-1.5">
+                    {bars.map((b) => (
+                      <div key={b.key} className="flex-1 min-w-0 text-center">
+                        <div
+                          className={`text-[10.5px] leading-tight truncate ${
+                            b.bold ? 'font-bold text-slate-900' : 'font-semibold text-slate-700'
+                          }`}
+                        >
+                          {b.label}
+                        </div>
+                        <div className="font-mono text-[9.5px] text-slate-500 leading-tight truncate mt-0.5">
+                          {b.sub}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Hover info line (zero overlap, fixed 1-line slot) */}
+                  <div className="mt-1 min-h-[14px] text-[10px] text-slate-500 truncate text-center">
+                    {activeBar
+                      ? `${activeBar.detail}${
+                          activeBar.key !== 'today' && dep !== null
+                            ? ` · ${frNum(dep - activeBar.value, 2, true)} €`
+                            : ''
+                        }`
+                      : effectiveRecapMode === 'extra'
+                      ? 'Survolez une barre pour voir le détail'
+                      : 'Comparaison calendaire directe (TTC)'}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex-1 min-h-[148px] flex items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 text-xs text-slate-500 px-3 text-center">
+                  Saisissez l’énergie EDF du jour pour afficher la comparaison.
+                </div>
+              )}
+
+              {/* Footer */}
               <button
                 type="button"
                 onClick={() => {
@@ -2206,11 +2510,8 @@ export function DashboardView({
                 <span className="truncate">
                   EDF{' '}
                   <span className="font-semibold text-sky-600">
-                    {recapDayData.computed.depense !== null
-                      ? `${recapDayData.isProjected ? '~' : ''}${frNum(
-                          recapDayData.computed.depense,
-                          2
-                        )} €`
+                    {dep !== null
+                      ? `${recapDayData.isProjected ? '~' : ''}${frNum(dep, 2)} €`
                       : '—'}
                   </span>
                   {recapDayData.displayTemp !== null

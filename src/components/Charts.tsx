@@ -2067,16 +2067,16 @@ export function ExtraComparisonChart({
     });
   }
 
-  const W = 520;
-  const H = 228;
-  const m = { l: 44, r: 14, t: 24, b: 38 };
+  const W = 400;
+  const H = 210;
+  const m = { l: 40, r: 10, t: 22, b: 36 };
   const pw = W - m.l - m.r;
   const ph = H - m.t - m.b;
 
   const yMax = niceMax(Math.max(...bars.map((b) => b.value)), 10);
   const yPos = (v: number) => m.t + ph - (v / yMax) * ph;
   const groupW = pw / bars.length;
-  const barW = Math.min(54, groupW * 0.48);
+  const barW = Math.min(58, groupW * 0.56);
 
   return (
     <div
@@ -2085,7 +2085,7 @@ export function ExtraComparisonChart({
     >
       <div
         className={`${
-          compact ? 'mb-1 gap-x-2.5 text-[10.5px]' : 'mb-2 gap-x-4 text-xs'
+          compact ? 'mb-1.5 gap-x-2.5 text-[11px]' : 'mb-2 gap-x-4 text-xs'
         } flex flex-wrap items-center gap-y-1 text-slate-600 shrink-0`}
       >
         {bars.map((b) => (
@@ -2107,7 +2107,7 @@ export function ExtraComparisonChart({
           expanded
             ? 'w-full flex-1 min-h-0 overflow-visible'
             : compact
-            ? 'w-full h-[168px] overflow-visible'
+            ? 'w-full h-[185px] overflow-visible'
             : 'w-full h-[220px] overflow-visible'
         }
       >
@@ -2118,10 +2118,10 @@ export function ExtraComparisonChart({
             <g key={idx}>
               <line x1={m.l} x2={W - m.r} y1={y} y2={y} stroke={COLORS.grid} strokeWidth={1} />
               <text
-                x={m.l - 6}
-                y={y + 3}
+                x={m.l - 5}
+                y={y + 3.5}
                 textAnchor="end"
-                fontSize={10}
+                fontSize={10.5}
                 fill={COLORS.axisText}
                 className="font-mono-num"
               >
@@ -2170,7 +2170,7 @@ export function ExtraComparisonChart({
                 y={yPos(b.value)}
                 width={barW}
                 height={barH}
-                rx={4}
+                rx={5}
                 fill={b.color}
                 initial={{ opacity: 0, scaleY: 0 }}
                 animate={{ opacity: 1, scaleY: 1 }}
@@ -2181,7 +2181,7 @@ export function ExtraComparisonChart({
                 x={cx}
                 y={yPos(b.value) - 6}
                 textAnchor="middle"
-                fontSize={11.5}
+                fontSize={12.5}
                 fontWeight={700}
                 fill={b.key === 'today' ? COLORS.pac : COLORS.navy}
                 className="font-mono-num"
@@ -2192,7 +2192,7 @@ export function ExtraComparisonChart({
                 x={cx}
                 y={H - 18}
                 textAnchor="middle"
-                fontSize={11}
+                fontSize={11.5}
                 fontWeight={600}
                 fill={COLORS.navy}
               >
@@ -2200,9 +2200,9 @@ export function ExtraComparisonChart({
               </text>
               <text
                 x={cx}
-                y={H - 5}
+                y={H - 4}
                 textAnchor="middle"
-                fontSize={9.5}
+                fontSize={10}
                 fill={COLORS.axisText}
                 className="font-mono-num"
               >
@@ -2212,7 +2212,7 @@ export function ExtraComparisonChart({
           );
         })}
       </svg>
-      <ChartTooltip tip={tip} width={520} />
+      <ChartTooltip tip={tip} width={400} />
     </div>
   );
 }
