@@ -1786,10 +1786,13 @@ export function DashboardView({
 
                   <div className="rounded-lg border border-slate-200/70 bg-white px-2.5 py-1.5 flex flex-col gap-0.5 min-w-0">
                     <span className="text-[10.5px] font-medium text-slate-500 whitespace-nowrap">
-                      Général élec.
+                      Général élec. (TTC)
                     </span>
-                    <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 whitespace-nowrap">
-                      ~{frNum(dayForecast.totalElec24h, 1)} kWh · ~{frNum(dayForecast.totalCost24h, 2)} €
+                    <span
+                      title={`Total 24h TTC abonnement élec. inclus (+${frNum(reference.params.abo, 2)} €/j)`}
+                      className="font-mono text-xs font-semibold tabular-nums text-slate-900 whitespace-nowrap"
+                    >
+                      ~{frNum(dayForecast.totalElec24h, 1)} kWh · ~{frNum(dayForecast.totalCost24h + reference.params.abo, 2)} €
                     </span>
                   </div>
                 </div>
@@ -2103,7 +2106,7 @@ export function DashboardView({
               if (recapDayData.offset <= 0) onSelectSuiviDate?.(recapDayData.dateIso);
               onNavigate('suivi_entry');
             }}
-            title={`Abonnement élec. inclus (${frNum(reference.params.abo, 2)} €/j) pour comparer à coût égal aux références gaz + élec. Cliquez pour ouvrir la saisie.`}
+            title={`Abonnement élec. inclus (+${frNum(reference.params.abo, 2)} €/j) pour comparer à coût égal aux références gaz + élec. Cliquez pour ouvrir la saisie.`}
             className="w-full pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[10.5px] font-mono tabular-nums text-slate-500 hover:text-slate-900 transition-colors"
           >
             <span className="truncate">
@@ -2115,12 +2118,11 @@ export function DashboardView({
               </span>
               {recapDayData.displayTemp !== null ? ` · ${frNum(recapDayData.displayTemp, 1)}°` : ''}
             </span>
-            <span className="whitespace-nowrap shrink-0">
-              Réf.{' '}
-              <span className="font-semibold text-slate-700">
-                {recapDayData.refBaseline !== null ? `${frNum(recapDayData.refBaseline, 2)} €` : '—'}
+            {reference.params.abo > 0 && (
+              <span className="text-[10px] text-slate-500 whitespace-nowrap shrink-0">
+                TTC (abo incl.)
               </span>
-            </span>
+            )}
           </button>
         </div>
       </div>

@@ -24,6 +24,7 @@ import {
   QrCode,
   RefreshCw,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   Table2,
   Thermometer,
@@ -228,7 +229,7 @@ const STORAGE_AUTO_EXCEL = 'suivi_pac_auto_excel_v1';
 
 const VALID_THEMES: ThemeId[] = ['clair', 'sombre', 'bleu', 'vert'];
 const SHARE_KEY_RE = /^[a-f0-9]{32}$/;
-const VERSION_DATE = '26 déc. 2026';
+const VERSION_DATE = '27 déc. 2026';
 
 function isMirrorTab(tab: NavTab): tab is MirrorSectionTab {
   return tab.startsWith('mirror_');
@@ -519,10 +520,43 @@ export default function App() {
   const isReadOnlyViewer =
     Boolean(sharedViewKey) || effectiveShareMode === 'light' || effectiveShareMode === 'full';
 
-  // Toujours démarrer sur Tableau de bord par défaut
-  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const isInsideMobilePreview = useMemo(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('mobilePreview') === '1';
+    } catch {
+      return false;
+    }
+  }, []);
+
+  // Toujours démarrer sur Tableau de bord par défaut (sauf dans l'aperçu smartphone)
+  const [activeTab, setActiveTab] = useState<NavTab>(() => {
+    try {
+      const qs = new URLSearchParams(window.location.search);
+      if (qs.get('mobilePreview') === '1') {
+        const reqTab = qs.get('tab') as NavTab | null;
+        if (reqTab && ALL_NAV_ITEMS.some((it) => it.id === reqTab)) return reqTab;
+      }
+    } catch {
+      // ignore
+    }
+    return 'dashboard';
+  });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
+  const [mobilePreviewWidth, setMobilePreviewWidth] = useState<360 | 390 | 430>(390);
+  const [mobilePreviewKind, setMobilePreviewKind] = useState<'app' | 'light'>('app');
+  const [mobilePreviewReloadKey, setMobilePreviewReloadKey] = useState(0);
+  const mobilePreviewIframeRef = useRef<HTMLIFrameElement | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobilePreviewOpen) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setMobilePreviewOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobilePreviewOpen]);
   const [appVersion, setAppVersion] = useState('V1.1');
   const [versionDate, setVersionDate] = useState(VERSION_DATE);
   const [theme, setTheme] = useState<ThemeId>(() => {
@@ -704,33 +738,33 @@ export default function App() {
     }
   }, [theme]);
 
-  // Persistance locale Suivi PAC (sauf en accès partagé invité pour ne pas altérer l'appareil tiers)
+  // Persistance locale Suivi PAC (sauf en accès partagé invité ou aperçu smartphone)
   useEffect(() => {
-    if (sharedViewKey) return;
+    if (sharedViewKey || isInsideMobilePreview) return;
     try {
       window.localStorage.setItem(STORAGE_ENTRIES, JSON.stringify(entries));
     } catch {
       // ignore quota
     }
-  }, [entries, sharedViewKey]);
+  }, [entries, sharedViewKey, isInsideMobilePreview]);
 
   useEffect(() => {
-    if (sharedViewKey) return;
+    if (sharedViewKey || isInsideMobilePreview) return;
     try {
       window.localStorage.setItem(STORAGE_REF, JSON.stringify(reference));
     } catch {
       // ignore quota
     }
-  }, [reference, sharedViewKey]);
+  }, [reference, sharedViewKey, isInsideMobilePreview]);
 
   useEffect(() => {
-    if (sharedViewKey) return;
+    if (sharedViewKey || isInsideMobilePreview) return;
     try {
       window.localStorage.setItem(STORAGE_GOALS, JSON.stringify(consumptionGoals));
     } catch {
       // ignore quota
     }
-  }, [consumptionGoals, sharedViewKey]);
+  }, [consumptionGoals, sharedViewKey, isInsideMobilePreview]);
 
   useEffect(() => {
     void getSavedExcelHandle().then((h) => {
@@ -877,7 +911,9 @@ export default function App() {
 
   useEffect(() => {
     document.title = 'PAC Cockpit';
-    void fetchState(false);
+    if (!isInsideMobilePreview) {
+      void fetchState(false);
+    }
     void hasQuickMelcloudVault()
       .then(setHasQuickMelcloud)
       .catch(() => {});
@@ -895,7 +931,99 @@ export default function App() {
           // fallback V1.1
         });
     }
-  }, [fetchState]);
+  }, [fetchState, isInsideMobilePreview]);
+
+  // Bridge parent <-> smartphone preview iframe (instant hydration, zero duplicate MELCloud fetch)
+  const sendMobilePreviewSnapshot = useCallback(() => {
+    const win = mobilePreviewIframeRef.current?.contentWindow;
+    if (!win || !state) return;
+    try {
+      win.postMessage(
+        {
+          type: 'ECODAN_PREVIEW_INIT',
+          payload: {
+            state,
+            theme,
+            activeTab,
+            entries,
+            reference,
+            consumptionGoals,
+            appVersion,
+            versionDate,
+          },
+        },
+        window.location.origin
+      );
+    } catch {
+      // ignore
+    }
+  }, [state, theme, activeTab, entries, reference, consumptionGoals, appVersion, versionDate]);
+
+  // Parent side: respond to preview ready pings and push updates
+  useEffect(() => {
+    if (isInsideMobilePreview || !mobilePreviewOpen) return;
+    const onMsg = (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin) return;
+      if (ev.data && ev.data.type === 'ECODAN_PREVIEW_READY') {
+        sendMobilePreviewSnapshot();
+      }
+    };
+    window.addEventListener('message', onMsg);
+    sendMobilePreviewSnapshot();
+    return () => window.removeEventListener('message', onMsg);
+  }, [isInsideMobilePreview, mobilePreviewOpen, sendMobilePreviewSnapshot]);
+
+  // Iframe side: request live snapshot from parent immediately (with fallback to API fetch)
+  useEffect(() => {
+    if (!isInsideMobilePreview) return;
+    let hydrated = false;
+    const onMsg = (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin) return;
+      if (!ev.data || ev.data.type !== 'ECODAN_PREVIEW_INIT' || !ev.data.payload) return;
+      const p = ev.data.payload as {
+        state?: EcodanState;
+        theme?: ThemeId;
+        entries?: EntriesMap;
+        reference?: ReferenceData;
+        consumptionGoals?: ConsumptionGoals;
+        appVersion?: string;
+        versionDate?: string;
+      };
+      hydrated = true;
+      if (p.state) {
+        setState(p.state);
+        setLoading(false);
+        setErrorMsg(null);
+        setShareRevokedError(null);
+      }
+      if (p.theme && VALID_THEMES.includes(p.theme)) setTheme(p.theme);
+      if (p.entries) setEntries(p.entries);
+      if (p.reference) setReference(p.reference);
+      if (p.consumptionGoals) setConsumptionGoals(p.consumptionGoals);
+      if (p.appVersion) setAppVersion(p.appVersion);
+      if (p.versionDate) setVersionDate(p.versionDate);
+    };
+    window.addEventListener('message', onMsg);
+    const pingParent = () => {
+      try {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({ type: 'ECODAN_PREVIEW_READY' }, window.location.origin);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    pingParent();
+    const retryTimer = window.setTimeout(pingParent, 200);
+    const fallbackTimer = window.setTimeout(() => {
+      if (!hydrated) void fetchState(false);
+    }, 1500);
+    return () => {
+      window.removeEventListener('message', onMsg);
+      window.clearTimeout(retryTimer);
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [isInsideMobilePreview, fetchState]);
 
   // Récupérer l'état du partage live côté propriétaire
   useEffect(() => {
@@ -2197,6 +2325,20 @@ export default function App() {
                     </button>
                   );
                 })}
+                {group.key === 'meta' && !isInsideMobilePreview && (
+                  <button
+                    type="button"
+                    data-active={mobilePreviewOpen ? 'true' : 'false'}
+                    onClick={() => {
+                      setMobilePreviewKind('app');
+                      setMobilePreviewOpen(true);
+                    }}
+                    className="sidebar-nav-item w-full flex items-center gap-2.5 px-2.5 py-1.5 text-[13px] font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Smartphone className="w-4 h-4 shrink-0" />
+                    <span className="truncate">Aperçu smartphone</span>
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -2297,158 +2439,282 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
         {/* Top Header */}
-        <header className="h-16 bg-white border-b border-slate-200 px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
-          <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
-            <button
-              type="button"
-              aria-label="Ouvrir le menu"
-              onClick={() => setMobileNavOpen(true)}
-              className="lg:hidden p-2 -ml-1 rounded-lg text-slate-600 hover:bg-slate-100 shrink-0"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-sm text-slate-500">
-                <span className="hidden xl:inline whitespace-nowrap">PAC Cockpit</span>
-                <span className="hidden xl:inline" aria-hidden="true">/</span>
-                <span className="font-semibold text-slate-900 truncate">{activeNavTitle}</span>
+        <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
+          {/* Mobile Header (< 640px): 2 clean non-overlapping rows */}
+          <div className="sm:hidden px-3 py-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  aria-label="Ouvrir le menu"
+                  onClick={() => setMobileNavOpen(true)}
+                  className="p-1.5 -ml-1 rounded-lg text-slate-600 hover:bg-slate-100 shrink-0"
+                >
+                  <Menu className="w-5 h-5" />
+                </button>
+                <span className="text-[15px] font-semibold text-slate-900 truncate">
+                  {activeNavTitle}
+                </span>
               </div>
-              <div className="text-[11px] font-mono tabular-nums text-slate-500 flex items-center gap-1.5 whitespace-nowrap">
-                <span className="xl:hidden">{parisCompactDate}</span>
-                <span className="hidden xl:inline capitalize">{parisFullDate}</span>
+
+              {state && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    aria-label="Actualiser les données"
+                    onClick={() => void fetchState(true)}
+                    disabled={syncing}
+                    className="inline-flex items-center justify-center w-9 h-9 text-sky-800 bg-sky-50 border border-sky-300 hover:bg-sky-100 rounded-lg transition-colors shrink-0"
+                  >
+                    <RefreshCw
+                      strokeWidth={2.25}
+                      className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`}
+                    />
+                  </button>
+                  {!isReadOnlyViewer && (
+                    <button
+                      type="button"
+                      disabled={state.readOnlyMode || saving}
+                      title={state.readOnlyMode ? 'Désactivé en mode lecture seule' : undefined}
+                      onClick={() => void sendControl({ power: !state.power })}
+                      className={`inline-flex items-center gap-1 h-9 px-2.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                        state.readOnlyMode
+                          ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                          : state.power
+                          ? 'bg-slate-900 text-white hover:bg-slate-800'
+                          : 'bg-sky-600 text-white hover:bg-sky-700'
+                      }`}
+                    >
+                      <Power className="w-3.5 h-3.5 shrink-0" />
+                      <span>PAC</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 min-w-0">
+              <div className="text-[11px] font-mono tabular-nums text-slate-500 flex items-center gap-1.5 min-w-0 truncate">
+                <span className="shrink-0">{parisCompactDate}</span>
                 {state && (
                   <>
                     <span aria-hidden="true">·</span>
                     <span className="font-semibold text-sky-700 shrink-0">
                       T° ext {state.telemetry.outdoorTemp.toFixed(1)} °C
                     </span>
-                    <span className="hidden 2xl:inline" aria-hidden="true">·</span>
-                    <span className="hidden 2xl:inline shrink-0">
-                      {state.tariff.plan === 'base'
-                        ? `Tarif Base (${state.tariff.basePriceEur.toFixed(4)} €)`
-                        : state.tariff.currentIsOffPeak
-                        ? 'HC'
-                        : 'HP'}
-                    </span>
                   </>
                 )}
               </div>
+
+              {state && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <ConnectionChainBadge
+                    connected={state.connection.connected && state.connection.source !== 'simulation'}
+                    connecting={quickConnecting || melcloudConnecting}
+                  />
+                  {!isReadOnlyViewer && (
+                    <button
+                      type="button"
+                      disabled={quickConnecting || melcloudConnecting || saving}
+                      onClick={() => {
+                        const isLive =
+                          state.connection.connected && state.connection.source !== 'simulation';
+                        if (isLive) {
+                          setActiveTab('connection');
+                        } else {
+                          void handleQuickConnectMelcloud();
+                        }
+                      }}
+                      aria-label={
+                        state.connection.connected && state.connection.source !== 'simulation'
+                          ? 'Compte MELCloud'
+                          : 'Connexion MELCloud'
+                      }
+                      className={`inline-flex items-center justify-center w-8 h-8 rounded-lg transition-colors shrink-0 disabled:opacity-75 ${
+                        state.connection.connected && state.connection.source !== 'simulation'
+                          ? activeTab === 'connection'
+                            ? 'bg-sky-700 text-white'
+                            : 'bg-sky-600 text-white hover:bg-sky-700'
+                          : activeTab === 'connection'
+                          ? 'bg-amber-950 text-white'
+                          : 'bg-amber-900 text-white hover:bg-amber-800'
+                      }`}
+                    >
+                      {!(
+                        state.connection.connected && state.connection.source !== 'simulation'
+                      ) && hasQuickMelcloud ? (
+                        <Zap className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <Link2 className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                    </button>
+                  )}
+                  {!isReadOnlyViewer && (
+                    <button
+                      type="button"
+                      onClick={() => setUpdateModalOpen(true)}
+                      aria-label={`Vérifier les mises à jour (${appVersion})`}
+                      className="inline-flex items-center justify-center w-8 h-8 text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors shrink-0"
+                    >
+                      <ArrowDownCircle className="w-3.5 h-3.5 text-sky-600" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Tablet & Desktop Header (>= 640px): single crisp row */}
+          <div className="hidden sm:flex h-16 px-6 lg:px-8 items-center justify-between gap-4">
+            <div className="flex items-center gap-4 min-w-0">
+              <button
+                type="button"
+                aria-label="Ouvrir le menu"
+                onClick={() => setMobileNavOpen(true)}
+                className="lg:hidden p-2 -ml-1 rounded-lg text-slate-600 hover:bg-slate-100 shrink-0"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-sm text-slate-500">
+                  <span className="hidden xl:inline whitespace-nowrap">PAC Cockpit</span>
+                  <span className="hidden xl:inline" aria-hidden="true">/</span>
+                  <span className="font-semibold text-slate-900 truncate">{activeNavTitle}</span>
+                </div>
+                <div className="text-[11px] font-mono tabular-nums text-slate-500 flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="xl:hidden">{parisCompactDate}</span>
+                  <span className="hidden xl:inline capitalize">{parisFullDate}</span>
+                  {state && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-semibold text-sky-700 shrink-0">
+                        T° ext {state.telemetry.outdoorTemp.toFixed(1)} °C
+                      </span>
+                      <span className="hidden 2xl:inline" aria-hidden="true">·</span>
+                      <span className="hidden 2xl:inline shrink-0">
+                        {state.tariff.plan === 'base'
+                          ? `Tarif Base (${state.tariff.basePriceEur.toFixed(4)} €)`
+                          : state.tariff.currentIsOffPeak
+                          ? 'HC'
+                          : 'HP'}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {state && (
+                <div className="flex items-center gap-2.5 pl-2 shrink-0">
+                  <ConnectionChainBadge
+                    connected={state.connection.connected && state.connection.source !== 'simulation'}
+                    connecting={quickConnecting || melcloudConnecting}
+                  />
+                  {!isReadOnlyViewer && (
+                    <button
+                      type="button"
+                      disabled={quickConnecting || melcloudConnecting || saving}
+                      onClick={() => {
+                        const isLive =
+                          state.connection.connected && state.connection.source !== 'simulation';
+                        if (isLive) {
+                          setActiveTab('connection');
+                        } else {
+                          void handleQuickConnectMelcloud();
+                        }
+                      }}
+                      title={
+                        state.connection.connected && state.connection.source !== 'simulation'
+                          ? 'Gérer le compte MELCloud'
+                          : hasQuickMelcloud
+                          ? 'Connexion directe en 1 clic à MELCloud'
+                          : 'Connecter votre compte MELCloud'
+                      }
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-75 ${
+                        state.connection.connected && state.connection.source !== 'simulation'
+                          ? activeTab === 'connection'
+                            ? 'bg-sky-700 text-white'
+                            : 'bg-sky-600 text-white hover:bg-sky-700'
+                          : activeTab === 'connection'
+                          ? 'bg-amber-950 text-white'
+                          : 'bg-amber-900 text-white hover:bg-amber-800'
+                      }`}
+                    >
+                      {!(
+                        state.connection.connected && state.connection.source !== 'simulation'
+                      ) && hasQuickMelcloud ? (
+                        <Zap className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <Link2 className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span className="hidden md:inline">
+                        {quickConnecting || melcloudConnecting
+                          ? 'Connexion…'
+                          : state.connection.connected && state.connection.source !== 'simulation'
+                          ? 'Compte MELCloud'
+                          : hasQuickMelcloud
+                          ? 'Connexion directe MELCloud'
+                          : 'Connexion MELCloud'}
+                      </span>
+                      <span className="md:hidden sr-only">
+                        {quickConnecting || melcloudConnecting
+                          ? 'Connexion en cours…'
+                          : state.connection.connected && state.connection.source !== 'simulation'
+                          ? 'Compte MELCloud'
+                          : 'Connexion MELCloud'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {state && (
-              <div className="flex items-center gap-2 sm:gap-2.5 pl-1 sm:pl-2 shrink-0">
-                <ConnectionChainBadge
-                  connected={state.connection.connected && state.connection.source !== 'simulation'}
-                  connecting={quickConnecting || melcloudConnecting}
-                />
+              <div className="flex items-center gap-2.5 shrink-0">
                 {!isReadOnlyViewer && (
                   <button
                     type="button"
-                    disabled={quickConnecting || melcloudConnecting || saving}
-                    onClick={() => {
-                      const isLive =
-                        state.connection.connected && state.connection.source !== 'simulation';
-                      if (isLive) {
-                        setActiveTab('connection');
-                      } else {
-                        void handleQuickConnectMelcloud();
-                      }
-                    }}
-                    title={
-                      state.connection.connected && state.connection.source !== 'simulation'
-                        ? 'Gérer le compte MELCloud'
-                        : hasQuickMelcloud
-                        ? 'Connexion directe en 1 clic à MELCloud'
-                        : 'Connecter votre compte MELCloud'
-                    }
-                    className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-75 ${
-                      state.connection.connected && state.connection.source !== 'simulation'
-                        ? activeTab === 'connection'
-                          ? 'bg-sky-700 text-white'
-                          : 'bg-sky-600 text-white hover:bg-sky-700'
-                        : activeTab === 'connection'
-                        ? 'bg-amber-950 text-white'
-                        : 'bg-amber-900 text-white hover:bg-amber-800'
+                    onClick={() => setUpdateModalOpen(true)}
+                    title={`Vérifier les mises à jour (${appVersion})`}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <ArrowDownCircle className="w-3.5 h-3.5 text-sky-600" />
+                    <span>MàJ</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Actualiser les données"
+                  onClick={() => void fetchState(true)}
+                  disabled={syncing}
+                  className="inline-flex items-center justify-center gap-2 h-10 px-3.5 text-xs font-semibold text-sky-800 bg-sky-50 border border-sky-300 hover:bg-sky-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  <RefreshCw
+                    strokeWidth={2.25}
+                    className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`}
+                  />
+                  <span>Actualiser</span>
+                </button>
+                {!isReadOnlyViewer && (
+                  <button
+                    type="button"
+                    disabled={state.readOnlyMode || saving}
+                    title={state.readOnlyMode ? 'Désactivé en mode lecture seule' : undefined}
+                    onClick={() => void sendControl({ power: !state.power })}
+                    className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                      state.readOnlyMode
+                        ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                        : state.power
+                        ? 'bg-slate-900 text-white hover:bg-slate-800'
+                        : 'bg-sky-600 text-white hover:bg-sky-700'
                     }`}
                   >
-                    {!(
-                      state.connection.connected && state.connection.source !== 'simulation'
-                    ) && hasQuickMelcloud ? (
-                      <Zap className="w-3.5 h-3.5 shrink-0" />
-                    ) : (
-                      <Link2 className="w-3.5 h-3.5 shrink-0" />
-                    )}
-                    <span className="hidden md:inline">
-                      {quickConnecting || melcloudConnecting
-                        ? 'Connexion…'
-                        : state.connection.connected && state.connection.source !== 'simulation'
-                        ? 'Compte MELCloud'
-                        : hasQuickMelcloud
-                        ? 'Connexion directe MELCloud'
-                        : 'Connexion MELCloud'}
-                    </span>
-                    <span className="md:hidden sr-only">
-                      {quickConnecting || melcloudConnecting
-                        ? 'Connexion en cours…'
-                        : state.connection.connected && state.connection.source !== 'simulation'
-                        ? 'Compte MELCloud'
-                        : 'Connexion MELCloud'}
-                    </span>
+                    <Power className="w-3.5 h-3.5" />
+                    <span>{state.power ? 'Arrêter la PAC' : 'Démarrer la PAC'}</span>
                   </button>
                 )}
               </div>
             )}
           </div>
-
-          {state && (
-            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-              {!isReadOnlyViewer && (
-                <button
-                  type="button"
-                  onClick={() => setUpdateModalOpen(true)}
-                  title={`Vérifier les mises à jour (${appVersion})`}
-                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                >
-                  <ArrowDownCircle className="w-3.5 h-3.5 text-sky-600" />
-                  <span className="hidden sm:inline">MàJ</span>
-                </button>
-              )}
-              <button
-                type="button"
-                aria-label="Actualiser les données"
-                onClick={() => void fetchState(true)}
-                disabled={syncing}
-                className="inline-flex items-center justify-center gap-2 w-10 h-10 sm:w-auto sm:h-10 sm:px-3.5 text-xs font-semibold text-sky-800 bg-sky-50 border border-sky-300 hover:bg-sky-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
-              >
-                <RefreshCw
-                  strokeWidth={2.25}
-                  className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`}
-                />
-                <span className="hidden sm:inline">Actualiser</span>
-              </button>
-              {!isReadOnlyViewer && (
-                <button
-                  type="button"
-                  disabled={state.readOnlyMode || saving}
-                  title={state.readOnlyMode ? 'Désactivé en mode lecture seule' : undefined}
-                  onClick={() => void sendControl({ power: !state.power })}
-                  className={`inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                    state.readOnlyMode
-                      ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
-                      : state.power
-                      ? 'bg-slate-900 text-white hover:bg-slate-800'
-                      : 'bg-sky-600 text-white hover:bg-sky-700'
-                  }`}
-                >
-                  <Power className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                  <span className="hidden sm:inline">
-                    {state.power ? 'Arrêter la PAC' : 'Démarrer la PAC'}
-                  </span>
-                  <span className="sm:hidden">PAC</span>
-                </button>
-              )}
-            </div>
-          )}
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1360px] w-full mx-auto space-y-6">
@@ -3178,6 +3444,120 @@ export default function App() {
           await fetchState(true);
         }}
       />
+
+      {mobilePreviewOpen && !isInsideMobilePreview && (() => {
+        const previewUrl =
+          mobilePreviewKind === 'light'
+            ? `${window.location.pathname}?share=light&mobilePreview=1`
+            : `${window.location.pathname}?mobilePreview=1&tab=${encodeURIComponent(activeTab)}`;
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex flex-col items-center justify-center p-3 sm:p-5 gap-3"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Prévisualisation smartphone"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setMobilePreviewOpen(false);
+            }}
+          >
+            {/* Preview toolbar */}
+            <div className="w-full max-w-[780px] flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-700/80 bg-slate-900/95 px-3 py-2 text-xs text-slate-200 shadow-xl">
+              <div className="flex items-center gap-2 font-semibold text-white">
+                <Smartphone className="w-4 h-4 text-sky-400 shrink-0" />
+                <span>Prévisualisation smartphone</span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex rounded-lg border border-slate-700 bg-slate-800 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setMobilePreviewKind('app')}
+                    className={`rounded-md px-2 py-1 font-medium transition-colors whitespace-nowrap ${
+                      mobilePreviewKind === 'app'
+                        ? 'bg-sky-600 text-white'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    App complète
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMobilePreviewKind('light')}
+                    className={`rounded-md px-2 py-1 font-medium transition-colors whitespace-nowrap ${
+                      mobilePreviewKind === 'light'
+                        ? 'bg-sky-600 text-white'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Light mobile
+                  </button>
+                </div>
+
+                <div className="inline-flex rounded-lg border border-slate-700 bg-slate-800 p-0.5 text-[11px] font-mono">
+                  {([360, 390, 430] as const).map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => setMobilePreviewWidth(w)}
+                      className={`rounded-md px-2 py-1 font-semibold transition-colors ${
+                        mobilePreviewWidth === w
+                          ? 'bg-slate-600 text-white'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {w}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setMobilePreviewReloadKey((k) => k + 1)}
+                  title="Recharger l’aperçu"
+                  className="p-1.5 rounded-lg border border-slate-700 bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 transition-colors"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobilePreviewOpen(false)}
+                  aria-label="Fermer la prévisualisation smartphone"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-700 hover:text-white transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Fermer</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Realistic phone frame hosting live responsive iframe */}
+            <div
+              className="relative flex flex-col items-center rounded-[2.4rem] border-[6px] border-slate-800 bg-slate-900 shadow-2xl overflow-hidden transition-[width] duration-200"
+              style={{
+                width: `min(calc(100vw - 24px), ${mobilePreviewWidth + 12}px)`,
+                height: 'min(calc(100vh - 108px), 844px)',
+              }}
+            >
+              <div className="w-full h-6 bg-slate-900 flex items-center justify-center shrink-0">
+                <div className="w-20 h-3 rounded-full bg-slate-800" />
+              </div>
+              <iframe
+                ref={mobilePreviewIframeRef}
+                key={`${mobilePreviewKind}-${mobilePreviewReloadKey}`}
+                src={previewUrl}
+                onLoad={sendMobilePreviewSnapshot}
+                title="Aperçu smartphone PAC Cockpit"
+                className={`w-full flex-1 border-0 ${
+                  theme === 'sombre' ? 'bg-[#0B1220]' : 'bg-[#F4F6F9]'
+                }`}
+              />
+              <div className="w-full h-4 bg-slate-900 flex items-center justify-center shrink-0">
+                <div className="w-24 h-1 rounded-full bg-slate-700" />
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
