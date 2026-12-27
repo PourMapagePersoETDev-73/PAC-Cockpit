@@ -2003,9 +2003,11 @@ export function PacShareHalfGauge({
 export function ExtraComparisonChart({
   extra,
   compact = false,
+  todayLabel = 'Aujourd’hui',
 }: {
   extra: DayExtraAnalysis;
   compact?: boolean;
+  todayLabel?: string;
 }) {
   const expanded = useChartExpanded();
   const [tip, setTip] = useState<TooltipState | null>(null);
@@ -2021,13 +2023,14 @@ export function ExtraComparisonChart({
     value: number;
     color: string;
     detail: string;
+    isPrimaryRef?: boolean;
   }
 
   const tLabel = `${frNum(extra.tempToday, 1)} °C`;
   const bars: ExtraBar[] = [
     {
       key: 'today',
-      label: 'Aujourd’hui',
+      label: todayLabel,
       sub: tLabel,
       value: extra.depenseToday,
       color: COLORS.pac,
@@ -2045,21 +2048,22 @@ export function ExtraComparisonChart({
           : `${extra.histMatchedCount} j ${extra.histMatchedSource || 'N-1'}`,
       value: extra.histMatchedEur,
       color: COLORS.gaz,
-      detail: extra.histMatchedLabel || `Journée à ~${tLabel}`,
+      detail: `${extra.histMatchedLabel || `Journée à ~${tLabel}`} · réf. T° égale`,
+      isPrimaryRef: true,
     });
   }
 
   if (extra.n1AdjustedEur !== null) {
     bars.push({
       key: 'n1adj',
-      label: `Extrapolé ${frNum(extra.tempToday, 1)}°`,
+      label: 'N-1 corrigé T°',
       sub:
         extra.tempN1Ref !== null
           ? `${frNum(extra.tempN1Ref, 1)}→${frNum(extra.tempToday, 1)}°`
           : tLabel,
       value: extra.n1AdjustedEur,
       color: COLORS.ref,
-      detail: extra.extrapSourceLabel || `Réf. N-1 ramenée à ${tLabel}`,
+      detail: extra.extrapSourceLabel || `Date calendaire N-1 corrigée à ${tLabel}`,
     });
   }
 
@@ -2081,12 +2085,17 @@ export function ExtraComparisonChart({
     >
       <div
         className={`${
-          compact ? 'mb-1 gap-x-3 text-[11px]' : 'mb-2 gap-x-4 text-xs'
+          compact ? 'mb-1 gap-x-2.5 text-[10.5px]' : 'mb-2 gap-x-4 text-xs'
         } flex flex-wrap items-center gap-y-1 text-slate-600 shrink-0`}
       >
         {bars.map((b) => (
-          <span key={b.key} className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs" style={{ backgroundColor: b.color }} />
+          <span
+            key={b.key}
+            className={`flex items-center gap-1.5 ${
+              b.isPrimaryRef ? 'font-semibold text-slate-800' : ''
+            }`}
+          >
+            <span className="h-2.5 w-2.5 rounded-xs shrink-0" style={{ backgroundColor: b.color }} />
             {b.label}
           </span>
         ))}
@@ -2145,7 +2154,7 @@ export function ExtraComparisonChart({
                     ...(b.key !== 'today' && pct !== null
                       ? [
                           {
-                            label: 'Écart aujourd’hui',
+                            label: todayLabel === 'Aujourd’hui' ? 'Écart aujourd’hui' : 'Écart vs réf.',
                             value: `${frNum(diff, 2, true)} € (${frNum(pct, 0, true)} %)`,
                             color: diff <= 0 ? COLORS.good : COLORS.bad,
                           },

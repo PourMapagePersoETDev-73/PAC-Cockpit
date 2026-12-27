@@ -757,6 +757,7 @@ export function DashboardView({
 
   // --- Suivi PAC & N-1 indicators integrated into Dashboard ---
   const [dayCompMode, setDayCompMode] = useState<'extra' | 'refs'>('extra');
+  const [recapCompMode, setRecapCompMode] = useState<'extra' | 'refs'>('extra');
   const [goalPeriod, setGoalPeriod] = useState<GoalPeriod>('monthly');
   const [goalMetric, setGoalMetric] = useState<GoalMetric>('edf_eur');
   const [zoomedChart, setZoomedChart] = useState<
@@ -1515,6 +1516,19 @@ export function DashboardView({
     const deltaPct =
       deltaEur !== null && refBaseline && refBaseline > 0 ? (deltaEur / refBaseline) * 100 : null;
 
+    const extra =
+      computed.depense !== null && computed.entry.temp !== null
+        ? computeDayExtra(reference, suiviModel, targetIso, computed.entry, computed, extraAboTtc)
+        : null;
+    const extraBaseline =
+      extra && extra.ready ? extra.histMatchedEur ?? extra.n1AdjustedEur : null;
+    const extraDeltaEur =
+      computed.depense !== null && extraBaseline !== null ? extraBaseline - computed.depense : null;
+    const extraDeltaPct =
+      extraDeltaEur !== null && extraBaseline && extraBaseline > 0
+        ? (extraDeltaEur / extraBaseline) * 100
+        : null;
+
     return {
       offset: safeOffset,
       dateIso: targetIso,
@@ -1528,6 +1542,10 @@ export function DashboardView({
       refBaseline,
       deltaEur,
       deltaPct,
+      extra,
+      extraBaseline,
+      extraDeltaEur,
+      extraDeltaPct,
     };
   }, [
     recapOffset,
@@ -1539,6 +1557,8 @@ export function DashboardView({
     state.telemetry.outdoorTemp,
     dayForecast,
     reference,
+    suiviModel,
+    extraAboTtc,
     weatherForecast?.futureDays,
     poolCfg.activeStartMonth,
     poolCfg.activeEndMonth,
@@ -1547,7 +1567,6 @@ export function DashboardView({
     poolCfg.startHour,
     poolCfg.endHour,
     poolDailyHours,
-    suiviModel.days,
     entries,
   ]);
 
@@ -2009,122 +2028,204 @@ export function DashboardView({
         </div>
 
         {/* Column 4: Aujourd’hui (EDF) vs références (€) with past/future navigation */}
-        <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col justify-between gap-2 min-w-0">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-1.5">
-              <span className="text-xs font-semibold text-slate-800 truncate" title={recapDayData.title}>
-                {recapDayData.title}
-              </span>
-              <div className="flex items-center gap-0.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setRecapOffset((v) => Math.max(minPastOffset, v - 1))}
-                  disabled={recapDayData.offset <= minPastOffset}
-                  aria-label="Jour précédent"
-                  title="Jour précédent"
-                  className="p-1 rounded-md border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                </button>
-                {recapDayData.offset !== 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setRecapOffset(0)}
-                    title="Revenir à aujourd’hui (extrapolation)"
-                    className="px-1.5 py-0.5 rounded-md border border-sky-200 bg-sky-50 text-[10px] font-mono font-semibold text-sky-700 hover:bg-sky-100 transition-colors"
-                  >
-                    J
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setRecapOffset((v) => Math.min(maxFutureOffset, v + 1))}
-                  disabled={recapDayData.offset >= maxFutureOffset}
-                  aria-label="Jour suivant"
-                  title={
-                    maxFutureOffset > 0
-                      ? 'Jour suivant (prévision météo)'
-                      : 'Prévisions météo indisponibles'
-                  }
-                  className="p-1 rounded-md border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
-                >
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
+        {(() => {
+          const hasRecapExtra = Boolean(
+            recapDayData.extra?.ready &&
+              (recapDayData.extra.histMatchedEur !== null ||
+                recapDayData.extra.n1AdjustedEur !== null)
+          );
+          const effectiveRecapMode =
+            recapCompMode === 'extra' && hasRecapExtra ? 'extra' : 'refs';
+          const activeDeltaEur =
+            effectiveRecapMode === 'extra' ? recapDayData.extraDeltaEur : recapDayData.deltaEur;
+          const activeDeltaPct =
+            effectiveRecapMode === 'extra' ? recapDayData.extraDeltaPct : recapDayData.deltaPct;
+          const activeDeltaTitle =
+            effectiveRecapMode === 'extra' && recapDayData.extra
+              ? recapDayData.extra.histMatchedEur !== null
+                ? `Écart vs moyenne de ${recapDayData.extra.histMatchedCount} j ${
+                    recapDayData.extra.histMatchedSource || 'N-1'
+                  } à ~${frNum(
+                    recapDayData.extra.histMatchedAvgTemp ?? recapDayData.extra.tempToday,
+                    1
+                  )} °C (abonnement inclus)`
+                : 'Écart vs N-1 corrigé à température égale (abonnement inclus)'
+              : 'Écart entre la référence (moyenne N-1/N-2/N-3) et la dépense EDF du jour (abonnement inclus)';
 
-            <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <div className="flex items-center gap-1.5 text-[10.5px] min-w-0">
-                <span className="font-mono text-slate-600 whitespace-nowrap">
-                  {fmtShortDateFr(recapDayData.dateIso)}
-                </span>
-                <span
-                  className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold whitespace-nowrap ${
-                    recapDayData.badgeTone === 'sky'
-                      ? 'bg-sky-50 text-sky-700'
-                      : recapDayData.badgeTone === 'amber'
-                      ? 'bg-amber-50 text-amber-700'
-                      : 'bg-slate-100 text-slate-600'
-                  }`}
-                >
-                  {recapDayData.badgeText}
-                </span>
+          return (
+            <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col justify-between gap-2 min-w-0">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span
+                    className="text-xs font-semibold text-slate-800 truncate"
+                    title={recapDayData.title}
+                  >
+                    {recapDayData.title}
+                  </span>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setRecapOffset((v) => Math.max(minPastOffset, v - 1))}
+                      disabled={recapDayData.offset <= minPastOffset}
+                      aria-label="Jour précédent"
+                      title="Jour précédent"
+                      className="p-1 rounded-md border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    {recapDayData.offset !== 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setRecapOffset(0)}
+                        title="Revenir à aujourd’hui (extrapolation)"
+                        className="px-1.5 py-0.5 rounded-md border border-sky-200 bg-sky-50 text-[10px] font-mono font-semibold text-sky-700 hover:bg-sky-100 transition-colors"
+                      >
+                        J
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setRecapOffset((v) => Math.min(maxFutureOffset, v + 1))}
+                      disabled={recapDayData.offset >= maxFutureOffset}
+                      aria-label="Jour suivant"
+                      title={
+                        maxFutureOffset > 0
+                          ? 'Jour suivant (prévision météo)'
+                          : 'Prévisions météo indisponibles'
+                      }
+                      className="p-1 rounded-md border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5 text-[10.5px] min-w-0">
+                    <span className="font-mono text-slate-600 whitespace-nowrap">
+                      {fmtShortDateFr(recapDayData.dateIso)}
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold whitespace-nowrap ${
+                        recapDayData.badgeTone === 'sky'
+                          ? 'bg-sky-50 text-sky-700'
+                          : recapDayData.badgeTone === 'amber'
+                          ? 'bg-amber-50 text-amber-700'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {recapDayData.badgeText}
+                    </span>
+                  </div>
+                  {activeDeltaEur !== null && (
+                    <span
+                      title={activeDeltaTitle}
+                      className={`font-mono text-[10.5px] font-semibold tabular-nums px-1.5 py-0.5 rounded whitespace-nowrap ${
+                        activeDeltaEur >= 0
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-amber-50 text-amber-700'
+                      }`}
+                    >
+                      {activeDeltaEur >= 0 ? '−' : '+'}
+                      {frNum(Math.abs(activeDeltaEur), 2)} €
+                      {activeDeltaPct !== null
+                        ? ` (${activeDeltaEur >= 0 ? '−' : '+'}${Math.round(
+                            Math.abs(activeDeltaPct)
+                          )}%)`
+                        : ''}
+                    </span>
+                  )}
+                </div>
+
+                {hasRecapExtra && (
+                  <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5">
+                    <span className="text-[10px] text-slate-500 whitespace-nowrap">
+                      {effectiveRecapMode === 'extra'
+                        ? 'Réf. à T° égale'
+                        : 'Réf. calendaire'}
+                    </span>
+                    <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5 text-[10px] font-medium shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setRecapCompMode('extra')}
+                        className={`rounded px-1.5 py-0.5 transition whitespace-nowrap ${
+                          effectiveRecapMode === 'extra'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        À T° =
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRecapCompMode('refs')}
+                        className={`rounded px-1.5 py-0.5 transition whitespace-nowrap ${
+                          effectiveRecapMode === 'refs'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        N-1/2/3
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
-              {recapDayData.deltaEur !== null && (
-                <span
-                  title="Écart entre la référence (moyenne N-1/N-2/N-3) et la dépense EDF du jour (abonnement inclus)"
-                  className={`font-mono text-[10.5px] font-semibold tabular-nums px-1.5 py-0.5 rounded whitespace-nowrap ${
-                    recapDayData.deltaEur >= 0
-                      ? 'bg-emerald-50 text-emerald-700'
-                      : 'bg-amber-50 text-amber-700'
-                  }`}
-                >
-                  {recapDayData.deltaEur >= 0 ? '−' : '+'}
-                  {frNum(Math.abs(recapDayData.deltaEur), 2)} €
-                  {recapDayData.deltaPct !== null
-                    ? ` (${recapDayData.deltaEur >= 0 ? '−' : '+'}${Math.round(Math.abs(recapDayData.deltaPct))}%)`
+
+              <div className="min-w-0 flex-1 flex items-center">
+                <div className="w-full">
+                  {effectiveRecapMode === 'extra' && recapDayData.extra ? (
+                    <ExtraComparisonChart
+                      extra={recapDayData.extra}
+                      compact
+                      todayLabel={recapDayData.legendLabel}
+                    />
+                  ) : (
+                    <DayComparisonChart
+                      day={recapDayData.computed}
+                      model={suiviModel}
+                      compact
+                      todayLabel={recapDayData.legendLabel}
+                    />
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (recapDayData.offset <= 0) onSelectSuiviDate?.(recapDayData.dateIso);
+                  onNavigate('suivi_entry');
+                }}
+                title={`Abonnement élec. inclus (+${frNum(
+                  reference.params.abo,
+                  2
+                )} €/j) pour comparer à coût égal aux références gaz + élec. Cliquez pour ouvrir la saisie.`}
+                className="w-full pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[10.5px] font-mono tabular-nums text-slate-500 hover:text-slate-900 transition-colors"
+              >
+                <span className="truncate">
+                  EDF{' '}
+                  <span className="font-semibold text-sky-600">
+                    {recapDayData.computed.depense !== null
+                      ? `${recapDayData.isProjected ? '~' : ''}${frNum(
+                          recapDayData.computed.depense,
+                          2
+                        )} €`
+                      : '—'}
+                  </span>
+                  {recapDayData.displayTemp !== null
+                    ? ` · ${frNum(recapDayData.displayTemp, 1)}°`
                     : ''}
                 </span>
-              )}
+                {reference.params.abo > 0 && (
+                  <span className="text-[10px] text-slate-500 whitespace-nowrap shrink-0">
+                    TTC (abo incl.)
+                  </span>
+                )}
+              </button>
             </div>
-          </div>
-
-          <div className="min-w-0 flex-1 flex items-center">
-            <div className="w-full">
-              <DayComparisonChart
-                day={recapDayData.computed}
-                model={suiviModel}
-                compact
-                todayLabel={recapDayData.legendLabel}
-              />
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (recapDayData.offset <= 0) onSelectSuiviDate?.(recapDayData.dateIso);
-              onNavigate('suivi_entry');
-            }}
-            title={`Abonnement élec. inclus (+${frNum(reference.params.abo, 2)} €/j) pour comparer à coût égal aux références gaz + élec. Cliquez pour ouvrir la saisie.`}
-            className="w-full pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[10.5px] font-mono tabular-nums text-slate-500 hover:text-slate-900 transition-colors"
-          >
-            <span className="truncate">
-              EDF{' '}
-              <span className="font-semibold text-sky-600">
-                {recapDayData.computed.depense !== null
-                  ? `${recapDayData.isProjected ? '~' : ''}${frNum(recapDayData.computed.depense, 2)} €`
-                  : '—'}
-              </span>
-              {recapDayData.displayTemp !== null ? ` · ${frNum(recapDayData.displayTemp, 1)}°` : ''}
-            </span>
-            {reference.params.abo > 0 && (
-              <span className="text-[10px] text-slate-500 whitespace-nowrap shrink-0">
-                TTC (abo incl.)
-              </span>
-            )}
-          </button>
-        </div>
+          );
+        })()}
       </div>
 
       {/* Row 1.5: Indicateurs COP par régime (Z1, Z2, Z1+2, ECS) — Aujourd'hui, Moy. Hiver (chauffage), Moy. Été (hors chauffage) */}
