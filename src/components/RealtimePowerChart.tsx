@@ -75,8 +75,8 @@ export function RealtimePowerChart({ samples, compact = false }: RealtimePowerCh
           </span>
         </div>
         <div
-          className={`flex items-center font-mono tabular-nums text-slate-700 whitespace-nowrap ${
-            compact ? 'gap-2 text-[11px]' : 'gap-4 text-xs'
+          className={`flex flex-wrap items-center font-mono tabular-nums text-slate-700 ${
+            compact ? 'gap-x-1.5 gap-y-0.5 text-[11px]' : 'gap-x-3 gap-y-1 text-xs'
           }`}
         >
           <span>{activeSample.label}</span>

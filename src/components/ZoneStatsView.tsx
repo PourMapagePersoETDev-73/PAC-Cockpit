@@ -1042,46 +1042,46 @@ export function ZoneStatsView({ state, onFetchDay, onFetchHistory, onOpenOptimiz
 
           {!weekLoading && weekHistory && weekTotals && (
             <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <div className="text-xs text-slate-500">Consommation totale (7 jours)</div>
-                  <div className="text-2xl font-mono font-semibold tabular-nums text-slate-900 mt-1.5">
+              <div className="grid grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-4">
+                <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-5 min-w-0">
+                  <div className="text-[11px] sm:text-xs text-slate-500 leading-tight">Conso totale (7j)</div>
+                  <div className="text-lg sm:text-2xl font-mono font-semibold tabular-nums text-slate-900 mt-1 sm:mt-1.5 whitespace-nowrap">
                     {weekTotals.totalElec.toFixed(1)} kWh
                   </div>
-                  <div className="text-xs font-mono text-slate-500 mt-1.5">
+                  <div className="text-[10.5px] sm:text-xs font-mono text-slate-500 mt-1 sm:mt-1.5 leading-snug">
                     {weekTotals.totalCost.toFixed(2)} € · {weekTotals.totalTherm.toFixed(0)} kWh th.
                   </div>
                 </div>
-                <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <div className="text-xs text-slate-500">Temps actif &amp; Cycles (7 jours)</div>
-                  <div className="text-2xl font-mono font-semibold tabular-nums text-slate-900 mt-1.5">
+                <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-5 min-w-0">
+                  <div className="text-[11px] sm:text-xs text-slate-500 leading-tight">Temps actif (7j)</div>
+                  <div className="text-lg sm:text-2xl font-mono font-semibold tabular-nums text-slate-900 mt-1 sm:mt-1.5 whitespace-nowrap">
                     {formatDuration(weekTotals.activeMin)}
                   </div>
-                  <div className="text-xs font-mono text-slate-500 mt-1.5">
+                  <div className="text-[10.5px] sm:text-xs font-mono text-slate-500 mt-1 sm:mt-1.5 leading-snug">
                     {weekTotals.totalCycles} cycles · ECS {formatDuration(weekTotals.dhwMin)}
                   </div>
                 </div>
-                <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <div className="text-xs text-slate-500">SCOP 7 jours &amp; Météo</div>
-                  <div className="text-2xl font-mono font-semibold tabular-nums text-emerald-700 mt-1.5">
+                <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-5 min-w-0">
+                  <div className="text-[11px] sm:text-xs text-slate-500 leading-tight">SCOP 7j &amp; Météo</div>
+                  <div className="text-lg sm:text-2xl font-mono font-semibold tabular-nums text-emerald-700 mt-1 sm:mt-1.5 whitespace-nowrap">
                     {weekTotals.avgCop > 0 ? weekTotals.avgCop.toFixed(2) : '—'}
                   </div>
-                  <div className="text-xs font-mono text-slate-500 mt-1.5">
+                  <div className="text-[10.5px] sm:text-xs font-mono text-slate-500 mt-1 sm:mt-1.5 leading-snug">
                     T° ext moy.{' '}
                     {weekTotals.outdoorAvg !== null
                       ? `${weekTotals.outdoorAvg.toFixed(1)} °C`
                       : '—'}
                   </div>
                 </div>
-                <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <div className="text-xs text-slate-500">Part nette chauffage (7 jours)</div>
-                  <div className="text-xl font-mono font-semibold tabular-nums text-slate-900 mt-1.5">
+                <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-5 min-w-0">
+                  <div className="text-[11px] sm:text-xs text-slate-500 leading-tight">Part chauffage (7j)</div>
+                  <div className="text-base sm:text-xl font-mono font-semibold tabular-nums text-slate-900 mt-1 sm:mt-1.5 whitespace-nowrap">
                     <span className="text-sky-700">Z1 {weekTotals.z1SharePct.toFixed(0)}%</span>
-                    <span className="text-slate-300 mx-2">/</span>
+                    <span className="text-slate-300 mx-1 sm:mx-2">/</span>
                     <span className="text-amber-700">Z2 {weekTotals.z2SharePct.toFixed(0)}%</span>
                   </div>
-                  <div className="text-xs font-mono text-slate-500 mt-1.5">
-                    Solo Z1 {formatDuration(weekTotals.z1Min)} · Z2 {formatDuration(weekTotals.z2Min)} · Duo {formatDuration(weekTotals.bothMin)}
+                  <div className="text-[10.5px] sm:text-xs font-mono text-slate-500 mt-1 sm:mt-1.5 leading-snug">
+                    Z1 {formatDuration(weekTotals.z1Min)} · Z2 {formatDuration(weekTotals.z2Min)} · Duo {formatDuration(weekTotals.bothMin)}
                   </div>
                 </div>
               </div>

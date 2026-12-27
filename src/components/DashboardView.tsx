@@ -2150,7 +2150,7 @@ export function DashboardView({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
           {regimeCopSummary.cards.map((card) => {
             const hInt = Math.floor(card.todayMinutes / 60);
             const mRem = Math.round(card.todayMinutes % 60);
@@ -2172,22 +2172,24 @@ export function DashboardView({
             return (
               <div
                 key={card.regime}
-                className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col justify-between gap-2.5 overflow-hidden"
+                className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col justify-between gap-2.5 min-w-0"
               >
-                <div className="flex items-center justify-between gap-1.5 min-w-0">
-                  <div className="flex items-center gap-1.5 min-w-0">
+                <div className="flex items-center justify-between gap-2 min-w-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <span className={`w-2 h-2 rounded-xs shrink-0 ${card.dotCls}`} />
                     <span className="text-xs font-semibold text-slate-900 whitespace-nowrap">
                       {card.shortTitle}
                     </span>
                   </div>
-                  <span className="text-[10.5px] text-slate-500 truncate">{card.subtitle}</span>
+                  <span className="text-[10.5px] text-slate-500 truncate text-right min-w-0">
+                    {card.subtitle}
+                  </span>
                 </div>
 
-                <div className="flex items-baseline justify-between gap-2">
-                  <div className="flex items-baseline gap-1.5 min-w-0">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 min-w-0">
+                  <div className="flex items-baseline gap-1.5 shrink-0">
                     <span
-                      className={`text-2xl font-mono font-semibold tabular-nums whitespace-nowrap ${copColorCls(
+                      className={`text-2xl font-mono font-semibold tabular-nums whitespace-nowrap leading-none ${copColorCls(
                         card.todayCop
                       )}`}
                     >
@@ -2197,7 +2199,7 @@ export function DashboardView({
                       Auj.
                     </span>
                   </div>
-                  <span className="text-[10.5px] font-mono tabular-nums text-slate-500 whitespace-nowrap truncate">
+                  <span className="text-[10.5px] font-mono tabular-nums text-slate-500 whitespace-nowrap">
                     {durText
                       ? `${durText} · ${card.todayElecKwh.toFixed(1)} kWh`
                       : 'Inactif auj.'}
@@ -2243,7 +2245,7 @@ export function DashboardView({
                       )}
                     </div>
                     <div
-                      className={`text-xs font-mono font-semibold tabular-nums whitespace-nowrap ${
+                      className={`text-xs font-mono font-semibold tabular-nums truncate ${
                         card.regime === 'dhw'
                           ? copColorCls(card.summerCop)
                           : 'text-slate-400 font-sans font-medium text-[10.5px]'
@@ -3182,8 +3184,8 @@ export function DashboardView({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 flex items-baseline justify-between gap-1.5 min-w-0">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 flex items-baseline justify-between gap-2 sm:flex-col sm:items-start sm:gap-0.5 lg:flex-row lg:items-baseline lg:justify-between min-w-0">
                     <div className="min-w-0">
                       <div className="text-[10.5px] font-semibold text-slate-500 whitespace-nowrap">Actuelle</div>
                       <div className="text-[10px] font-mono text-slate-500 whitespace-nowrap truncate">
@@ -3197,7 +3199,7 @@ export function DashboardView({
                     </div>
                   </div>
 
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 flex items-baseline justify-between gap-1.5 min-w-0">
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 flex items-baseline justify-between gap-2 sm:flex-col sm:items-start sm:gap-0.5 lg:flex-row lg:items-baseline lg:justify-between min-w-0">
                     <div className="min-w-0">
                       <div className="text-[10.5px] font-semibold text-slate-500 whitespace-nowrap">Moy. auj.</div>
                       <div className="text-[10px] font-mono text-slate-500 whitespace-nowrap truncate">
@@ -3214,7 +3216,7 @@ export function DashboardView({
                     </div>
                   </div>
 
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 flex items-baseline justify-between gap-1.5 min-w-0">
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 flex items-baseline justify-between gap-2 sm:flex-col sm:items-start sm:gap-0.5 lg:flex-row lg:items-baseline lg:justify-between min-w-0">
                     <div className="min-w-0">
                       <div className="text-[10.5px] font-semibold text-slate-500 whitespace-nowrap">Moy. hier</div>
                       <div className="text-[10px] font-mono text-slate-500 whitespace-nowrap truncate">
@@ -3462,8 +3464,8 @@ export function DashboardView({
                   </svg>
                 </div>
 
-                <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
-                  <span className="text-slate-600 font-mono tabular-nums whitespace-nowrap">
+                <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
+                  <span className="text-slate-600 font-mono tabular-nums">
                     {yestAvg !== null
                       ? `Écart moyen : ${todayAvg - yestAvg >= 0 ? '+' : ''}${(todayAvg - yestAvg).toFixed(1)} °C vs hier`
                       : 'Comparaison complète dès J-1'}
@@ -4289,7 +4291,7 @@ export function DashboardView({
 
             {seasonEquivGaz.ready ? (
               <>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 space-y-0.5 min-w-0">
                     <div className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
                       Réel PAC ({seasonEquivGaz.daysCompared} j)
@@ -4386,7 +4388,7 @@ export function DashboardView({
               />
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 space-y-0.5 min-w-0">
                 <div className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">Total PAC (EDF)</div>
                 <div className="text-base font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">

@@ -2880,67 +2880,71 @@ export default function App() {
           {state && activeTab === 'realtime' && (
             <>
               {/* Primary 4-Column KPI Strip */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <div className="text-xs font-medium text-slate-500">
+              <div className="grid grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-4">
+                <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-5 min-w-0">
+                  <div className="text-[11px] sm:text-xs font-medium text-slate-500 leading-tight">
                     {state.connection.powerEstimatedFromEnergy
-                      ? 'Puissance électrique (est. / h)'
+                      ? 'Puissance élec. (est.)'
                       : 'Puissance électrique'}
                   </div>
-                  <div className="text-3xl font-mono font-semibold tabular-nums text-slate-900 mt-1.5">
+                  <div className="text-xl sm:text-3xl font-mono font-semibold tabular-nums text-slate-900 mt-1 sm:mt-1.5 whitespace-nowrap">
                     {state.telemetry.electricalPowerW} W
                   </div>
-                  <div className="text-xs text-slate-500 font-mono tabular-nums mt-2">
+                  <div className="text-[10.5px] sm:text-xs text-slate-500 font-mono tabular-nums mt-1 sm:mt-2 leading-snug">
                     {(
                       (state.telemetry.electricalPowerW / 1000) *
                       state.tariff.currentPriceEurPerKwh
                     ).toFixed(2)}{' '}
                     €/h ·{' '}
                     {state.tariff.plan === 'base'
-                      ? `Tarif Base (${state.tariff.basePriceEur.toFixed(4)} €)`
+                      ? `Base (${state.tariff.basePriceEur.toFixed(4)} €)`
                       : state.tariff.currentIsOffPeak
-                      ? 'Heures Creuses'
-                      : 'Heures Pleines'}
+                      ? 'HC'
+                      : 'HP'}
                   </div>
                 </div>
 
-                <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <div className="text-xs font-medium text-slate-500">
+                <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-5 min-w-0">
+                  <div className="text-[11px] sm:text-xs font-medium text-slate-500 leading-tight">
                     {state.connection.powerEstimatedFromEnergy
-                      ? 'Puissance thermique (est. / h)'
+                      ? 'Puissance therm. (est.)'
                       : 'Puissance thermique'}
                   </div>
-                  <div className="text-3xl font-mono font-semibold tabular-nums text-amber-700 mt-1.5">
+                  <div className="text-xl sm:text-3xl font-mono font-semibold tabular-nums text-amber-700 mt-1 sm:mt-1.5 whitespace-nowrap">
                     {(state.telemetry.thermalPowerW / 1000).toFixed(2)} kW
                   </div>
-                  <div className="text-xs text-slate-500 font-mono tabular-nums mt-2">
-                    Départ {state.zone1.flowTemp.toFixed(1)} °C · Retour {state.zone1.returnTemp.toFixed(1)} °C
+                  <div className="text-[10.5px] sm:text-xs text-slate-500 font-mono tabular-nums mt-1 sm:mt-2 leading-snug">
+                    Dép. {state.zone1.flowTemp.toFixed(1)}° · Ret. {state.zone1.returnTemp.toFixed(1)}°
                     {state.connection.flowTempEstimated ? ' (est.)' : ''}
                   </div>
                 </div>
 
-                <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <div className="text-xs font-medium text-slate-500">COP instantané</div>
-                  <div className="text-3xl font-mono font-semibold tabular-nums text-emerald-700 mt-1.5">
+                <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-5 min-w-0">
+                  <div className="text-[11px] sm:text-xs font-medium text-slate-500 leading-tight">
+                    COP instantané
+                  </div>
+                  <div className="text-xl sm:text-3xl font-mono font-semibold tabular-nums text-emerald-700 mt-1 sm:mt-1.5 whitespace-nowrap">
                     {state.telemetry.instantCop > 0 ? state.telemetry.instantCop.toFixed(2) : '—'}
                   </div>
-                  <div className="text-xs text-slate-500 font-mono tabular-nums mt-2">
+                  <div className="text-[10.5px] sm:text-xs text-slate-500 font-mono tabular-nums mt-1 sm:mt-2 leading-snug">
                     SCOP 15j {state.telemetry.seasonalCop.toFixed(2)} · ΔT {state.telemetry.deltaTK.toFixed(1)} K
                   </div>
                 </div>
 
-                <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <div className="text-xs font-medium text-slate-500">Aujourd’hui (depuis 00h00)</div>
-                  <div className="text-3xl font-mono font-semibold tabular-nums text-slate-900 mt-1.5">
+                <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-5 min-w-0">
+                  <div className="text-[11px] sm:text-xs font-medium text-slate-500 leading-tight">
+                    Aujourd’hui (00h→)
+                  </div>
+                  <div className="text-xl sm:text-3xl font-mono font-semibold tabular-nums text-slate-900 mt-1 sm:mt-1.5 whitespace-nowrap">
                     {state.telemetry.dailyElecKwh.toFixed(1)} kWh
                   </div>
-                  <div className="text-xs text-slate-500 font-mono tabular-nums mt-2">
-                    {state.telemetry.dailyCostEur.toFixed(2)} € aujourd’hui
+                  <div className="text-[10.5px] sm:text-xs text-slate-500 font-mono tabular-nums mt-1 sm:mt-2 leading-snug">
+                    {state.telemetry.dailyCostEur.toFixed(2)} €
                     {state.yesterdayHourlyHistory && state.yesterdayHourlyHistory.length > 0
                       ? ` · Hier ${state.yesterdayHourlyHistory
                           .reduce((a, p) => a + p.elecPeakKwh + p.elecOffPeakKwh, 0)
                           .toFixed(1)} kWh`
-                      : ` · ~${state.telemetry.monthlyProjectedEur.toFixed(0)} €/mois`}
+                      : ` · ~${state.telemetry.monthlyProjectedEur.toFixed(0)} €/m`}
                   </div>
                 </div>
               </div>

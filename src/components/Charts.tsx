@@ -50,21 +50,82 @@ interface TooltipState {
 function ChartTooltip({ tip, width }: { tip: TooltipState | null; width: number }) {
   if (!tip) return null;
   const effectiveW = tip.containerWidth ?? width;
-  const flipLeft = tip.x > effectiveW * 0.56;
+  const isPhone = typeof window !== 'undefined' && window.innerWidth < 640;
   const metricLines = tip.lines.filter(
     (l) => l.label.toLowerCase() !== 'base' && l.value.length <= 26
   );
   const noteLines = tip.lines.filter(
     (l) => l.label.toLowerCase() === 'base' || l.value.length > 26
   );
+
+  // Smartphone: dock full-width cleanly BELOW the chart so bars/curves remain 100% visible
+  // and nothing ever clips off the left or right edge.
+  if (isPhone) {
+    return (
+      <div className="chart-tooltip pointer-events-none mt-2 w-full rounded-xl border px-3 py-2 text-[11px] shrink-0">
+        <div className="chart-tooltip-title border-b pb-1 mb-1.5 font-semibold text-[11.5px] leading-snug">
+          {tip.title}
+        </div>
+        {metricLines.length > 0 && (
+          <div className="space-y-1">
+            {metricLines.map((l, idx) => (
+              <div key={idx} className="flex items-center justify-between gap-3 min-w-0">
+                <span className="chart-tooltip-label flex items-center gap-1.5 min-w-0 truncate">
+                  {l.color && (
+                    <span
+                      className="inline-block h-2 w-2 rounded-xs shrink-0"
+                      style={{ backgroundColor: l.color }}
+                    />
+                  )}
+                  <span className="truncate">{l.label}</span>
+                </span>
+                <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap text-right shrink-0">
+                  {l.value}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        {noteLines.length > 0 && (
+          <div className="chart-tooltip-note mt-1.5 pt-1 border-t space-y-0.5">
+            {noteLines.map((l, idx) => (
+              <div key={idx} className="leading-snug">
+                <span className="chart-tooltip-label text-[10px] font-medium uppercase tracking-wide mr-1.5">
+                  {l.label}
+                </span>
+                <span className="chart-tooltip-value text-[10.5px] font-medium">
+                  {l.value}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Tablet/Desktop: floating tooltip strictly clamped within chart bounds
+  const isNarrowCard = effectiveW < 340;
+  const maxTipW = Math.min(308, Math.max(200, effectiveW - 16));
+  const flipLeft = tip.x > effectiveW * 0.56;
+  const clampedLeft = Math.max(8, Math.min(effectiveW - maxTipW - 8, tip.x + 14));
+  const clampedRight = Math.max(8, Math.min(effectiveW - maxTipW - 8, effectiveW - tip.x + 14));
+
   return (
     <div
-      className="chart-tooltip pointer-events-none absolute z-20 min-w-[232px] max-w-[308px] rounded-xl border px-3.5 py-2.5 text-xs"
-      style={{
-        top: Math.max(8, tip.y - 12),
-        left: flipLeft ? undefined : Math.min(Math.max(8, effectiveW - 255), tip.x + 14),
-        right: flipLeft ? Math.max(8, effectiveW - tip.x + 14) : undefined,
-      }}
+      className={`chart-tooltip pointer-events-none absolute z-20 rounded-xl border text-xs ${
+        isNarrowCard ? 'left-1 right-1 px-2.5 py-2' : 'min-w-[210px] px-3.5 py-2.5'
+      }`}
+      style={
+        isNarrowCard
+          ? { top: 4 }
+          : {
+              maxWidth: maxTipW,
+              top: Math.max(8, tip.y - 12),
+              left: flipLeft ? undefined : clampedLeft,
+              right: flipLeft ? clampedRight : undefined,
+            }
+      }
     >
       <div className="chart-tooltip-title border-b pb-1.5 mb-2 font-semibold text-[12px] leading-snug">
         {tip.title}
@@ -72,17 +133,17 @@ function ChartTooltip({ tip, width }: { tip: TooltipState | null; width: number 
       {metricLines.length > 0 && (
         <div className="space-y-1.5">
           {metricLines.map((l, idx) => (
-            <div key={idx} className="flex items-center justify-between gap-5">
-              <span className="chart-tooltip-label flex items-center gap-2 whitespace-nowrap">
+            <div key={idx} className="flex items-center justify-between gap-4 min-w-0">
+              <span className="chart-tooltip-label flex items-center gap-2 min-w-0 truncate">
                 {l.color && (
                   <span
                     className="inline-block h-2.5 w-2.5 rounded-xs shrink-0"
                     style={{ backgroundColor: l.color }}
                   />
                 )}
-                {l.label}
+                <span className="truncate">{l.label}</span>
               </span>
-              <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap text-right">
+              <span className="chart-tooltip-value font-mono-num font-semibold whitespace-nowrap text-right shrink-0">
                 {l.value}
               </span>
             </div>
@@ -3868,7 +3929,7 @@ export function TempBandPerfChart({
           </div>
         </div>
         <div className="min-w-0">
-          <div className="text-slate-500 truncate">Tranche fréquente</div>
+          <div className="text-slate-500 truncate">+ fréquente</div>
           <div className="font-mono-num font-bold text-slate-900 truncate">
             {topFreqBucket ? `${topFreqBucket.shortLabel} (${topFreqBucket.days} j)` : '—'}
           </div>

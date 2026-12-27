@@ -588,7 +588,7 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-3">
               {[
                 {
                   title: 'Zone 1 seule · Maison',
@@ -627,28 +627,28 @@ export function SetpointSimulatorView({ state, onFetchHistory }: SetpointSimulat
                 return (
                   <div
                     key={card.title}
-                    className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-1.5"
+                    className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 sm:p-3.5 space-y-1 sm:space-y-1.5 min-w-0"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 truncate">
-                        <span className={`w-2.5 h-2.5 rounded-xs shrink-0 ${card.dot}`} />
-                        {card.title}
+                    <div className="flex items-center justify-between gap-1.5 min-w-0">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold text-slate-800 truncate min-w-0">
+                        <span className={`w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-xs shrink-0 ${card.dot}`} />
+                        <span className="truncate">{card.title}</span>
                       </span>
-                      <span className={`text-xs font-mono font-semibold tabular-nums ${card.accent}`}>
+                      <span className={`text-[11px] sm:text-xs font-mono font-semibold tabular-nums shrink-0 ${card.accent}`}>
                         {pct.toFixed(0)}%
                       </span>
                     </div>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-lg font-mono font-semibold tabular-nums text-slate-900">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                      <span className="text-base sm:text-lg font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                         {card.kwh.toFixed(2)} kWh
                       </span>
-                      <span className="text-xs font-mono tabular-nums text-slate-600">
+                      <span className="text-[11px] sm:text-xs font-mono tabular-nums text-slate-600 whitespace-nowrap">
                         {card.cost.toFixed(2)} €
                       </span>
                     </div>
-                    <div className="text-[11px] font-mono text-slate-500 flex items-center justify-between">
-                      <span>Durée : {formatDuration(card.min)}</span>
-                      <span>
+                    <div className="text-[10.5px] sm:text-[11px] font-mono text-slate-500 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                      <span className="whitespace-nowrap">{formatDuration(card.min)}</span>
+                      <span className="whitespace-nowrap">
                         {card.min > 0
                           ? `${Math.round((card.kwh * 1000) / (card.min / 60))} W moy.`
                           : '0 W'}
