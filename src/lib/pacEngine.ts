@@ -2055,6 +2055,10 @@ export interface PacAtN1TempBucket {
   atN1Eur: number;
   deltaEur: number; // atN1Eur - actualEur (> 0 means would have spent MORE at N-1 temp)
   deltaPct: number | null;
+  n1GazElecEur: number | null; // actual N-1 bill (gas + elec TTC) on same days
+  n1DaysCount: number;
+  n1EcoEur: number | null; // n1GazElecEur - atN1Eur (same-temp savings vs N-1)
+  n1EcoPct: number | null;
   actualKwh: number | null;
   atN1Kwh: number | null;
   deltaKwh: number | null;
@@ -2146,6 +2150,7 @@ export function computePacAtN1Temp(
     date: string;
     actualEur: number;
     atN1Eur: number;
+    refN1Eur: number | null;
     actualKwh: number | null;
     atN1Kwh: number | null;
     tempActual: number;
@@ -2172,6 +2177,7 @@ export function computePacAtN1Temp(
 
     const deltaDju = djuOf(tempN1) - djuOf(d.entry.temp);
     const atN1Eur = Math.max(safeAbo, d.depense + slopeEurPerDju * deltaDju);
+    const refN1Eur = d.ref_n1 !== null && Number.isFinite(d.ref_n1) ? d.ref_n1 : null;
     const actualKwh =
       d.entry.edf_kwh !== null && Number.isFinite(d.entry.edf_kwh)
         ? d.entry.edf_kwh
@@ -2185,6 +2191,7 @@ export function computePacAtN1Temp(
       date: d.date,
       actualEur: d.depense,
       atN1Eur,
+      refN1Eur,
       actualKwh,
       atN1Kwh,
       tempActual: d.entry.temp,
@@ -2220,6 +2227,19 @@ export function computePacAtN1Temp(
     const atN1Eur = items.reduce((s, x) => s + x.atN1Eur, 0);
     const deltaEur = atN1Eur - actualEur;
     const deltaPct = actualEur > 0 ? (deltaEur / actualEur) * 100 : null;
+    const n1Items = items.filter((x) => x.refN1Eur !== null);
+    const n1GazElecEur =
+      n1Items.length > 0 ? n1Items.reduce((s, x) => s + x.refN1Eur!, 0) : null;
+    const n1CompareAtN1Eur =
+      n1Items.length > 0 ? n1Items.reduce((s, x) => s + x.atN1Eur, 0) : null;
+    const n1EcoEur =
+      n1GazElecEur !== null && n1CompareAtN1Eur !== null
+        ? n1GazElecEur - n1CompareAtN1Eur
+        : null;
+    const n1EcoPct =
+      n1EcoEur !== null && n1GazElecEur !== null && n1GazElecEur > 0
+        ? (n1EcoEur / n1GazElecEur) * 100
+        : null;
     const kwhItems = items.filter((x) => x.actualKwh !== null && x.atN1Kwh !== null);
     const actualKwh = kwhItems.length > 0 ? kwhItems.reduce((s, x) => s + x.actualKwh!, 0) : null;
     const atN1Kwh = kwhItems.length > 0 ? kwhItems.reduce((s, x) => s + x.atN1Kwh!, 0) : null;
@@ -2238,6 +2258,10 @@ export function computePacAtN1Temp(
       atN1Eur,
       deltaEur,
       deltaPct,
+      n1GazElecEur,
+      n1DaysCount: n1Items.length,
+      n1EcoEur,
+      n1EcoPct,
       actualKwh,
       atN1Kwh,
       deltaKwh,

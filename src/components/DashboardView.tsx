@@ -2535,122 +2535,178 @@ export function DashboardView({
         })()}
       </div>
 
-      {/* Row 1.25: Petite tuile — Consommation estimée si mêmes températures que N-1 */}
-      <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 space-y-2.5">
+      {/* Row 1.25: Comparatif simple en barres — PAC vs l'année dernière (extrapolée à T° de N-1) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Thermometer className="w-4 h-4 text-sky-600 shrink-0" />
-            <div className="min-w-0">
-              <h2 className="text-xs sm:text-sm font-semibold text-slate-900 leading-tight">
-                Conso estimée à températures de N-1
-              </h2>
-              <p className="text-[11px] text-slate-500 leading-tight">
-                Ce qu’on aurait consommé (EDF TTC, abo incl.) si la météo avait été celle de N-1
-              </p>
-            </div>
+            <h2 className="text-xs sm:text-sm font-semibold text-slate-900 leading-tight">
+              PAC vs l’année dernière (à T° de N-1)
+            </h2>
           </div>
-          {pacAtN1Temp.ready && pacAtN1Temp.slopeEurPerDju !== null && (
-            <span
-              title="Sensibilité thermique estimée à partir de vos journées saisies (degrés-jours unifiés base 18 °C)"
-              className="text-[10.5px] font-mono tabular-nums text-slate-500 bg-slate-50 border border-slate-200 rounded-md px-2 py-0.5 whitespace-nowrap"
-            >
-              ≈ {frNum(pacAtN1Temp.slopeEurPerDju, 2)} €/°C · {frNum(pacAtN1Temp.slopeKwhPerDju, 1)} kWh/°C
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-slate-600">
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span className="h-2.5 w-2.5 rounded-xs bg-teal-400 shrink-0" />
+              PAC réelle
             </span>
-          )}
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span className="h-2.5 w-2.5 rounded-xs bg-sky-400 shrink-0" />
+              PAC à T° N-1
+            </span>
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span className="h-2.5 w-2.5 rounded-xs bg-indigo-400 shrink-0" />
+              Réel N-1 (gaz+élec)
+            </span>
+          </div>
         </div>
 
         {pacAtN1Temp.ready ? (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {pacAtN1Temp.buckets.map((b) => {
-              const isWarmer = b.deltaTemp !== null && b.deltaTemp > 0.05;
-              const isColder = b.deltaTemp !== null && b.deltaTemp < -0.05;
-              const wouldSpendMore = b.deltaEur > 0.05;
-              const wouldSpendLess = b.deltaEur < -0.05;
-              const kwhDigits = b.atN1Kwh !== null && b.atN1Kwh >= 100 ? 0 : 1;
-              const tooltip = [
-                `${b.label} (${b.sub})`,
-                `Réel : ${frNum(b.actualEur, 2)} €${
-                  b.actualKwh !== null ? ` (${frNum(b.actualKwh, kwhDigits)} kWh)` : ''
-                }`,
-                `À T° N-1 : ${frNum(b.atN1Eur, 2)} €${
-                  b.atN1Kwh !== null ? ` (${frNum(b.atN1Kwh, kwhDigits)} kWh)` : ''
-                }`,
-                b.avgTempActual !== null && b.avgTempN1 !== null
-                  ? `T° moy. : ${frNum(b.avgTempActual, 1)} °C vs ${frNum(b.avgTempN1, 1)} °C (N-1)`
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(' · ');
+              const fmtEur = (v: number) =>
+                `${frNum(v, Math.abs(v) >= 100 ? 0 : 2)} €`;
+              const bars: Array<{
+                key: string;
+                label: string;
+                value: number;
+                barClass: string;
+                valueClass: string;
+                tip: string;
+              }> = [
+                {
+                  key: 'pac',
+                  label: 'PAC',
+                  value: b.actualEur,
+                  barClass: 'bg-teal-400',
+                  valueClass: 'text-teal-600',
+                  tip: `Conso réelle cette année : ${frNum(b.actualEur, 2)} € TTC${
+                    b.actualKwh !== null
+                      ? ` (${frNum(b.actualKwh, b.actualKwh >= 100 ? 0 : 1)} kWh)`
+                      : ''
+                  }`,
+                },
+                {
+                  key: 'pac_n1',
+                  label: 'PAC N-1',
+                  value: b.atN1Eur,
+                  barClass: 'bg-sky-400',
+                  valueClass: 'text-sky-600',
+                  tip: `PAC extrapolée aux températures de N-1 : ${frNum(b.atN1Eur, 2)} € TTC${
+                    b.atN1Kwh !== null
+                      ? ` (${frNum(b.atN1Kwh, b.atN1Kwh >= 100 ? 0 : 1)} kWh)`
+                      : ''
+                  } · ${b.deltaEur >= 0 ? '+' : '−'}${frNum(
+                    Math.abs(b.deltaEur),
+                    2
+                  )} € vs cette année`,
+                },
+              ];
+              if (b.n1GazElecEur !== null) {
+                bars.push({
+                  key: 'n1',
+                  label: 'Réel N-1',
+                  value: b.n1GazElecEur,
+                  barClass: 'bg-indigo-400',
+                  valueClass: 'text-slate-900',
+                  tip: `Facture réelle N-1 (gaz + élec. TTC) sur ${b.n1DaysCount} j : ${frNum(
+                    b.n1GazElecEur,
+                    2
+                  )} €`,
+                });
+              }
+
+              const maxVal = Math.max(1, ...bars.map((x) => x.value));
+              const ecoPctRounded =
+                b.n1EcoPct !== null ? Math.round(Math.abs(b.n1EcoPct)) : null;
 
               return (
                 <div
                   key={b.key}
-                  title={tooltip}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 sm:px-3 sm:py-2.5 flex flex-col justify-between gap-1.5 min-w-0"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 flex flex-col gap-2 min-w-0"
                 >
+                  {/* Header: Period + equal-temp gain vs real N-1 */}
                   <div className="flex items-center justify-between gap-1.5 min-w-0">
-                    <span className="text-[11px] font-semibold text-slate-700 truncate">
-                      {b.label}
-                    </span>
-                    <span className="text-[10px] font-mono text-slate-500 whitespace-nowrap shrink-0">
-                      {b.sub}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                    <span className="font-mono text-base sm:text-lg font-bold tabular-nums text-slate-900 leading-none whitespace-nowrap">
-                      {frNum(b.atN1Eur, b.atN1Eur >= 100 ? 0 : 2)} €
-                    </span>
-                    {b.atN1Kwh !== null && (
-                      <span className="font-mono text-[11px] tabular-nums text-slate-600 whitespace-nowrap">
-                        {frNum(b.atN1Kwh, kwhDigits)} kWh
+                    <div className="flex items-baseline gap-1.5 min-w-0">
+                      <span className="text-xs font-bold text-slate-900 truncate">
+                        {b.label}
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-500 whitespace-nowrap shrink-0">
+                        {b.sub}
+                      </span>
+                    </div>
+                    {b.n1EcoEur !== null && (
+                      <span
+                        title="Gain estimé avec la PAC face au réel N-1 à température identique (N-1)"
+                        className={`font-mono text-[10px] font-semibold tabular-nums px-1.5 py-0.5 rounded whitespace-nowrap shrink-0 ${
+                          b.n1EcoEur >= 0
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-amber-50 text-amber-700'
+                        }`}
+                      >
+                        {b.n1EcoEur >= 0 ? '−' : '+'}
+                        {fmtEur(Math.abs(b.n1EcoEur))}
+                        {ecoPctRounded !== null && ecoPctRounded > 0
+                          ? ` (${b.n1EcoEur >= 0 ? '−' : '+'}${ecoPctRounded}%)`
+                          : ''}
                       </span>
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono tabular-nums pt-1 border-t border-slate-200">
-                    <span className="text-slate-500 whitespace-nowrap">
-                      réel {frNum(b.actualEur, b.actualEur >= 100 ? 0 : 2)} €
-                    </span>
-                    <span
-                      title="Écart de température moyenne cette année vs N-1 (+ = cette année plus douce)"
-                      className={`whitespace-nowrap ${
-                        isWarmer
-                          ? 'text-amber-700'
-                          : isColder
-                          ? 'text-sky-700'
-                          : 'text-slate-500'
-                      }`}
-                    >
-                      {b.deltaTemp !== null
-                        ? `T° ${isWarmer ? '+' : ''}${frNum(b.deltaTemp, 1)}°`
-                        : '—'}
-                    </span>
+                  {/* Simple 3-bar visual chart */}
+                  <div className="relative h-[116px]">
+                    <div className="absolute inset-0 flex items-end gap-2.5 px-1 pt-5 border-b border-slate-200">
+                      <div
+                        className="pointer-events-none absolute inset-x-0 border-t border-dashed border-slate-200/70"
+                        style={{ bottom: '40%' }}
+                      />
+                      <div
+                        className="pointer-events-none absolute inset-x-0 border-t border-dashed border-slate-200/70"
+                        style={{ bottom: '78%' }}
+                      />
+                      {bars.map((bar) => {
+                        const pctH = Math.max(8, Math.min(78, (bar.value / maxVal) * 78));
+                        return (
+                          <div
+                            key={bar.key}
+                            title={bar.tip}
+                            className="relative z-10 flex-1 h-full flex flex-col items-center justify-end gap-1 min-w-0 cursor-default"
+                          >
+                            <span
+                              className={`font-mono text-[10.5px] font-bold tabular-nums leading-none whitespace-nowrap ${bar.valueClass}`}
+                            >
+                              {fmtEur(bar.value)}
+                            </span>
+                            <div
+                              className={`w-full max-w-[40px] rounded-t-md transition-all duration-300 ${bar.barClass}`}
+                              style={{ height: `${pctH}%` }}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono tabular-nums">
-                    <span
-                      className={`px-1.5 py-0.5 rounded font-semibold whitespace-nowrap ${
-                        wouldSpendMore
-                          ? 'bg-amber-50 text-amber-700'
-                          : wouldSpendLess
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {b.deltaEur >= 0 ? '+' : '−'}
-                      {frNum(Math.abs(b.deltaEur), Math.abs(b.deltaEur) >= 100 ? 0 : 2)} €
-                      {b.deltaPct !== null
-                        ? ` (${b.deltaEur >= 0 ? '+' : '−'}${Math.round(Math.abs(b.deltaPct))}%)`
-                        : ''}
-                    </span>
-                    {b.deltaKwh !== null && (
-                      <span className="text-slate-500 whitespace-nowrap">
-                        {b.deltaKwh >= 0 ? '+' : '−'}
-                        {frNum(Math.abs(b.deltaKwh), Math.abs(b.deltaKwh) >= 100 ? 0 : 1)} kWh
+                  {/* X labels */}
+                  <div className="flex items-center gap-2.5 px-1 -mt-1">
+                    {bars.map((bar) => (
+                      <span
+                        key={bar.key}
+                        className="flex-1 text-center text-[10px] font-medium text-slate-600 truncate"
+                      >
+                        {bar.label}
                       </span>
-                    )}
+                    ))}
                   </div>
+
+                  {/* Single clear temperature context line */}
+                  {b.avgTempActual !== null && b.avgTempN1 !== null && (
+                    <div
+                      title="Température moyenne extérieure : cette année vs même période N-1"
+                      className="text-[10px] font-mono tabular-nums text-slate-500 text-center pt-1 border-t border-slate-200/80 whitespace-nowrap truncate"
+                    >
+                      T° {frNum(b.avgTempActual, 1)}° vs {frNum(b.avgTempN1, 1)}° en N-1
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -2658,7 +2714,7 @@ export function DashboardView({
         ) : (
           <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-500">
             {pacAtN1Temp.reason ||
-              'Importez les températures météo N-1 pour estimer votre consommation à météo N-1.'}
+              'Importez les températures météo N-1 pour afficher ce comparatif.'}
           </div>
         )}
       </div>
