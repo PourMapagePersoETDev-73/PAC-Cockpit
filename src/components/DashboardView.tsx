@@ -41,6 +41,7 @@ import {
   analyzePeriodBudget,
   computeDay,
   computeDayExtra,
+  computePacAtN1Temp,
   computeSeasonEquivGaz,
   daysInMonth,
   diffDaysIso,
@@ -907,6 +908,11 @@ export function DashboardView({
   const seasonEquivGaz = useMemo(() => {
     const sinceIso = suiviModel.kpi.hy0 || '2026-09-15';
     return computeSeasonEquivGaz(reference, suiviModel, sinceIso, extraAboTtc);
+  }, [reference, suiviModel, extraAboTtc]);
+
+  const pacAtN1Temp = useMemo(() => {
+    const sinceIso = suiviModel.kpi.hy0 || '2026-09-15';
+    return computePacAtN1Temp(reference, suiviModel, sinceIso, extraAboTtc);
   }, [reference, suiviModel, extraAboTtc]);
 
   const seasonTotals = useMemo(() => {
@@ -2527,6 +2533,134 @@ export function DashboardView({
             </div>
           );
         })()}
+      </div>
+
+      {/* Row 1.25: Petite tuile — Consommation estimée si mêmes températures que N-1 */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Thermometer className="w-4 h-4 text-sky-600 shrink-0" />
+            <div className="min-w-0">
+              <h2 className="text-xs sm:text-sm font-semibold text-slate-900 leading-tight">
+                Conso estimée à températures de N-1
+              </h2>
+              <p className="text-[11px] text-slate-500 leading-tight">
+                Ce qu’on aurait consommé (EDF TTC, abo incl.) si la météo avait été celle de N-1
+              </p>
+            </div>
+          </div>
+          {pacAtN1Temp.ready && pacAtN1Temp.slopeEurPerDju !== null && (
+            <span
+              title="Sensibilité thermique estimée à partir de vos journées saisies (degrés-jours unifiés base 18 °C)"
+              className="text-[10.5px] font-mono tabular-nums text-slate-500 bg-slate-50 border border-slate-200 rounded-md px-2 py-0.5 whitespace-nowrap"
+            >
+              ≈ {frNum(pacAtN1Temp.slopeEurPerDju, 2)} €/°C · {frNum(pacAtN1Temp.slopeKwhPerDju, 1)} kWh/°C
+            </span>
+          )}
+        </div>
+
+        {pacAtN1Temp.ready ? (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {pacAtN1Temp.buckets.map((b) => {
+              const isWarmer = b.deltaTemp !== null && b.deltaTemp > 0.05;
+              const isColder = b.deltaTemp !== null && b.deltaTemp < -0.05;
+              const wouldSpendMore = b.deltaEur > 0.05;
+              const wouldSpendLess = b.deltaEur < -0.05;
+              const kwhDigits = b.atN1Kwh !== null && b.atN1Kwh >= 100 ? 0 : 1;
+              const tooltip = [
+                `${b.label} (${b.sub})`,
+                `Réel : ${frNum(b.actualEur, 2)} €${
+                  b.actualKwh !== null ? ` (${frNum(b.actualKwh, kwhDigits)} kWh)` : ''
+                }`,
+                `À T° N-1 : ${frNum(b.atN1Eur, 2)} €${
+                  b.atN1Kwh !== null ? ` (${frNum(b.atN1Kwh, kwhDigits)} kWh)` : ''
+                }`,
+                b.avgTempActual !== null && b.avgTempN1 !== null
+                  ? `T° moy. : ${frNum(b.avgTempActual, 1)} °C vs ${frNum(b.avgTempN1, 1)} °C (N-1)`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' · ');
+
+              return (
+                <div
+                  key={b.key}
+                  title={tooltip}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 sm:px-3 sm:py-2.5 flex flex-col justify-between gap-1.5 min-w-0"
+                >
+                  <div className="flex items-center justify-between gap-1.5 min-w-0">
+                    <span className="text-[11px] font-semibold text-slate-700 truncate">
+                      {b.label}
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-500 whitespace-nowrap shrink-0">
+                      {b.sub}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                    <span className="font-mono text-base sm:text-lg font-bold tabular-nums text-slate-900 leading-none whitespace-nowrap">
+                      {frNum(b.atN1Eur, b.atN1Eur >= 100 ? 0 : 2)} €
+                    </span>
+                    {b.atN1Kwh !== null && (
+                      <span className="font-mono text-[11px] tabular-nums text-slate-600 whitespace-nowrap">
+                        {frNum(b.atN1Kwh, kwhDigits)} kWh
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono tabular-nums pt-1 border-t border-slate-200">
+                    <span className="text-slate-500 whitespace-nowrap">
+                      réel {frNum(b.actualEur, b.actualEur >= 100 ? 0 : 2)} €
+                    </span>
+                    <span
+                      title="Écart de température moyenne cette année vs N-1 (+ = cette année plus douce)"
+                      className={`whitespace-nowrap ${
+                        isWarmer
+                          ? 'text-amber-700'
+                          : isColder
+                          ? 'text-sky-700'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {b.deltaTemp !== null
+                        ? `T° ${isWarmer ? '+' : ''}${frNum(b.deltaTemp, 1)}°`
+                        : '—'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono tabular-nums">
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-semibold whitespace-nowrap ${
+                        wouldSpendMore
+                          ? 'bg-amber-50 text-amber-700'
+                          : wouldSpendLess
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {b.deltaEur >= 0 ? '+' : '−'}
+                      {frNum(Math.abs(b.deltaEur), Math.abs(b.deltaEur) >= 100 ? 0 : 2)} €
+                      {b.deltaPct !== null
+                        ? ` (${b.deltaEur >= 0 ? '+' : '−'}${Math.round(Math.abs(b.deltaPct))}%)`
+                        : ''}
+                    </span>
+                    {b.deltaKwh !== null && (
+                      <span className="text-slate-500 whitespace-nowrap">
+                        {b.deltaKwh >= 0 ? '+' : '−'}
+                        {frNum(Math.abs(b.deltaKwh), Math.abs(b.deltaKwh) >= 100 ? 0 : 1)} kWh
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-500">
+            {pacAtN1Temp.reason ||
+              'Importez les températures météo N-1 pour estimer votre consommation à météo N-1.'}
+          </div>
+        )}
       </div>
 
       {/* Row 1.5: Indicateurs COP par régime (Z1, Z2, Z1+2, ECS) — Aujourd'hui, Moy. Hiver (chauffage), Moy. Été (hors chauffage) */}

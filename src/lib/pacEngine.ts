@@ -2045,3 +2045,237 @@ export function computeTempProfileCurve(
     usesPhysicalCopModel,
   };
 }
+
+export interface PacAtN1TempBucket {
+  key: 'day' | 'week' | 'month' | 'season';
+  label: string;
+  sub: string;
+  daysCount: number;
+  actualEur: number;
+  atN1Eur: number;
+  deltaEur: number; // atN1Eur - actualEur (> 0 means would have spent MORE at N-1 temp)
+  deltaPct: number | null;
+  actualKwh: number | null;
+  atN1Kwh: number | null;
+  deltaKwh: number | null;
+  avgTempActual: number | null;
+  avgTempN1: number | null;
+  deltaTemp: number | null; // avgTempActual - avgTempN1 (> 0 means this year is warmer)
+}
+
+export interface PacAtN1TempAnalysis {
+  ready: boolean;
+  reason?: string;
+  sinceIso: string;
+  latestDate: string | null;
+  slopeEurPerDju: number | null;
+  slopeKwhPerDju: number | null;
+  buckets: PacAtN1TempBucket[];
+}
+
+const MONTH_SHORT_FR_N1 = [
+  'janv.',
+  'févr.',
+  'mars',
+  'avr.',
+  'mai',
+  'juin',
+  'juil.',
+  'août',
+  'sept.',
+  'oct.',
+  'nov.',
+  'déc.',
+];
+
+export function computePacAtN1Temp(
+  ref: ReferenceData,
+  model: PacModel,
+  sinceIso = '2026-09-15',
+  aboTtc = 0.96
+): PacAtN1TempAnalysis {
+  const effectiveSince = sinceIso || '2026-09-15';
+  const safeAbo = Number.isFinite(aboTtc) && aboTtc >= 0 ? aboTtc : 0.96;
+  const thermalModel = fitThermalModel(model.days, ref);
+
+  if (!thermalModel) {
+    return {
+      ready: false,
+      reason: 'Saisissez au moins 6 journées avec température et dépense EDF pour calculer cette estimation.',
+      sinceIso: effectiveSince,
+      latestDate: null,
+      slopeEurPerDju: null,
+      slopeKwhPerDju: null,
+      buckets: [],
+    };
+  }
+
+  const slopeEurPerDju = thermalModel.slopeEurPerDju;
+
+  // Fit kWh / DJU sensitivity from actual entered days (fallback to €/DJU ÷ price)
+  const kwhValid = model.days.filter(
+    (d) =>
+      d.entry.temp !== null &&
+      Number.isFinite(d.entry.temp) &&
+      d.entry.edf_kwh !== null &&
+      Number.isFinite(d.entry.edf_kwh)
+  );
+  const peFallback = ref.params.pe > 0 ? ref.params.pe : 0.1846;
+  let slopeKwhPerDju = Math.max(0.2, Math.min(25, slopeEurPerDju / peFallback));
+  if (kwhValid.length >= 6) {
+    const xs = kwhValid.map((d) => djuOf(d.entry.temp!));
+    const ys = kwhValid.map((d) => d.entry.edf_kwh!);
+    const meanX = mean(xs)!;
+    const meanY = mean(ys)!;
+    let sxx = 0;
+    let sxy = 0;
+    for (let i = 0; i < xs.length; i++) {
+      const dx = xs[i] - meanX;
+      sxx += dx * dx;
+      sxy += dx * (ys[i] - meanY);
+    }
+    if (sxx > 4) {
+      const s = sxy / sxx;
+      if (s > 0.15) {
+        slopeKwhPerDju = Math.max(0.2, Math.min(25, s));
+      }
+    }
+  }
+
+  interface MatchedDay {
+    date: string;
+    actualEur: number;
+    atN1Eur: number;
+    actualKwh: number | null;
+    atN1Kwh: number | null;
+    tempActual: number;
+    tempN1: number;
+  }
+
+  const w = Math.round(ref.params.fen);
+  const matched: MatchedDay[] = [];
+  for (const d of model.days) {
+    if (
+      d.depense === null ||
+      !Number.isFinite(d.depense) ||
+      d.entry.temp === null ||
+      !Number.isFinite(d.entry.temp)
+    ) {
+      continue;
+    }
+    const c1 = edateIso(d.date, -12);
+    const tempN1 =
+      (c1 in ref.meteo && Number.isFinite(ref.meteo[c1]) ? ref.meteo[c1] : null) ??
+      winAvg(ref.meteo, c1, w) ??
+      d.temp_ref;
+    if (tempN1 === null || !Number.isFinite(tempN1)) continue;
+
+    const deltaDju = djuOf(tempN1) - djuOf(d.entry.temp);
+    const atN1Eur = Math.max(safeAbo, d.depense + slopeEurPerDju * deltaDju);
+    const actualKwh =
+      d.entry.edf_kwh !== null && Number.isFinite(d.entry.edf_kwh)
+        ? d.entry.edf_kwh
+        : null;
+    const atN1Kwh =
+      actualKwh !== null
+        ? Math.max(0, actualKwh + slopeKwhPerDju * deltaDju)
+        : null;
+
+    matched.push({
+      date: d.date,
+      actualEur: d.depense,
+      atN1Eur,
+      actualKwh,
+      atN1Kwh,
+      tempActual: d.entry.temp,
+      tempN1,
+    });
+  }
+
+  if (matched.length === 0) {
+    return {
+      ready: false,
+      reason: 'Importez les températures météo N-1 pour estimer votre consommation à météo N-1.',
+      sinceIso: effectiveSince,
+      latestDate: null,
+      slopeEurPerDju,
+      slopeKwhPerDju,
+      buckets: [],
+    };
+  }
+
+  matched.sort((a, b) => a.date.localeCompare(b.date));
+  const latestDate = matched[matched.length - 1].date;
+  const weekStart = addDaysIso(latestDate, -6);
+  const latestYm = latestDate.slice(0, 7);
+  const monthIdx = Math.max(0, Math.min(11, Number.parseInt(latestDate.slice(5, 7), 10) - 1));
+
+  const buildBucket = (
+    key: PacAtN1TempBucket['key'],
+    label: string,
+    sub: string,
+    items: MatchedDay[]
+  ): PacAtN1TempBucket => {
+    const actualEur = items.reduce((s, x) => s + x.actualEur, 0);
+    const atN1Eur = items.reduce((s, x) => s + x.atN1Eur, 0);
+    const deltaEur = atN1Eur - actualEur;
+    const deltaPct = actualEur > 0 ? (deltaEur / actualEur) * 100 : null;
+    const kwhItems = items.filter((x) => x.actualKwh !== null && x.atN1Kwh !== null);
+    const actualKwh = kwhItems.length > 0 ? kwhItems.reduce((s, x) => s + x.actualKwh!, 0) : null;
+    const atN1Kwh = kwhItems.length > 0 ? kwhItems.reduce((s, x) => s + x.atN1Kwh!, 0) : null;
+    const deltaKwh = actualKwh !== null && atN1Kwh !== null ? atN1Kwh - actualKwh : null;
+    const avgTempActual = items.length > 0 ? mean(items.map((x) => x.tempActual)) : null;
+    const avgTempN1 = items.length > 0 ? mean(items.map((x) => x.tempN1)) : null;
+    const deltaTemp =
+      avgTempActual !== null && avgTempN1 !== null ? avgTempActual - avgTempN1 : null;
+
+    return {
+      key,
+      label,
+      sub,
+      daysCount: items.length,
+      actualEur,
+      atN1Eur,
+      deltaEur,
+      deltaPct,
+      actualKwh,
+      atN1Kwh,
+      deltaKwh,
+      avgTempActual,
+      avgTempN1,
+      deltaTemp,
+    };
+  };
+
+  const dayItems = [matched[matched.length - 1]];
+  const weekItems = matched.filter((x) => x.date >= weekStart && x.date <= latestDate);
+  const monthItems = matched.filter((x) => x.date.slice(0, 7) === latestYm);
+  const seasonItems = matched.filter((x) => x.date >= effectiveSince);
+
+  const buckets: PacAtN1TempBucket[] = [
+    buildBucket('day', 'Jour', fmtShortDateFr(latestDate), dayItems),
+    buildBucket('week', 'Semaine', `${weekItems.length} j`, weekItems),
+    buildBucket(
+      'month',
+      'Mois',
+      `${MONTH_SHORT_FR_N1[monthIdx]} · ${monthItems.length} j`,
+      monthItems
+    ),
+    buildBucket(
+      'season',
+      `Depuis ${fmtShortDateFr(effectiveSince)}`,
+      `${seasonItems.length} j`,
+      seasonItems
+    ),
+  ];
+
+  return {
+    ready: true,
+    sinceIso: effectiveSince,
+    latestDate,
+    slopeEurPerDju,
+    slopeKwhPerDju,
+    buckets,
+  };
+}
+
