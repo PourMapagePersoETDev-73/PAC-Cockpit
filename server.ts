@@ -530,6 +530,13 @@ async function startServer() {
     tempMean: number | null;
     hourlyTemps: Array<number | null>;
   }
+  interface N1WeatherDay {
+    dateIso: string;
+    hourlyTemps: Array<number | null>;
+    tempMin: number | null;
+    tempMax: number | null;
+    tempMean: number | null;
+  }
   interface WeatherCachePayload {
     city: string;
     source: string;
@@ -539,10 +546,80 @@ async function startServer() {
     tempMin: number | null;
     tempMax: number | null;
     futureDays: FutureWeatherDay[];
+    n1Day?: N1WeatherDay | null;
     fetchedAt: string;
     stale?: boolean;
   }
   let laBiolleWeatherCache: { data: WeatherCachePayload; expiresAt: number } | null = null;
+  let laBiolleN1Cache: { dateIso: string; data: N1WeatherDay | null; expiresAt: number } | null = null;
+
+  const getSameDayLastYearIso = (ymd: string): string => {
+    const [yStr, mStr, dStr] = ymd.split('-');
+    const y = Number.parseInt(yStr, 10) - 1;
+    const m = Number.parseInt(mStr, 10);
+    let d = Number.parseInt(dStr, 10);
+    if (m === 2 && d === 29) {
+      const isLeap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+      if (!isLeap) d = 28;
+    }
+    return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  };
+
+  const fetchLaBiolleN1Day = async (todayParis: string): Promise<N1WeatherDay | null> => {
+    const n1Iso = getSameDayLastYearIso(todayParis);
+    const now = Date.now();
+    if (laBiolleN1Cache && laBiolleN1Cache.dateIso === n1Iso && laBiolleN1Cache.expiresAt > now) {
+      return laBiolleN1Cache.data;
+    }
+    try {
+      const archiveUrl =
+        'https://archive-api.open-meteo.com/v1/archive?latitude=45.7556&longitude=5.9286' +
+        `&start_date=${n1Iso}&end_date=${n1Iso}&hourly=temperature_2m&timezone=Europe%2FParis`;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      const upstream = await fetch(archiveUrl, { signal: controller.signal });
+      clearTimeout(timeout);
+      if (!upstream.ok) {
+        throw new Error(`Open-Meteo archive HTTP ${upstream.status}`);
+      }
+      const raw = (await upstream.json()) as {
+        hourly?: { time?: string[]; temperature_2m?: Array<number | null> };
+      };
+      const times = raw.hourly?.time ?? [];
+      const temps = raw.hourly?.temperature_2m ?? [];
+      const hourlyTemps: Array<number | null> = new Array(24).fill(null);
+      for (let i = 0; i < times.length; i++) {
+        const tStr = String(times[i] ?? '');
+        if (tStr.length < 13 || tStr.slice(0, 10) !== n1Iso) continue;
+        const hh = Number.parseInt(tStr.slice(11, 13), 10);
+        if (!Number.isFinite(hh) || hh < 0 || hh >= 24) continue;
+        const tv = temps[i];
+        hourlyTemps[hh] =
+          typeof tv === 'number' && Number.isFinite(tv) ? Math.round(tv * 10) / 10 : null;
+      }
+      const valid = hourlyTemps.filter((x): x is number => x !== null);
+      const n1Data: N1WeatherDay | null =
+        valid.length > 0
+          ? {
+              dateIso: n1Iso,
+              hourlyTemps,
+              tempMin: Math.min(...valid),
+              tempMax: Math.max(...valid),
+              tempMean:
+                Math.round((valid.reduce((s, v) => s + v, 0) / valid.length) * 10) / 10,
+            }
+          : null;
+      laBiolleN1Cache = {
+        dateIso: n1Iso,
+        data: n1Data,
+        expiresAt: now + (n1Data ? 24 * 60 * 60_000 : 15 * 60_000),
+      };
+      return n1Data;
+    } catch {
+      laBiolleN1Cache = { dateIso: n1Iso, data: null, expiresAt: now + 10 * 60_000 };
+      return null;
+    }
+  };
 
   app.get('/api/weather/la-biolle', async (_req: Request, res: Response) => {
     const now = Date.now();
@@ -562,7 +639,10 @@ async function startServer() {
         '&timezone=Europe%2FParis&forecast_days=7';
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 7000);
-      const upstream = await fetch(url, { signal: controller.signal });
+      const [upstream, n1Day] = await Promise.all([
+        fetch(url, { signal: controller.signal }),
+        fetchLaBiolleN1Day(todayParis),
+      ]);
       clearTimeout(timeout);
       if (!upstream.ok) {
         throw new Error(`Open-Meteo HTTP ${upstream.status}`);
@@ -646,6 +726,7 @@ async function startServer() {
         tempMin,
         tempMax,
         futureDays,
+        n1Day,
         fetchedAt: new Date().toISOString(),
       };
       laBiolleWeatherCache = { data: payload, expiresAt: now + 20 * 60_000 };

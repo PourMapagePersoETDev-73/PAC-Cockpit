@@ -45,6 +45,7 @@ import {
   computeSeasonEquivGaz,
   daysInMonth,
   diffDaysIso,
+  edateIso,
   fmtDateFr,
   fmtShortDateFr,
   frNum,
@@ -478,6 +479,13 @@ export function DashboardView({
       tempMean: number | null;
       hourlyTemps: Array<number | null>;
     }>;
+    n1Day?: {
+      dateIso: string;
+      hourlyTemps: Array<number | null>;
+      tempMin: number | null;
+      tempMax: number | null;
+      tempMean: number | null;
+    } | null;
     fetchedAt: string;
     stale?: boolean;
   } | null>(null);
@@ -502,6 +510,13 @@ export function DashboardView({
             tempMean?: number | null;
             hourlyTemps?: Array<number | null>;
           }>;
+          n1Day?: {
+            dateIso?: string;
+            hourlyTemps?: Array<number | null>;
+            tempMin?: number | null;
+            tempMax?: number | null;
+            tempMean?: number | null;
+          } | null;
           fetchedAt?: string;
           stale?: boolean;
         };
@@ -523,6 +538,16 @@ export function DashboardView({
                   hourlyTemps: Array.isArray(d.hourlyTemps) ? d.hourlyTemps : new Array(24).fill(null),
                 }))
             : [],
+          n1Day:
+            data.n1Day && typeof data.n1Day.dateIso === 'string' && Array.isArray(data.n1Day.hourlyTemps)
+              ? {
+                  dateIso: data.n1Day.dateIso,
+                  hourlyTemps: data.n1Day.hourlyTemps,
+                  tempMin: typeof data.n1Day.tempMin === 'number' ? data.n1Day.tempMin : null,
+                  tempMax: typeof data.n1Day.tempMax === 'number' ? data.n1Day.tempMax : null,
+                  tempMean: typeof data.n1Day.tempMean === 'number' ? data.n1Day.tempMean : null,
+                }
+              : null,
           fetchedAt: data.fetchedAt || new Date().toISOString(),
           stale: data.stale,
         });
@@ -548,6 +573,42 @@ export function DashboardView({
       return typeof v === 'number' && Number.isFinite(v) ? v : null;
     });
   }, [weatherForecast]);
+
+  const n1OutData = useMemo(() => {
+    const todayYmd = getParisTodayYmd();
+    const n1Iso = edateIso(todayYmd, -12);
+    if (weatherForecast?.n1Day && weatherForecast.n1Day.dateIso === n1Iso) {
+      const hourly = Array.from({ length: 24 }, (_, h) => {
+        const v = weatherForecast.n1Day!.hourlyTemps[h];
+        return typeof v === 'number' && Number.isFinite(v) ? v : null;
+      });
+      if (hourly.some((v) => v !== null)) {
+        return {
+          dateIso: n1Iso,
+          hourly,
+          tempMean: weatherForecast.n1Day.tempMean,
+          tempMin: weatherForecast.n1Day.tempMin,
+          tempMax: weatherForecast.n1Day.tempMax,
+          isFlatFallback: false,
+        };
+      }
+    }
+    const excelMean =
+      n1Iso in reference.meteo && Number.isFinite(reference.meteo[n1Iso])
+        ? reference.meteo[n1Iso]
+        : null;
+    if (excelMean !== null) {
+      return {
+        dateIso: n1Iso,
+        hourly: new Array<number | null>(24).fill(Math.round(excelMean * 10) / 10),
+        tempMean: Math.round(excelMean * 10) / 10,
+        tempMin: null,
+        tempMax: null,
+        isFlatFallback: true,
+      };
+    }
+    return null;
+  }, [weatherForecast, reference.meteo]);
 
   // --- Summer pool pump configuration (persisted in localStorage) ---
   const POOL_KEY = 'ecodan_pool_pump_config_v1';
@@ -3684,8 +3745,22 @@ export function DashboardView({
               if (h === currentParisHour) return state.telemetry.outdoorTemp;
               return forecastOut24[h];
             });
+            const n1Out24 = n1OutData?.hourly ?? new Array<number | null>(24).fill(null);
+            const n1Vals = n1Out24.filter((v): v is number => v !== null);
+            const n1Avg =
+              n1OutData?.tempMean !== null && n1OutData?.tempMean !== undefined
+                ? n1OutData.tempMean
+                : n1Vals.length > 0
+                ? n1Vals.reduce((a, b) => a + b, 0) / n1Vals.length
+                : null;
             const forecastVals = forecastSeries24.filter((v): v is number => v !== null);
-            const allVals = [...todayVals, ...yestVals, ...forecastVals, state.telemetry.outdoorTemp];
+            const allVals = [
+              ...todayVals,
+              ...yestVals,
+              ...n1Vals,
+              ...forecastVals,
+              state.telemetry.outdoorTemp,
+            ];
             const rawMin = allVals.length > 0 ? Math.min(...allVals) : 0;
             const rawMax = allVals.length > 0 ? Math.max(...allVals) : 10;
             const yMin = Math.floor(rawMin - 1);
@@ -3733,6 +3808,8 @@ export function DashboardView({
 
             const todayRuns = buildRuns(todayOut24);
             const yestRuns = buildRuns(yestOut24);
+            const n1Runs = buildRuns(n1Out24);
+            const hasN1Line = n1Runs.length > 0;
             const forecastRuns = buildRuns(forecastSeries24);
             const hasForecastLine = forecastRuns.some((r) => r.pts.length >= 2);
             const lastTodayPt = todayRuns.length > 0 ? todayRuns[todayRuns.length - 1].pts.slice(-1)[0] : null;
@@ -3742,10 +3819,15 @@ export function DashboardView({
             const activeForecastVal =
               activeHour !== null && activeHour > currentParisHour ? forecastOut24[activeHour] : null;
             const activeYestVal = activeHour !== null ? yestOut24[activeHour] : null;
+            const activeN1Val = activeHour !== null ? n1Out24[activeHour] : null;
             const activeCompareVal = activeTodayVal ?? activeForecastVal;
             const activeHourDelta =
               activeCompareVal !== null && activeYestVal !== null
                 ? activeCompareVal - activeYestVal
+                : null;
+            const activeHourDeltaN1 =
+              activeCompareVal !== null && activeN1Val !== null
+                ? activeCompareVal - activeN1Val
                 : null;
 
             return (
@@ -3753,9 +3835,9 @@ export function DashboardView({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
                     <Thermometer className="w-4 h-4 text-sky-600 shrink-0" />
-                    <span>Température extérieure · Aujourd’hui vs Hier</span>
+                    <span>Température extérieure · Auj. / Hier / N-1</span>
                   </h2>
-                  <div className="flex items-center gap-3 text-[11px] font-medium text-slate-600 shrink-0">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium text-slate-600">
                     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                       <span className="w-3 h-0.5 bg-sky-500 rounded-full" />
                       Aujourd’hui
@@ -3773,6 +3855,19 @@ export function DashboardView({
                       <span className="w-3 h-0 border-t-2 border-dashed border-slate-400" />
                       Hier
                     </span>
+                    {hasN1Line && (
+                      <span
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap"
+                        title={
+                          n1OutData?.isFlatFallback
+                            ? `Moyenne journalière N-1 (${fmtShortDateFr(n1OutData.dateIso)})`
+                            : `Températures horaires N-1 (${fmtShortDateFr(n1OutData!.dateIso)} · Open-Meteo)`
+                        }
+                      >
+                        <span className="w-3 h-0 border-t-2 border-dashed border-indigo-400" />
+                        N-1
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -3827,38 +3922,53 @@ export function DashboardView({
                   <div className="h-4 flex items-center justify-between text-[10.5px] font-mono tabular-nums text-slate-500">
                     {activeHour !== null ? (
                       <>
-                        <span className="font-semibold text-slate-800 whitespace-nowrap">
+                        <span className="font-semibold text-slate-800 whitespace-nowrap truncate">
                           {String(activeHour).padStart(2, '0')}h00 :{' '}
                           {activeForecastVal !== null ? (
                             <span className="text-amber-600">
-                              Prévu {activeForecastVal.toFixed(1)} °C
+                              Prév. {activeForecastVal.toFixed(1)}°
                             </span>
                           ) : (
                             <span className="text-sky-600">
-                              Auj. {activeTodayVal !== null ? `${activeTodayVal.toFixed(1)} °C` : '—'}
+                              Auj. {activeTodayVal !== null ? `${activeTodayVal.toFixed(1)}°` : '—'}
                             </span>
                           )}
                           {' · '}
                           <span className="text-slate-500">
-                            Hier {activeYestVal !== null ? `${activeYestVal.toFixed(1)} °C` : '—'}
+                            Hier {activeYestVal !== null ? `${activeYestVal.toFixed(1)}°` : '—'}
                           </span>
+                          {hasN1Line && (
+                            <>
+                              {' · '}
+                              <span className="text-indigo-400">
+                                N-1 {activeN1Val !== null ? `${activeN1Val.toFixed(1)}°` : '—'}
+                              </span>
+                            </>
+                          )}
                         </span>
-                        {activeHourDelta !== null && (
-                          <span
-                            className={`whitespace-nowrap ${
-                              activeHourDelta >= 0 ? 'text-amber-600 font-semibold' : 'text-sky-600 font-semibold'
-                            }`}
-                          >
-                            {activeHourDelta >= 0 ? '+' : ''}
-                            {activeHourDelta.toFixed(1)} °C vs hier
+                        {(activeHourDeltaN1 !== null || activeHourDelta !== null) && (
+                          <span className="whitespace-nowrap shrink-0 font-semibold">
+                            {activeHourDeltaN1 !== null ? (
+                              <span className={activeHourDeltaN1 >= 0 ? 'text-amber-600' : 'text-sky-600'}>
+                                {activeHourDeltaN1 >= 0 ? '+' : ''}
+                                {activeHourDeltaN1.toFixed(1)}° vs N-1
+                              </span>
+                            ) : (
+                              <span className={activeHourDelta! >= 0 ? 'text-amber-600' : 'text-sky-600'}>
+                                {activeHourDelta! >= 0 ? '+' : ''}
+                                {activeHourDelta!.toFixed(1)}° vs hier
+                              </span>
+                            )}
                           </span>
                         )}
                       </>
                     ) : (
                       <span className="truncate">
                         {hasForecastLine
-                          ? 'Survolez une heure · pointillé ambre = prévision La Biolle'
-                          : 'Survolez une heure pour comparer aujourd’hui et hier'}
+                          ? hasN1Line
+                            ? 'Survolez une heure · ambre = prévu · violet = N-1'
+                            : 'Survolez une heure · pointillé ambre = prévision La Biolle'
+                          : 'Survolez une heure pour comparer aujourd’hui, hier et N-1'}
                       </span>
                     )}
                   </div>
@@ -3940,6 +4050,20 @@ export function DashboardView({
                       />
                     )}
 
+                    {n1Runs.map((run, idx) => (
+                      <polyline
+                        key={`n1-${idx}`}
+                        points={run.line}
+                        fill="none"
+                        stroke="#818CF8"
+                        strokeWidth="1.8"
+                        strokeDasharray="5 3"
+                        strokeOpacity="0.92"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    ))}
+
                     {yestRuns.map((run, idx) => (
                       <polyline
                         key={`y-${idx}`}
@@ -4003,6 +4127,16 @@ export function DashboardView({
                           strokeOpacity="0.45"
                           strokeWidth="1"
                         />
+                        {activeN1Val !== null && (
+                          <circle
+                            cx={xForHour(activeHour)}
+                            cy={yForTemp(activeN1Val)}
+                            r="3"
+                            fill="#818CF8"
+                            stroke="var(--chart-dot-stroke)"
+                            strokeWidth="1.2"
+                          />
+                        )}
                         {activeYestVal !== null && (
                           <circle
                             cx={xForHour(activeHour)}
@@ -4059,8 +4193,19 @@ export function DashboardView({
                 <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
                   <span className="text-slate-600 font-mono tabular-nums">
                     {yestAvg !== null
-                      ? `Écart moyen : ${todayAvg - yestAvg >= 0 ? '+' : ''}${(todayAvg - yestAvg).toFixed(1)} °C vs hier`
+                      ? `Écart moy. : ${todayAvg - yestAvg >= 0 ? '+' : ''}${(
+                          todayAvg - yestAvg
+                        ).toFixed(1)}° vs hier`
                       : 'Comparaison complète dès J-1'}
+                    {n1Avg !== null && (
+                      <>
+                        {' · '}
+                        <span className="text-indigo-400">
+                          {todayAvg - n1Avg >= 0 ? '+' : ''}
+                          {(todayAvg - n1Avg).toFixed(1)}° vs N-1 ({n1Avg.toFixed(1)}°)
+                        </span>
+                      </>
+                    )}
                   </span>
                   <button
                     type="button"
